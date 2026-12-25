@@ -23,12 +23,12 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from core.access import current_scope, service_token, validate_project
+from core.access import MAX_TELEMETRY_UPLOAD, current_scope, service_token, validate_project
 from core.runtime_paths import data_dir
-from services.telemetry_evidence import normalize_telemetry, correlate_telemetry
+from services.telemetry_evidence import normalize_telemetry, correlate_telemetry, SCHEMA_VERSION
 
 router = APIRouter(prefix="/telemetry", tags=["Offline telemetry triage"])
-MAX_RAW = 8 * 1024 * 1024
+MAX_RAW = MAX_TELEMETRY_UPLOAD
 MAX_NORMALIZED = 16 * 1024 * 1024
 MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_IMPORTS = 100
@@ -237,7 +237,7 @@ def case_batches(ids:list[str]):
                 raise HTTPException(413, "Selected case exceeds 25,000 normalized events")
             summaries.append(summary)
             batches.append(batch)
-    case_id=digest(canonical({"schema":1,"project":current_scope().project,"imports":ids}))
+    case_id=digest(canonical({"schema":SCHEMA_VERSION,"project":current_scope().project,"imports":ids}))
     try:
         result=correlate_telemetry(batches)
         if len(canonical(result))>MAX_CASE_OUTPUT:
@@ -247,6 +247,10 @@ def case_batches(ids:list[str]):
     return case_id,summaries,result
 
 def read_reviews(conn,case_id):
+    # The row chain and signed head must be read in one SQLite snapshot.
+    # Writers already use BEGIN IMMEDIATE; read-only API callers did not.
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
     rows=conn.execute("SELECT * FROM reviews WHERE case_id=? ORDER BY revision",(case_id,)).fetchall()
     stored_head=conn.execute("SELECT * FROM heads WHERE case_id=?",(case_id,)).fetchone()
     prior="0"*64
@@ -319,9 +323,50 @@ def save_review(alert_id:str,request:ReviewRequest):
         conn.execute("INSERT INTO heads VALUES(?,?,?,?) ON CONFLICT(case_id) DO UPDATE SET revision=excluded.revision, head_mac=excluded.head_mac, commit_mac=excluded.commit_mac",(case_id,revision,mac,commit_mac))
         return item
 
+def markdown_report(report):
+    """A concise human handoff, not the machine-verifiable JSON bundle."""
+    def safe(value):
+        if value is None: return "Unknown"
+        clean = str(value).replace("\r"," ").replace("\n"," ").replace("\t"," ")
+        return re.sub(r"([\\`*_{}\[\]()<>#!|])",r"\\\1",clean)
+    c=report["correlation"]
+    lines=["# NetFusion telemetry investigation brief","",
+           f"Case: {report['case_id']}",f"Generated UTC: {report['generated_at']}","",
+           "## Interpretation","",
+           "Observed sensor alerts and corroborating records only; compromise remains unknown.",
+           f"Normalized events: {len(c['events'])}; sensor alerts: {len(c['alerts'])}; unambiguous alert links: {len(c.get('correlations',[]))}.",
+           "Human dispositions are reviewer judgments, not automated remediation decisions.","",
+           "## Evidence sources",""]
+    for a in report["imports"]:
+        artifact=a["artifact"];cov=a["coverage"]
+        lines.extend([f"- {safe(artifact['filename'])} — {safe(artifact['source'])}, {safe(artifact['site_id'])} / {safe(artifact['sensor_id'])}",
+                      f"  - SHA-256: {artifact['sha256']}",
+                      f"  - Unique events: {cov.get('unique_events')}; malformed: {cov.get('malformed_records')}; duplicates: {cov.get('duplicate_records')}; unsupported: {cov.get('unsupported_records')}",
+                      f"  - Observed time: {safe(cov.get('first_seen'))} to {safe(cov.get('last_seen'))}; overall coverage unknown."])
+    lines.extend(["","## Alert decisions",""])
+    for alert in c["alerts"][:250]:
+        rev=report["latest_reviews"].get(alert["id"])
+        lines.extend([f"### {safe(alert['attributes'].get('signature') or 'Sensor alert')}",
+                      f"- Event {alert['id']}: {safe(alert['event_time'])}; {safe(alert['site_id'])} / {safe(alert['sensor_id'])}",
+                      f"- Observed endpoints: {safe(alert['src_ip'])}:{safe(alert['src_port'])} to {safe(alert['dst_ip'])}:{safe(alert['dst_port'])}",
+                      f"- Evidence link: {safe(alert.get('correlation_status','unknown'))}; related events: {', '.join(alert.get('related_event_ids',[])) or 'None verified'}",
+                      f"- Human disposition: {safe(rev['status'] if rev else 'unreviewed')}"])
+        if rev: lines.append(f"- Reviewer rationale (revision {rev['revision']}): {safe(rev['note'])}")
+        for ref in alert["source_refs"][:20]:
+            lines.append(f"- Source {ref['artifact_sha256']}, line {ref['line_number']}, line SHA-256 {ref['line_sha256']}")
+        if len(alert["source_refs"])>20: lines.append("- Additional exact references in JSON report.")
+        lines.append("")
+    if len(c["alerts"])>250:
+        lines.append(f"Brief truncated to 250 of {len(c['alerts'])} alerts; download the full JSON bundle.")
+    if not c["alerts"]: lines.append("No sensor alerts in the provided files. This is not evidence of safety.")
+    lines.extend(["","## Scope and limitations","","- "+safe(report["statement"])])
+    lines.extend("- "+safe(x) for x in c.get("limitations",[]))
+    lines.extend(["","For machine-verifiable evidence, export the full JSON bundle from this case. This concise Markdown view is a derived human handoff, not an independent authenticity proof.",""])
+    return "\n".join(lines)
+
 @router.get("/report")
 @bounded_read
-def report(ids:list[str]=Query(...)):
+def report(ids:list[str]=Query(...),format:Literal["json","markdown"]="json"):
     case_id,summaries,result=case_batches(ids)
     with db() as conn:
         latest,history,head=read_reviews(conn,case_id)
@@ -329,7 +374,9 @@ def report(ids:list[str]=Query(...)):
             "project_id":current_scope().project,"imports":summaries,"correlation":result,
             "latest_reviews":latest,"review_history":history,"review_head":head,
             "statement":"Authorized imported telemetry only. A sensor alert or correlation is not a verified compromise. Review decisions are human opinions, not automated action."}
-    raw=canonical(report)
     from fastapi.responses import Response
+    if format=="markdown":
+        return Response(markdown_report(report),media_type="text/markdown",headers={"Content-Disposition":f'attachment; filename="netfusion-triage-{case_id[:16]}.md"',"Cache-Control":"no-store"})
+    raw=canonical(report)
     return Response(canonical({"report":report,"sha256":digest(raw),"server_mac":sign(raw,"report")}),media_type="application/json",
                     headers={"Content-Disposition":f'attachment; filename="netfusion-triage-{case_id[:16]}.json"',"Cache-Control":"no-store"})

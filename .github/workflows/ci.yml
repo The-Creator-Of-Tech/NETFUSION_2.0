@@ -51,7 +51,7 @@ jobs:
         run: python -m tests.run_offline_suite
   local-stack:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -83,6 +83,10 @@ jobs:
           python3 scripts/analyst_smoke.py --disposable-pilot --verify-persisted
       - name: Independent release gates (disposable stack)
         run: python3 scripts/release_gate.py --disposable-pilot --compose-project netfusion2
+      - name: Coordinated cold backup and restore into separate disposable stack
+        run: |
+          python3 scripts/test_disaster_recovery_drill.py
+          python3 scripts/disaster_recovery_drill.py --disposable-pilot --compose-project netfusion2
       - name: Preserve synthetic evidence UI proof
         if: success()
         uses: actions/upload-artifact@v4

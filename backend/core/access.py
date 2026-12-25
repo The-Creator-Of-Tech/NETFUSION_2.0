@@ -20,6 +20,9 @@ from starlette.responses import JSONResponse
 
 MAX_UPLOAD = 32 * 1024 * 1024
 MAX_COMPARE_UPLOAD = 24 * 1024 * 1024
+MAX_TELEMETRY_UPLOAD = 8 * 1024 * 1024
+MAX_TELEMETRY_MULTIPART = MAX_TELEMETRY_UPLOAD + 65536
+_telemetry_intake_slots = threading.BoundedSemaphore(2)
 MAX_JSON = 2 * 1024 * 1024
 MAX_STORAGE = 512 * 1024 * 1024
 _storage_lock = threading.Lock()
@@ -85,6 +88,8 @@ def install_boundary(app):
         if request.url.path == "/health/liveness":
             return await call_next(request)
         marker = None
+        telemetry_slot = False
+        telemetry_overflow = False
         try:
             token = service_token()
             scope = configured_scope()
@@ -132,16 +137,37 @@ def install_boundary(app):
                 raise HTTPException(503, "External lookups are disabled for this pilot")
             if request.method not in {"GET","HEAD","OPTIONS"}:
                 ct = request.headers.get("content-type","")
-                maximum = (2 * MAX_COMPARE_UPLOAD + 131072 if path == "/evidence/compare" else MAX_UPLOAD + 65536) if ct.startswith("multipart/") else MAX_JSON
+                telemetry_intake = path == "/telemetry/import" and request.method == "POST"
+                if telemetry_intake and not ct.lower().startswith("multipart/form-data"):
+                    raise HTTPException(415,"Telemetry intake requires multipart/form-data")
+                maximum = MAX_TELEMETRY_MULTIPART if telemetry_intake else ((2 * MAX_COMPARE_UPLOAD + 131072 if path == "/evidence/compare" else MAX_UPLOAD + 65536) if ct.startswith("multipart/") else MAX_JSON)
                 declared = request.headers.get("content-length")
                 if declared is not None:
                     try: length = int(declared)
                     except ValueError: raise HTTPException(400, "Invalid Content-Length")
                     if length < 0 or length > maximum:
                         raise HTTPException(413, "Request exceeds pilot size limit")
-                elif ct.startswith("multipart/"):
+                elif telemetry_intake or ct.startswith("multipart/"):
                     # Chunked multipart must not spool an unbounded body.
                     raise HTTPException(411, "Upload requires Content-Length")
+                if telemetry_intake:
+                    # Admit only after authentication and declared length validation,
+                    # before Starlette's multipart parser can allocate/spool files.
+                    if not _telemetry_intake_slots.acquire(blocking=False):
+                        raise HTTPException(429,"Telemetry intake workers busy")
+                    telemetry_slot = True
+                    receive = request._receive
+                    received = 0
+                    async def bounded_receive():
+                        nonlocal received, telemetry_overflow
+                        msg = await receive()
+                        if msg["type"]=="http.request":
+                            received += len(msg.get("body",b""))
+                            if received > MAX_TELEMETRY_MULTIPART:
+                                telemetry_overflow = True
+                                raise HTTPException(413,"Telemetry multipart body exceeds size limit")
+                        return msg
+                    request._receive = bounded_receive
                 if "application/json" in ct:
                     # Read a bounded stream and hand it to the downstream app.
                     chunks = []
@@ -157,10 +183,17 @@ def install_boundary(app):
                         check_body_scope(json.loads(raw or b"{}"), current_scope())
                     except (ValueError, RecursionError):
                         raise HTTPException(400, "Invalid JSON")
-            return await call_next(request)
+            result = await call_next(request)
+            # The current FastAPI/Starlette parser can wrap receive-limit
+            # exceptions into a generic 400. Preserve the explicit safe status.
+            if telemetry_overflow:
+                return JSONResponse({"detail":"Telemetry multipart body exceeds size limit"}, status_code=413)
+            return result
         except HTTPException as e:
             return JSONResponse({"detail": e.detail}, status_code=e.status_code)
         finally:
+            if telemetry_slot:
+                _telemetry_intake_slots.release()
             if marker is not None:
                 _scope.reset(marker)
 

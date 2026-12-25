@@ -63,7 +63,7 @@ def run():
             expect(page.get_by_role("heading",name=re.compile("1 sensor alerts.*5 normalized events"))).to_be_visible(timeout=30000)
             details=page.get_by_label("Alert details")
             expect(details.get_by_text("Sensor observation / Corroborated")).to_be_visible()
-            expect(details.get_by_text("Community id",exact=False)).to_be_visible()
+            expect(details.locator("summary").filter(has_text=re.compile(r"^Community id · .*s ·"))).to_be_visible()
             page.get_by_role("button",name="Open source line").first.click()
             source=page.get_by_label("Raw source evidence")
             expect(source.get_by_role("heading",name="Verified source line 1")).to_be_visible(timeout=15000)
@@ -75,6 +75,11 @@ def run():
             page.get_by_label("Review rationale").fill(rationale)
             page.get_by_role("button",name="Save analyst review").click()
             expect(details.get_by_text("Saved revision 1",exact=False)).to_be_visible(timeout=15000)
+            with page.expect_download(timeout=30000) as brief_dl:
+                page.get_by_role("button",name="Export analyst brief").click()
+            brief=p/"triage.md";brief_dl.value.save_as(brief)
+            assert "NetFusion telemetry investigation brief" in brief.read_text()
+            assert rationale in brief.read_text()
             # A genuine backend-generated JSON envelope is downloaded by the frontend.
             with page.expect_download(timeout=30000) as dl:
                 page.get_by_role("button",name="Export traceable report").click()

@@ -71,6 +71,10 @@ def test_http_telemetry_evidence_case(telemetry_client):
     assert hashlib.sha256(canonical).hexdigest()==signed["sha256"]
     assert signed["report"]["correlation"]["compromised"]=="unknown"
     assert signed["report"]["latest_reviews"][alert_id]["note"]=="Review manually"
+    brief=c.get("/telemetry/report",headers=h,params=query+[("format","markdown")])
+    assert brief.status_code==200 and brief.headers["content-type"].startswith("text/markdown")
+    assert "compromise remains unknown" in brief.text and "Review manually" in brief.text
+    assert hashlib.sha256(raw_alert).hexdigest() in brief.text
 
 def test_tamper_fails_closed(telemetry_client):
     c,h,data=telemetry_client
@@ -98,3 +102,85 @@ def test_case_does_not_correlate_other_site(telemetry_client):
     b=upload(c,h,raw_alert,"suricata_eve").json()["import"]["id"]
     result=c.get("/telemetry/correlate",headers=h,params=[("ids",a),("ids",b)]).json()
     assert not result["correlations"] and result["alerts"][0]["correlation_status"]=="unmatched"
+
+
+def test_multipart_guard_precedes_parser_and_counts_stream(telemetry_client):
+    c,h,_=telemetry_client
+    from core.access import MAX_TELEMETRY_MULTIPART,_telemetry_intake_slots
+    ct={"content-type":"multipart/form-data; boundary=fixture"}
+    # Authenticate before handling body/size.
+    assert c.post("/telemetry/import",headers=ct|{"content-length":str(MAX_TELEMETRY_MULTIPART+1)},content=b"").status_code==401
+    assert c.post("/telemetry/import",headers=h|ct|{"content-length":str(MAX_TELEMETRY_MULTIPART+1)},content=b"").status_code==413
+    assert c.post("/telemetry/import",headers=h,json={}).status_code==415
+    # Simulate an ASGI client with a mismatched declared length; real HTTP
+    # servers may reject it earlier. Collector must still count actual bytes.
+    body=(b"--fixture\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture.jsonl\"\r\nContent-Type: application/json\r\n\r\n"+b"x"*(MAX_TELEMETRY_MULTIPART+1)+b"\r\n--fixture--\r\n")
+    result=c.post("/telemetry/import",headers=h|ct|{"content-length":"100"},content=body)
+    assert result.status_code==413,result.text
+    assert _telemetry_intake_slots.acquire(blocking=False)
+    assert _telemetry_intake_slots.acquire(blocking=False)
+    try:
+        # Invalid boundary would fail with 400 if parsed first.
+        result=c.post("/telemetry/import",headers=h|ct,content=b"bad")
+        assert result.status_code==429,result.text
+    finally:
+        _telemetry_intake_slots.release();_telemetry_intake_slots.release()
+    assert upload(c,h,raw_conn,"zeek_conn").status_code==200
+
+
+def test_review_snapshot_survives_concurrent_valid_commit(telemetry_client):
+    import threading
+    from api.evidence import telemetry_router as t
+    c,h,data=telemetry_client
+    a=upload(c,h,raw_conn,"zeek_conn").json()["import"]["id"]
+    b=upload(c,h,raw_alert,"suricata_eve").json()["import"]["id"]
+    ids=[a,b]
+    result=c.get("/telemetry/correlate",headers=h,params=[("ids",i) for i in ids]).json()
+    case_id=result["case_id"]; alert_id=result["alerts"][0]["id"]
+    request={"ids":ids,"status":"needs_investigation","note":"first valid review","expected_revision":0}
+    assert c.put("/telemetry/alerts/"+alert_id+"/review",headers=h,json=request).status_code==200
+    archive=data/"telemetry"/PROJECT/"archive.sqlite3"
+    with t.db() as db:
+        _,history,prior=t.read_reviews(db,case_id)
+    item={**history[0],"revision":2,"previous_mac":prior,"note":"second valid review"}
+    body=t.canonical(item);mac=t.sign(body,"review")
+    checkpoint=t.sign(t.canonical({"case_id":case_id,"revision":2,"head_mac":mac}),"head")
+    staged=threading.Event();finished=threading.Event();errors=[]
+    def writer():
+        try:
+            with sqlite3.connect(archive,timeout=5) as other:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("INSERT INTO reviews VALUES(?,?,?,?,?)",(case_id,alert_id,2,body,mac))
+                other.execute("UPDATE heads SET revision=?,head_mac=?,commit_mac=? WHERE case_id=?",(2,mac,checkpoint,case_id))
+                staged.set()
+            finished.set()
+        except Exception as exc:
+            errors.append(exc);staged.set()
+    worker=None
+    try:
+        with t.db() as reader:
+            class Barrier:
+                @property
+                def in_transaction(self): return reader.in_transaction
+                def execute(self,sql,args=()):
+                    nonlocal worker
+                    cursor=reader.execute(sql,args)
+                    if "FROM reviews" in sql:
+                        rows=cursor.fetchall()
+                        worker=threading.Thread(target=writer)
+                        worker.start()
+                        assert staged.wait(timeout=3)
+                        assert not errors
+                        class Rows:
+                            def fetchall(self): return rows
+                        return Rows()
+                    return cursor
+            # Writer's new head exists in its own transaction while the reader
+            # sees the earlier coherent state. Reader closure releases the commit.
+            _,before,_=t.read_reviews(Barrier(),case_id)
+            assert len(before)==1
+    finally:
+        if worker is not None: worker.join(timeout=6)
+    assert not errors and finished.is_set()
+    with t.db() as reader:
+        assert len(t.read_reviews(reader,case_id)[1])==2
