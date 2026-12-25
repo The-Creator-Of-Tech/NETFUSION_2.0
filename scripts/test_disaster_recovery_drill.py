@@ -1,10 +1,11 @@
 """Pure offline safety and snapshot validation; does not require Docker."""
 import io
+import subprocess
 import tempfile
 import tarfile
 import unittest
 from pathlib import Path
-from disaster_recovery_drill import MOUNTS, config_with_port, sha, validate_tar, validate_snapshot, secure_write
+from disaster_recovery_drill import MOUNTS, MYSQL_BACKUP_TAR, archive_command, config_with_port, sha, validate_tar, validate_snapshot, secure_write
 from release_gate import GateFailure,safe_project_name
 
 def make(path,member="payload",kind=tarfile.REGTYPE,mode=0o600):
@@ -26,6 +27,39 @@ class TestRecoveryValidation(unittest.TestCase):
                 with self.subTest(member=member):
                     make(p,member,kind,mode)
                     with self.assertRaises(GateFailure):validate_tar(p)
+    def test_mysql_runtime_socket_exact_exclusion(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            source=root/"volume";source.mkdir()
+            archive=root/"frontend_db.tar"
+            (source/"data").write_bytes(b"fictional test")
+            link=source/"mysql.sock"
+            link.symlink_to("/var/run/mysqld/mysqld.sock")
+            def snapshot():
+                with archive.open("wb") as f:
+                    subprocess.run(["/bin/sh","-c",MYSQL_BACKUP_TAR],cwd=source,stdout=f,check=True)
+            snapshot()
+            self.assertTrue(validate_tar(archive))
+            with tarfile.open(archive) as t:
+                self.assertEqual(set(t.getnames()),{".","./data"})
+            self.assertTrue(link.is_symlink(),"Source link must remain untouched")
+            self.assertNotIn("exclude",archive_command("evidence"))
+            # Same filename, wrong target must fail; a nested matching link
+            # must also fail because the exclusion is anchored to the root.
+            link.unlink();link.symlink_to("/untrusted/socket")
+            snapshot()
+            with self.assertRaisesRegex(GateFailure,"frontend_db: member=.*mysql.sock.*type=32"):
+                validate_tar(archive)
+            link.unlink();link.symlink_to("/var/run/mysqld/mysqld.sock")
+            nested=source/"nested";nested.mkdir()
+            (nested/"mysql.sock").symlink_to("/var/run/mysqld/mysqld.sock")
+            snapshot()
+            with self.assertRaisesRegex(GateFailure,"nested/mysql.sock"):validate_tar(archive)
+            (nested/"mysql.sock").unlink();link.unlink()
+            # A regular file coincidentally named mysql.sock is real data.
+            link.write_bytes(b"not a runtime socket")
+            snapshot();self.assertTrue(validate_tar(archive))
+            with tarfile.open(archive) as t:self.assertIn("./mysql.sock",t.getnames())
     def test_manifest_tamper_missing_volume_and_changed_config(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);secure_write(root/"source.env",b"SECRET=test-only\nNETFUSION_PORT=3000\n")

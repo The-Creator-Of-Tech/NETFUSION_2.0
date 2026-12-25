@@ -27,6 +27,21 @@ MOUNTS = {"frontend_db":("frontend-db","/var/lib/mysql"),
           "legacy_db":("gateway","/data"),"evidence":("backend","/data")}
 SERVICES=("frontend","backend","gateway","frontend-db","backend-db")
 MAX_BYTES=4*1024**3
+# MySQL 8.4 container creates this runtime socket link; the live socket is
+# outside the data volume and is recreated on server start. Do not copy it.
+# Unrecognized targets and every other link remain in the archive and are
+# then rejected by validate_tar(), never extracted.
+MYSQL_BACKUP_TAR = r"""
+if [ -L ./mysql.sock ] && [ "$(readlink ./mysql.sock)" = "/var/run/mysqld/mysqld.sock" ]; then
+  exec tar --anchored --exclude='./mysql.sock' -cpf - .
+else
+  exec tar -cpf - .
+fi
+"""
+def archive_command(logical):
+    require(logical in MOUNTS,"Unknown volume")
+    return "cd /volume && " + ("("+MYSQL_BACKUP_TAR+")" if logical=="frontend_db" else "tar -cpf - .")
+
 
 def sha(path):
     h=hashlib.sha256()
@@ -42,13 +57,17 @@ def validate_tar(path):
     require(path.is_file() and not path.is_symlink(),"Archive is not a regular file")
     require(0<path.stat().st_size<=MAX_BYTES,"Archive outside disposable drill size limit")
     total=0;names=set()
+    volume=path.stem if path.stem in MOUNTS else "test archive"
     with tarfile.open(path,"r:") as archive:
         for member in archive:
             name=PurePosixPath(member.name)
+            # Only synthetic disposable data. Escape control characters and
+            # truncate; never display link targets, file contents or secrets.
+            label=f"{volume}: member={ascii(member.name[:160])} type={member.type.hex()}"
             require(not name.is_absolute() and ".." not in name.parts
-                    and "\\" not in member.name and name not in names,"Archive contains duplicate/escaping path")
-            require(member.isfile() or member.isdir(),"Archive contains unsupported symbolic links, hard links, devices or special files")
-            require(member.mode&0o6000==0,"Archive contains setuid/setgid modes")
+                    and "\\" not in member.name and name not in names,"Archive contains duplicate/escaping path ("+label+")")
+            require(member.isfile() or member.isdir(),"Archive contains unsupported symbolic links, hard links, devices or special files ("+label+")")
+            require(member.mode&0o6000==0,"Archive contains setuid/setgid modes ("+label+")")
             names.add(name);total+=member.size
             require(total<=MAX_BYTES,"Archive contents exceed disposable drill bound")
     require(names,"Empty backup archive")
@@ -109,7 +128,10 @@ def snapshot(gate,folder,name,images,volumes):
             archive=folder/(logical+".tar")
             fd=os.open(archive,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
             with os.fdopen(fd,"wb") as f:
-                command(helper(images["backend-db"]["Image"],volume,True,"cd /volume && tar -cpf - ."),stdout=f)
+                try:
+                    command(helper(images["backend-db"]["Image"],volume,True,archive_command(logical)),stdout=f)
+                except GateFailure as e:
+                    raise GateFailure("Snapshot helper failed for "+logical) from e
                 f.flush();os.fsync(f.fileno())
             manifest["volumes"][logical]=validate_tar(archive)
         secure_write(folder/"manifest.json",(json.dumps(manifest,sort_keys=True)+"\n").encode())
