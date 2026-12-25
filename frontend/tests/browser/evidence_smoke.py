@@ -93,10 +93,33 @@ try:
   expect(page.get_by_label("Analyst note")).to_have_value("Validate known service with inventory")
   page.get_by_role("button",name="Save disposition").click()
   expect(detail.get_by_text("Saved by fixture-analyst",exact=False)).to_be_visible()
+  # At a desktop content width comparable to the actual shell (after its rail),
+  # queue and inspector must share the same top edge and leave the decision visible.
+  page.set_viewport_size({"width":1208,"height":900})
+  qbox=queue.bounding_box();dbox=detail.bounding_box()
+  assert qbox and dbox and abs(qbox["y"]-dbox["y"])<=1, (qbox,dbox)
+  assert qbox["x"]+qbox["width"]<dbox["x"], (qbox,dbox)
+  assert qbox["y"]<420, qbox
+  decision=page.get_by_label("Disposition").bounding_box()
+  assert decision and decision["y"]+decision["height"]<840, decision
+  assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "desktop evidence overflow"
+  page.set_viewport_size({"width":390,"height":844})
+  qbox=queue.bounding_box();dbox=detail.bounding_box()
+  assert qbox and dbox and dbox["y"]>=qbox["y"]+qbox["height"], (qbox,dbox)
+  assert abs(qbox["x"]-dbox["x"])<=1, (qbox,dbox)
+  tab_heights=page.locator(".nf-evidence-tabs button").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)")
+  assert max(tab_heights)-min(tab_heights)<=1, tab_heights
+  assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile evidence overflow"
+  page.get_by_text("Comparison identity & engine",exact=True).click()
+  assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "expanded identity overflow"
+  page.get_by_text("Comparison identity & engine",exact=True).click()
+  page.set_viewport_size({"width":1440,"height":900})
   screenshot_dir=os.environ.get("NF_SCREENSHOT_DIR")
   if screenshot_dir:
    out=pathlib.Path(screenshot_dir);out.mkdir(parents=True,exist_ok=True)
    page.screenshot(path=str(out/"evidence-desktop-controlled.png"),full_page=True)
+   page.set_viewport_size({"width":1208,"height":900})
+   page.screenshot(path=str(out/"evidence-content-width-controlled.png"),full_page=True)
    page.set_viewport_size({"width":390,"height":844})
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile evidence overflow"
    page.screenshot(path=str(out/"evidence-mobile-controlled.png"),full_page=True)

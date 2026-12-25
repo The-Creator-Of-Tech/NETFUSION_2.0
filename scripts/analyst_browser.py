@@ -133,7 +133,10 @@ def run():
             }"""),"Evidence title is clipped or overlaid by header"
             assert item.bounding_box()["y"] < 800, "Observation queue is buried below the first desktop screen"
             assert detail.bounding_box()["y"] < 800, "Evidence inspector is buried below the first desktop screen"
-            print("PASS desktop heading unobstructed; observation queue and inspector in first screen")
+            qbox=queue.bounding_box(); dbox=detail.bounding_box()
+            assert qbox and dbox and abs(qbox["y"]-dbox["y"])<=1, "Queue and inspector are not aligned"
+            assert qbox["x"]+qbox["width"] < dbox["x"], "Queue and inspector overlap"
+            print("PASS desktop heading unobstructed; observation queue and inspector align in first screen")
             if args.screenshot:
                 args.screenshot.parent.mkdir(parents=True,exist_ok=True)
                 page.evaluate("document.fonts.ready")
