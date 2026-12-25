@@ -65,9 +65,19 @@ jobs:
         run: docker compose up -d --build
       - name: Verify fresh account, auth denial and project access
         run: python3 scripts/smoke.py
-      - name: Check status (no sensitive log dumps)
+      - name: Check container status
         if: always()
-        run: docker compose ps
+        run: docker compose ps -a
+      - name: Collect redacted failure diagnostics
+        if: failure()
+        run: |
+          docker compose logs --no-color --tail=100 backend gateway frontend 2>&1 | python3 scripts/redact-ci.py
+          for service in backend gateway frontend; do
+            cid="$(docker compose ps -aq "$service")"
+            if [ -n "$cid" ]; then
+              docker inspect --format '{{json .State.Health}}' "$cid" | python3 scripts/redact-ci.py
+            fi
+          done
       - name: Stop disposable stack
         if: always()
         run: docker compose down -v
