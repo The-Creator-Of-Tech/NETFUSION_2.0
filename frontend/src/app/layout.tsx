@@ -5,8 +5,8 @@ import { Toaster } from "react-hot-toast";
 import { validateEnv } from "@/lib/env";
 
 // Bundled variable fonts keep the console reproducible without a remote font fetch.
-const inter = localFont({ src: "./fonts/GeistVF.woff", variable: "--font-inter", display: "swap" });
-const jetbrainsMono = localFont({ src: "./fonts/GeistMonoVF.woff", variable: "--font-jetbrains-mono", display: "swap" });
+const inter = localFont({ src: "./fonts/Manrope.woff2", weight: "200 800", variable: "--font-inter", display: "swap" });
+const jetbrainsMono = localFont({ src: "./fonts/IBMPlexMono.woff2", variable: "--font-jetbrains-mono", display: "swap" });
 
 export const metadata: Metadata = {
   title: "NetFusion — Network Investigation Workspace",
@@ -22,7 +22,7 @@ export default function RootLayout({
   validateEnv();
 
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="light">
       <body
         className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased bg-background text-foreground selection:bg-accent/20 selection:text-foreground`}
       >
@@ -34,9 +34,9 @@ export default function RootLayout({
           toastOptions={{
             duration: 3500,
             style: {
-              background: "#111827",
-              color: "#F8FAFC",
-              border: "1px solid #273449",
+              background: "#fff",
+              color: "#192135",
+              border: "1px solid #dce2eb",
               borderRadius: "12px",
               fontSize: "13px",
               padding: "10px 14px",

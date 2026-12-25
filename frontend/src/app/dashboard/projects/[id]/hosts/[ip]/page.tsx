@@ -279,7 +279,7 @@ export default function HostDetailPage() {
         continue;
       }
       nodes.push(
-        <p key={key++} className="mb-1 text-slate-300">
+        <p key={key++} className="mb-1 text-text-secondary">
           {inlineBold(line)}
         </p>
       );
@@ -389,7 +389,7 @@ export default function HostDetailPage() {
             <h2 className="text-sm font-semibold text-muted uppercase tracking-wider">Risk Evidence</h2>
             <div className="flex flex-wrap gap-1.5">
               {overview?.reasons?.map((r, i) => (
-                <span key={i} className="bg-slate-800 text-slate-300 px-2.5 py-1 rounded text-xs border border-slate-700">
+                <span key={i} className="bg-slate-800 text-text-secondary px-2.5 py-1 rounded text-xs border border-slate-700">
                   {r}
                 </span>
               )) || <span className="text-xs text-muted">No evidence matching.</span>}
@@ -405,7 +405,7 @@ export default function HostDetailPage() {
                 <p><strong>Country:</strong> {threatIntel.country || "Unknown"}</p>
                 <p><strong>Classification:</strong> {threatIntel.classification || "Unknown"}</p>
                 <p><strong>Risk Grade:</strong> {threatIntel.risk || "Unknown"}</p>
-                {threatIntel.summary && <p className="text-xs text-slate-400 border-t border-slate-800 pt-2">{threatIntel.summary}</p>}
+                {threatIntel.summary && <p className="text-xs text-muted border-t border-slate-800 pt-2">{threatIntel.summary}</p>}
               </div>
             ) : (
               <p className="text-xs text-muted">No Threat Intel loaded.</p>
@@ -422,7 +422,7 @@ export default function HostDetailPage() {
               <h2 className="text-sm font-semibold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                 🧠 AI Host Assessment Report
               </h2>
-              <div className="text-sm text-slate-300 space-y-1 bg-slate-950/40 p-4 rounded-lg border border-slate-800">
+              <div className="text-sm text-text-secondary space-y-1 bg-slate-950/40 p-4 rounded-lg border border-slate-800">
                 {renderMarkdown(aiAssessment)}
               </div>
             </div>
@@ -447,7 +447,7 @@ export default function HostDetailPage() {
                     }`}
                   >
                     <div className="font-semibold text-sm text-foreground">{a.title}</div>
-                    <div className="text-xs text-slate-400 mt-0.5">{a.description}</div>
+                    <div className="text-xs text-muted mt-0.5">{a.description}</div>
                   </div>
                 ))}
               </div>
@@ -476,7 +476,7 @@ export default function HostDetailPage() {
                         <td className="py-2.5 font-mono text-cyan-400">{m.id}</td>
                         <td className="py-2.5 font-semibold">{m.name}</td>
                         <td className="py-2.5">{m.tactic}</td>
-                        <td className="py-2.5 text-slate-400">{m.evidence}</td>
+                        <td className="py-2.5 text-muted">{m.evidence}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -527,7 +527,7 @@ export default function HostDetailPage() {
                   <div key={index} className="border-l-2 border-slate-700 pl-3 py-1">
                     <div className="text-[10px] text-slate-500">{event.time}</div>
                     <div className="font-medium text-xs text-foreground mt-0.5">{event.title}</div>
-                    {event.description && <div className="text-xs text-slate-400 mt-0.5">{event.description}</div>}
+                    {event.description && <div className="text-xs text-muted mt-0.5">{event.description}</div>}
                   </div>
                 ))}
               </div>
@@ -560,7 +560,7 @@ export default function HostDetailPage() {
                         <td className="py-2.5 font-mono">{p.src}</td>
                         <td className="py-2.5 font-mono">{p.dst}</td>
                         <td className="py-2.5">{p.protocol}</td>
-                        <td className="py-2.5 text-slate-400">{p.length}</td>
+                        <td className="py-2.5 text-muted">{p.length}</td>
                       </tr>
                     ))}
                   </tbody>

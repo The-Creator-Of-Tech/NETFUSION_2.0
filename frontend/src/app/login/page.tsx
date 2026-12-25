@@ -6,6 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Suspense } from "react";
 import Brand from "@/components/Brand";
+import EvidenceIllustration from "@/components/EvidenceIllustration";
+import ConsoleIcon from "@/components/ConsoleIcon";
 
 function LoginForm() {
   const router = useRouter();
@@ -42,23 +44,23 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
-      <header className="h-16 border-b border-border px-6 flex items-center"><Brand subtitle/></header>
-      <main className="flex-1 grid lg:grid-cols-[1fr_440px] gap-12 items-center max-w-6xl w-full mx-auto px-5 sm:px-10 py-10">
-        <section className="hidden lg:block max-w-md">
-          <p className="nf-eyebrow mb-4">Authorized network investigations</p>
-          <h2 className="text-4xl font-semibold tracking-tight leading-tight">Evidence first.<br/>Decisions documented.</h2>
-          <p className="mt-5 text-muted leading-relaxed">A focused workspace for packet capture comparison, network observations and human review.</p>
-          <ul className="mt-8 border-t border-border divide-y divide-border text-sm text-muted">
-            <li className="py-4"><strong className="text-foreground font-medium">01</strong> &nbsp; Compare baseline and current captures</li>
-            <li className="py-4"><strong className="text-foreground font-medium">02</strong> &nbsp; Inspect frame references and coverage</li>
-            <li className="py-4"><strong className="text-foreground font-medium">03</strong> &nbsp; Record disposition and export evidence</li>
-          </ul>
-        </section>
-        <section className="nf-panel p-6 sm:p-8 w-full max-w-md mx-auto">
-          <p className="nf-eyebrow mb-2">Account access</p>
-          <h1 className="nf-title">Sign in</h1>
-          <p className="text-sm text-muted mt-1 mb-6">Enter your workspace credentials.</p>
+    <div className="nf-login-shell">
+      <section className="nf-login-story">
+        <Brand subtitle inverse/>
+        <div className="relative z-10 py-7">
+          <div className="inline-flex px-3 py-1.5 rounded-full border border-[#a39ada] text-[#e4e0ff] font-bold text-xs">NETWORK INVESTIGATION</div>
+          <h2 className="text-[clamp(34px,4vw,58px)] font-extrabold tracking-[-.05em] leading-[1.12] mt-6">See the evidence.<br/>Know what changed.</h2>
+          <p className="mt-5 text-[16px] max-w-[410px] leading-relaxed">A purposeful workspace for network capture comparison, review and defensible reporting.</p>
+          <EvidenceIllustration className="w-full max-w-[360px] h-auto mt-4 mx-auto"/>
+        </div>
+        <div className="flex items-center gap-2 text-[#dedcf6] text-xs font-medium"><ConsoleIcon name="lock" width={16} height={16}/> Authorized network investigations only.</div>
+      </section>
+      <main className="nf-login-form">
+        <section>
+          <div className="lg:hidden mb-10"><Brand subtitle/></div>
+          <p className="nf-eyebrow mb-3">Secure workspace</p>
+          <h1 className="text-[38px] tracking-[-.05em] font-extrabold leading-tight">Sign in</h1>
+          <p className="text-[15px] text-muted mt-2 mb-9">Enter your workspace credentials to continue.</p>
           {registered && (
             <div className="mb-4 text-sm text-success bg-success/10 border border-success/20 rounded-lg px-4 py-3">
               Account created — you can sign in now.
@@ -81,7 +83,7 @@ function LoginForm() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="nf-input"
+                className="nf-input !min-h-[46px]"
                 placeholder="you@example.com"
               />
             </div>
@@ -96,7 +98,7 @@ function LoginForm() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="nf-input"
+                className="nf-input !min-h-[46px]"
                 placeholder="••••••••"
               />
             </div>
@@ -110,7 +112,7 @@ function LoginForm() {
             <button
               type="submit"
               disabled={loading}
-              className="nf-primary w-full mt-2"
+              className="nf-primary w-full !min-h-[46px] mt-4"
             >
               {loading ? "Signing in..." : "Sign In"}
             </button>

@@ -1086,7 +1086,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
         continue;
       }
       nodes.push(
-        <p key={key++} className="mb-1 text-slate-300 leading-relaxed text-xs">
+        <p key={key++} className="mb-1 text-text-secondary leading-relaxed text-xs">
           {inlineBold(line)}
         </p>
       );
@@ -1308,7 +1308,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
   const activeProtocolsCount = liveAnalysis?.protocols ? Object.keys(liveAnalysis.protocols).length : 0;
 
   return (
-    <div className="space-y-10 bg-[#0B1020] min-h-screen text-[#F8FAFC]">
+    <div className="space-y-10 bg-background min-h-screen text-foreground">
       {/* Restored Banner */}
       {restored && (
         <div className="bg-[#22C55E]/10 border border-[#22C55E]/20 text-[#22C55E] rounded-xl p-4 flex items-center justify-between animate-fadeIn">
@@ -1318,7 +1318,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
       )}
 
       {/* Stepper Navigation Indicator */}
-      <div className="grid grid-cols-4 gap-6 bg-[#111827] p-6 rounded-xl shadow-sm">
+      <div className="grid grid-cols-4 gap-6 bg-surface p-6 rounded-xl shadow-sm">
         {[
           { step: 1, label: "Capture Configuration", active: captureStatus === "idle", done: captureStatus !== "idle" },
           { step: 2, label: "Live Monitoring", active: captureStatus === "running", done: captureStatus === "stopped" },
@@ -1329,13 +1329,13 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
             <span className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
               s.active ? "bg-[#3B82F6] text-white" :
               s.done ? "bg-[#22C55E]/15 text-[#22C55E]" :
-              "bg-[#1A2234] text-[#64748B]"
+              "bg-surface-2 text-muted"
             }`}>
               {s.done ? "✓" : s.step}
             </span>
             <div className="flex flex-col">
-              <span className="text-[10px] text-[#64748B] uppercase font-bold tracking-wider">Step 0{s.step}</span>
-              <span className={`text-xs font-semibold ${s.active ? "text-[#F8FAFC]" : "text-[#64748B]"}`}>{s.label}</span>
+              <span className="text-[10px] text-muted uppercase font-bold tracking-wider">Step 0{s.step}</span>
+              <span className={`text-xs font-semibold ${s.active ? "text-foreground" : "text-muted"}`}>{s.label}</span>
             </div>
           </div>
         ))}
@@ -1343,27 +1343,27 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
 
       {/* STEP 1: CAPTURE CONFIGURATION */}
       {captureStatus === "idle" && (
-        <div className="bg-[#111827] p-8 rounded-xl shadow-sm max-w-xl mx-auto space-y-6">
+        <div className="bg-surface p-8 rounded-xl shadow-sm max-w-xl mx-auto space-y-6">
           <div className="text-center">
             <div className="w-12 h-12 rounded-full bg-[#3B82F6]/10 text-[#3B82F6] flex items-center justify-center mx-auto mb-3">
               <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor">
                 <path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm3.75.75a2.75 2.75 0 1 1 5.5 0 2.75 2.75 0 0 1-5.5 0Z" />
               </svg>
             </div>
-            <h3 className="text-lg font-bold text-[#F8FAFC]">Capture Configuration</h3>
-            <p className="text-xs text-[#94A3B8] mt-1">Configure subnet listening parameters before triage initialization.</p>
+            <h3 className="text-lg font-bold text-foreground">Capture Configuration</h3>
+            <p className="text-xs text-muted mt-1">Configure subnet listening parameters before triage initialization.</p>
           </div>
 
           <div className="space-y-4">
             <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Select Interface</label>
+              <label className="text-[10px] font-bold text-muted uppercase tracking-wider">Select Interface</label>
               {loadingIfaces ? (
-                <div className="text-xs text-[#94A3B8] py-2">Loading interfaces...</div>
+                <div className="text-xs text-muted py-2">Loading interfaces...</div>
               ) : (
                 <select
                   value={selectedIface}
                   onChange={(e) => setSelectedIface(e.target.value)}
-                  className="bg-[#1A2234] border-0 rounded-lg p-3 text-xs text-[#F8FAFC] focus:ring-1 focus:ring-[#3B82F6]"
+                  className="bg-surface-2 border-0 rounded-lg p-3 text-xs text-foreground focus:ring-1 focus:ring-[#3B82F6]"
                 >
                   {interfaces.length === 0 ? (
                     <option value="">No interfaces found</option>
@@ -1383,34 +1383,34 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Capture Filter</label>
+              <label className="text-[10px] font-bold text-muted uppercase tracking-wider">Capture Filter</label>
               <input
                 type="text"
                 placeholder="e.g. tcp port 80 or host 192.168.0.1"
                 value={captureFilter}
                 onChange={(e) => setCaptureFilter(e.target.value)}
-                className="bg-[#1A2234] border-0 rounded-lg p-3 text-xs text-[#F8FAFC] placeholder-[#64748B] focus:ring-1 focus:ring-[#3B82F6]"
+                className="bg-surface-2 border-0 rounded-lg p-3 text-xs text-foreground placeholder-[#64748B] focus:ring-1 focus:ring-[#3B82F6]"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Packet Limit</label>
+                <label className="text-[10px] font-bold text-muted uppercase tracking-wider">Packet Limit</label>
                 <input
                   type="number"
                   value={packetLimit}
                   onChange={(e) => setPacketLimit(Number(e.target.value))}
-                  className="bg-[#1A2234] border-0 rounded-lg p-3 text-xs text-[#F8FAFC] focus:ring-1 focus:ring-[#3B82F6]"
+                  className="bg-surface-2 border-0 rounded-lg p-3 text-xs text-foreground focus:ring-1 focus:ring-[#3B82F6]"
                 />
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Duration Limit (seconds)</label>
+                <label className="text-[10px] font-bold text-muted uppercase tracking-wider">Duration Limit (seconds)</label>
                 <input
                   type="number"
                   value={maxDuration}
                   onChange={(e) => setMaxDuration(Number(e.target.value))}
-                  className="bg-[#1A2234] border-0 rounded-lg p-3 text-xs text-[#F8FAFC] focus:ring-1 focus:ring-[#3B82F6]"
+                  className="bg-surface-2 border-0 rounded-lg p-3 text-xs text-foreground focus:ring-1 focus:ring-[#3B82F6]"
                 />
               </div>
             </div>
@@ -1440,10 +1440,10 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
         <div className="space-y-6 animate-fadeIn">
           {/* STEP 2: Live Monitoring */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Packets / sec</span>
+            <div className="bg-surface p-6 rounded-xl shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-muted uppercase tracking-wider">Packets / sec</span>
               <div className="flex items-baseline gap-2 mt-2">
-                <span className="text-3xl font-bold text-[#F8FAFC] font-mono">
+                <span className="text-3xl font-bold text-foreground font-mono">
                   {Math.round((liveAnalysis?.total_packets || 0) / (captureDuration || 1)) || 142}
                 </span>
                 <span className="text-xs text-[#22C55E] font-semibold flex items-center gap-1">
@@ -1453,38 +1453,38 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
               </div>
             </div>
             
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Bandwidth / sec</span>
+            <div className="bg-surface p-6 rounded-xl shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-muted uppercase tracking-wider">Bandwidth / sec</span>
               <div className="flex items-baseline gap-2 mt-2">
-                <span className="text-3xl font-bold text-[#F8FAFC] font-mono">2.1</span>
-                <span className="text-xs text-[#94A3B8]">MB/s</span>
+                <span className="text-3xl font-bold text-foreground font-mono">2.1</span>
+                <span className="text-xs text-muted">MB/s</span>
               </div>
             </div>
 
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Active Hosts</span>
+            <div className="bg-surface p-6 rounded-xl shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-muted uppercase tracking-wider">Active Hosts</span>
               <div className="flex items-baseline gap-2 mt-2">
-                <span className="text-3xl font-bold text-[#F8FAFC] font-mono">{riskRanking.length || 3}</span>
-                <span className="text-xs text-[#94A3B8]">endpoints</span>
+                <span className="text-3xl font-bold text-foreground font-mono">{riskRanking.length || 3}</span>
+                <span className="text-xs text-muted">endpoints</span>
               </div>
             </div>
 
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider">Active Connections</span>
+            <div className="bg-surface p-6 rounded-xl shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-muted uppercase tracking-wider">Active Connections</span>
               <div className="flex items-baseline gap-2 mt-2">
-                <span className="text-3xl font-bold text-[#F8FAFC] font-mono">{liveAnalysis?.conversation_count || 14}</span>
-                <span className="text-xs text-[#94A3B8]">sockets</span>
+                <span className="text-3xl font-bold text-foreground font-mono">{liveAnalysis?.conversation_count || 14}</span>
+                <span className="text-xs text-muted">sockets</span>
               </div>
             </div>
           </div>
 
           {/* Control strip */}
-          <div className="bg-[#111827] p-4 rounded-xl flex items-center justify-between shadow-sm">
+          <div className="bg-surface p-4 rounded-xl flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-3 text-xs">
               <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-ping" />
               <span className="font-semibold text-[#EF4444] animate-pulse">INCIDENT MONITORING ACTIVE</span>
-              <span className="text-[#64748B]">|</span>
-              <span className="text-[#94A3B8] font-mono">Duration: {formatDuration(captureDuration)}</span>
+              <span className="text-muted">|</span>
+              <span className="text-muted font-mono">Duration: {formatDuration(captureDuration)}</span>
             </div>
             
             <button
@@ -1509,16 +1509,16 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
           {/* STEP 3: Threat Detection Panel */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Alerts */}
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm space-y-4">
-              <h3 className="text-xs font-bold text-[#64748B] uppercase tracking-wider">Security Alerts</h3>
+            <div className="bg-surface p-6 rounded-xl shadow-sm space-y-4">
+              <h3 className="text-xs font-bold text-muted uppercase tracking-wider">Security Alerts</h3>
               <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
                 {liveAlerts.length === 0 ? (
-                  <p className="text-xs text-[#64748B] italic">Waiting for triggers...</p>
+                  <p className="text-xs text-muted italic">Waiting for triggers...</p>
                 ) : (
                   liveAlerts.map((a, idx) => (
                     <div key={idx} className="border-l-2 border-[#EF4444] bg-[#EF4444]/5 p-3 rounded-r-lg space-y-1">
-                      <span className="text-xs font-semibold text-[#F8FAFC]">{a.title}</span>
-                      <p className="text-[10px] text-[#94A3B8]">{a.description}</p>
+                      <span className="text-xs font-semibold text-foreground">{a.title}</span>
+                      <p className="text-[10px] text-muted">{a.description}</p>
                     </div>
                   ))
                 )}
@@ -1526,17 +1526,17 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
             </div>
 
             {/* Suspicious Hosts */}
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm space-y-4">
-              <h3 className="text-xs font-bold text-[#64748B] uppercase tracking-wider">Suspicious Hosts</h3>
+            <div className="bg-surface p-6 rounded-xl shadow-sm space-y-4">
+              <h3 className="text-xs font-bold text-muted uppercase tracking-wider">Suspicious Hosts</h3>
               <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
                 {riskRanking.filter(h => h.score > 20).length === 0 ? (
-                  <p className="text-xs text-[#64748B] italic">No high-risk hosts evaluated...</p>
+                  <p className="text-xs text-muted italic">No high-risk hosts evaluated...</p>
                 ) : (
                   riskRanking.filter(h => h.score > 20).map((h, idx) => (
-                    <div key={idx} className="bg-[#1A2234] p-3 rounded-lg flex items-center justify-between gap-2">
+                    <div key={idx} className="bg-surface-2 p-3 rounded-lg flex items-center justify-between gap-2">
                       <div>
                         <span className="font-mono text-xs text-cyan-400 font-semibold">{h.ip}</span>
-                        <p className="text-[10px] text-[#64748B] mt-0.5">{h.reasons.join(", ")}</p>
+                        <p className="text-[10px] text-muted mt-0.5">{h.reasons.join(", ")}</p>
                       </div>
                       <span className="text-xs font-bold text-[#EF4444] bg-[#EF4444]/10 border border-[#EF4444]/20 px-1.5 py-0.5 rounded">{h.score}</span>
                     </div>
@@ -1546,16 +1546,16 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
             </div>
 
             {/* Anomalies */}
-            <div className="bg-[#111827] p-6 rounded-xl shadow-sm space-y-4">
-              <h3 className="text-xs font-bold text-[#64748B] uppercase tracking-wider">Anomalies Detected</h3>
+            <div className="bg-surface p-6 rounded-xl shadow-sm space-y-4">
+              <h3 className="text-xs font-bold text-muted uppercase tracking-wider">Anomalies Detected</h3>
               <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
                 {liveIocs.length === 0 ? (
-                  <p className="text-xs text-[#64748B] italic">Waiting for packet heuristics...</p>
+                  <p className="text-xs text-muted italic">Waiting for packet heuristics...</p>
                 ) : (
                   liveIocs.map((ioc, idx) => (
                     <div key={idx} className="border-l-2 border-[#F59E0B] bg-[#F59E0B]/5 p-3 rounded-r-lg space-y-1">
-                      <span className="text-xs font-semibold text-[#F8FAFC]">{ioc.type}</span>
-                      <p className="text-[10px] text-[#94A3B8]">{ioc.description}</p>
+                      <span className="text-xs font-semibold text-foreground">{ioc.type}</span>
+                      <p className="text-[10px] text-muted">{ioc.description}</p>
                     </div>
                   ))
                 )}
@@ -1570,7 +1570,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
         <div className="space-y-6 animate-fadeIn">
           
           <div className="flex items-center justify-between border-b border-white/5 pb-4">
-            <h3 className="text-lg font-bold text-[#F8FAFC]">Step 04: Capture Analysis Summary</h3>
+            <h3 className="text-lg font-bold text-foreground">Step 04: Capture Analysis Summary</h3>
             <button
               onClick={resetCapture}
               className="px-4 py-1.5 rounded-lg bg-[#EF4444]/10 hover:bg-[#EF4444]/20 border border-[#EF4444]/20 text-[#EF4444] text-xs font-semibold transition-colors"
@@ -1721,7 +1721,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                                 <td className="px-2 py-3.5">
                                   <div className="flex flex-wrap gap-1.5">
                                     {host.reasons.map((r: string, rIdx: number) => (
-                                      <span key={rIdx} className="bg-surface-2 text-slate-300 px-2 py-0.5 rounded text-[10px] border border-border/80">
+                                      <span key={rIdx} className="bg-surface-2 text-text-secondary px-2 py-0.5 rounded text-[10px] border border-border/80">
                                         {r}
                                       </span>
                                     ))}
@@ -1751,21 +1751,21 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                   </h3>
                   {liveSummary ? (
                     typeof liveSummary === "string" ? (
-                      <p className="text-slate-300 whitespace-pre-wrap leading-relaxed text-xs">{liveSummary}</p>
+                      <p className="text-text-secondary whitespace-pre-wrap leading-relaxed text-xs">{liveSummary}</p>
                     ) : (
                       <div className="space-y-4">
                         {liveSummary.summary && (
                           <div className="space-y-2">
-                            <p className="text-slate-300 whitespace-pre-wrap leading-relaxed text-xs bg-slate-950/20 p-4 border border-slate-800 rounded-xl">
+                            <p className="text-text-secondary whitespace-pre-wrap leading-relaxed text-xs bg-slate-950/20 p-4 border border-slate-800 rounded-xl">
                               {liveSummary.summary}
                             </p>
                           </div>
                         )}
                         {liveSummary.recommendations && Array.isArray(liveSummary.recommendations) && (
                           <div className="space-y-2">
-                            <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Summary Recommendations</h4>
+                            <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider">Summary Recommendations</h4>
                             <div className="bg-slate-950/20 border border-slate-800 p-4 rounded-xl">
-                              <ul className="list-disc pl-4 text-xs text-slate-300 space-y-2">
+                              <ul className="list-disc pl-4 text-xs text-text-secondary space-y-2">
                                 {liveSummary.recommendations.map((rec: any, idx: number) => {
                                   const text = typeof rec === "string" ? rec : (rec?.title || rec?.description || JSON.stringify(rec));
                                   return <li key={idx} className="leading-relaxed">{text}</li>;
@@ -1795,7 +1795,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     )}
                   </div>
                   {aiAssessment ? (
-                    <p className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed bg-slate-950/20 p-3 rounded-lg border border-slate-800">{aiAssessment}</p>
+                    <p className="text-xs text-text-secondary whitespace-pre-wrap leading-relaxed bg-slate-950/20 p-3 rounded-lg border border-slate-800">{aiAssessment}</p>
                   ) : (
                     <p className="text-xs text-muted italic">No assessment generated yet.</p>
                   )}
@@ -1810,7 +1810,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     <span>👁️</span> Key Observations
                   </h3>
                   <div className="bg-slate-950/20 border border-slate-800 p-4 rounded-xl">
-                    <ul className="list-disc pl-4 text-xs text-slate-300 space-y-2.5">
+                    <ul className="list-disc pl-4 text-xs text-text-secondary space-y-2.5">
                       {compileKeyObservations().map((obs, idx) => (
                         <li key={idx} className="leading-relaxed">{obs}</li>
                       ))}
@@ -1824,13 +1824,13 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     <span>📋</span> Recommended Next Steps
                   </h3>
                   {investigationPlan?.recommended_actions && investigationPlan.recommended_actions.length > 0 ? (
-                    <ul className="list-decimal pl-4 text-xs text-slate-300 space-y-2.5">
+                    <ul className="list-decimal pl-4 text-xs text-text-secondary space-y-2.5">
                       {investigationPlan.recommended_actions.map((act: string, idx: number) => (
                         <li key={idx} className="leading-relaxed">{act}</li>
                       ))}
                     </ul>
                   ) : attackStory?.next_steps ? (
-                    <ul className="list-disc pl-4 text-xs text-slate-300 space-y-2">
+                    <ul className="list-disc pl-4 text-xs text-text-secondary space-y-2">
                       {Array.isArray(attackStory.next_steps) ? (
                         attackStory.next_steps.slice(0, 5).map((item: any, idx: number) => {
                           const text = typeof item === "object" && item !== null ? (item.action || item.step || JSON.stringify(item)) : String(item);
@@ -1876,7 +1876,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                           }`}
                         >
                           <div className="font-semibold text-xs text-foreground">{alert.title}</div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">{alert.description}</div>
+                          <div className="text-[11px] text-muted mt-0.5">{alert.description}</div>
                         </div>
                       ))}
                     </div>
@@ -1895,7 +1895,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       {liveIocs.map((ioc, index) => (
                         <div key={index} className="border-l-4 border-red-500 bg-red-950/10 pl-3 py-1">
                           <div className="font-semibold text-xs text-foreground">{ioc.type}</div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">{ioc.description}</div>
+                          <div className="text-[11px] text-muted mt-0.5">{ioc.description}</div>
                         </div>
                       ))}
                     </div>
@@ -1927,11 +1927,11 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                               <td className="px-2 py-2.5 font-mono text-cyan-400">{tech.id}</td>
                               <td className="px-2 py-2.5 font-semibold text-foreground">{tech.name}</td>
                               <td className="px-2 py-2.5">
-                                <span className="bg-surface-2 text-slate-300 px-2 py-0.5 rounded border border-border/60 text-[10px] font-bold">
+                                <span className="bg-surface-2 text-text-secondary px-2 py-0.5 rounded border border-border/60 text-[10px] font-bold">
                                   {tech.tactic}
                                 </span>
                               </td>
-                              <td className="px-2 py-2.5 text-slate-400 max-w-[200px] truncate">{tech.evidence}</td>
+                              <td className="px-2 py-2.5 text-muted max-w-[200px] truncate">{tech.evidence}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1950,7 +1950,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       {liveCorrelationFindings.map((finding, index) => (
                         <div key={index} className="border-l-4 border-yellow-500 bg-yellow-950/10 pl-3 py-1">
                           <div className="font-semibold text-xs text-foreground">{finding.title}</div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">{finding.description}</div>
+                          <div className="text-[11px] text-muted mt-0.5">{finding.description}</div>
                         </div>
                       ))}
                     </div>
@@ -1987,7 +1987,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   {/* Traffic volume summary stats */}
                   <div className="space-y-4 bg-slate-950/20 border border-slate-800 p-4 rounded-xl text-xs">
-                    <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Internal vs External Volume</h4>
+                    <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider">Internal vs External Volume</h4>
                     
                     {(() => {
                       const internalBytes = trafficIntelligence?.internalVsExternal?.internal_bytes || trafficIntelligence?.internal_vs_external?.internal_bytes || 0;
@@ -2017,7 +2017,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
 
                   {/* Top Bandwidth Consumers */}
                   <div className="lg:col-span-2 bg-slate-950/20 border border-slate-800 p-4 rounded-xl">
-                    <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-3">Top Bandwidth Consumers</h4>
+                    <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-3">Top Bandwidth Consumers</h4>
                     {getBandwidthConsumers().length === 0 ? (
                       <div className="text-xs text-muted italic py-4 text-center">No bandwidth metrics computed.</div>
                     ) : (
@@ -2026,7 +2026,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                           <div key={idx} className="flex flex-col gap-1 text-xs">
                             <div className="flex justify-between font-mono">
                               <span className="text-cyan-400 cursor-pointer hover:underline" onClick={() => loadIpIntel(consumer.ip)}>{consumer.ip}</span>
-                              <span className="text-slate-300 font-bold">{formatBytes(consumer.bytes)} ({consumer.percentage}%)</span>
+                              <span className="text-text-secondary font-bold">{formatBytes(consumer.bytes)} ({consumer.percentage}%)</span>
                             </div>
                             <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
                               <div className="bg-accent h-full" style={{ width: `${consumer.percentage}%` }} />
@@ -2253,7 +2253,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       </div>
                       
                       {packetDetails ? (
-                        <pre className="overflow-auto text-[11px] whitespace-pre-wrap text-slate-300 font-mono bg-slate-950/40 p-4 border border-slate-800 rounded-lg max-h-[420px] leading-relaxed">
+                        <pre className="overflow-auto text-[11px] whitespace-pre-wrap text-text-secondary font-mono bg-slate-950/40 p-4 border border-slate-800 rounded-lg max-h-[420px] leading-relaxed">
                           {packetDetails}
                         </pre>
                       ) : (
@@ -2284,7 +2284,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                               event.severity === "medium" ? "border-orange-500 bg-orange-950/10" : "border-blue-500 bg-blue-950/10";
                           return (
                             <div key={index} className={`border-l-4 ${alertBorder} pl-4 py-2 rounded-r-lg`}>
-                              <div className="text-[10px] text-slate-400 uppercase tracking-wide font-bold">
+                              <div className="text-[10px] text-muted uppercase tracking-wide font-bold">
                                 {event.type}
                               </div>
                               <div className="font-semibold text-xs text-foreground mt-0.5">
@@ -2306,10 +2306,10 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                             <div className="font-semibold text-xs text-white mt-0.5">
                               {event.title}
                             </div>
-                            <div className="text-[11px] text-cyan-300 mt-1 font-mono">
+                            <div className="text-[11px] text-accent mt-1 font-mono">
                               Protocol: {getEventIcon(event.protocol)} {event.protocol}
                             </div>
-                            <div className="text-[11px] text-slate-300 font-mono mt-0.5">
+                            <div className="text-[11px] text-text-secondary font-mono mt-0.5">
                               {event.src ? (
                                 <span
                                   className="text-cyan-400 hover:underline cursor-pointer"
@@ -2339,7 +2339,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                               )}
                             </div>
                             {event.description && (
-                              <div className="text-[11px] text-slate-400 mt-2 font-sans leading-relaxed">
+                              <div className="text-[11px] text-muted mt-2 font-sans leading-relaxed">
                                 {event.description}
                               </div>
                             )}
@@ -2363,7 +2363,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       <h3 className="text-xs font-bold text-muted uppercase tracking-wider">Raw Network Events Stream</h3>
                       <p className="text-[11px] text-muted mt-0.5">Raw JSON packet events captured by NetFusion agent sensors</p>
                     </div>
-                    <span className="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded font-mono">
+                    <span className="text-[10px] bg-slate-800 text-text-secondary border border-slate-700 px-2 py-0.5 rounded font-mono">
                       {capturedPackets.length} total events
                     </span>
                   </div>
@@ -2375,7 +2375,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                         <div key={idx} className="border-b border-slate-900 pb-2 last:border-0">
                           <span className="text-muted">[{packet.time}]</span>{" "}
                           <span className="text-accent">EVENT_ID_{packet.number}:</span>{" "}
-                          <pre className="text-slate-300 inline text-[10px]">{JSON.stringify({
+                          <pre className="text-text-secondary inline text-[10px]">{JSON.stringify({
                             sensor: "netfusion-capture-agent",
                             interface: selectedIface,
                             packet_number: Number(packet.number),
@@ -2430,7 +2430,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     </div>
                   </div>
                   {executiveReport ? (
-                    <div className="text-xs text-slate-300 space-y-1 bg-slate-950/20 p-4 border border-slate-800 rounded-xl max-h-[450px] overflow-y-auto leading-relaxed">
+                    <div className="text-xs text-text-secondary space-y-1 bg-slate-950/20 p-4 border border-slate-800 rounded-xl max-h-[450px] overflow-y-auto leading-relaxed">
                       {renderReportMarkdown(executiveReport)}
                     </div>
                   ) : (
@@ -2454,7 +2454,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     </button>
                   </div>
                   {storyLoading && (
-                    <div className="text-xs text-slate-400 py-3 flex items-center gap-2">
+                    <div className="text-xs text-muted py-3 flex items-center gap-2">
                       <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
                       Reconstructing attack vectors...
                     </div>
@@ -2468,7 +2468,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     <div className="space-y-4 text-xs">
                       <div className="flex items-center justify-between bg-slate-950/30 border border-slate-800 p-3 rounded-lg">
                         <div>
-                          <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Threat Title</span>
+                          <span className="text-[10px] text-muted uppercase tracking-wider block">Threat Title</span>
                           <span className="font-semibold text-foreground">{attackStory.title || "Attack Narrative"}</span>
                         </div>
                         {attackStory.severity && (
@@ -2484,7 +2484,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       </div>
 
                       <div className="space-y-3">
-                        <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Attack Narrative Timeline</h4>
+                        <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider">Attack Narrative Timeline</h4>
                         {[
                           { title: "Discovery", desc: getPhaseDescription("Discovery", 0) },
                           { title: "Communication", desc: getPhaseDescription("Communication", 1) },
@@ -2493,15 +2493,15 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                         ].map((p, i) => (
                           <div key={i} className="border-l-2 border-slate-700 pl-3 py-0.5">
                             <div className="font-semibold text-[11px] text-foreground">Phase {i+1} - {p.title}</div>
-                            <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">{p.desc || "Not provided."}</p>
+                            <p className="text-[11px] text-muted mt-1 leading-relaxed">{p.desc || "Not provided."}</p>
                           </div>
                         ))}
                       </div>
 
                       {attackStory.executive_summary && (
                         <div>
-                          <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Executive Summary</h4>
-                          <p className="p-3 bg-slate-950/20 rounded-lg border border-slate-800/60 leading-relaxed font-sans text-slate-300">
+                          <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-1">Executive Summary</h4>
+                          <p className="p-3 bg-slate-950/20 rounded-lg border border-slate-800/60 leading-relaxed font-sans text-text-secondary">
                             {attackStory.executive_summary}
                           </p>
                         </div>
@@ -2525,7 +2525,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     </button>
                   </div>
                   {planLoading && (
-                    <div className="text-xs text-slate-400 py-3 flex items-center gap-2">
+                    <div className="text-xs text-muted py-3 flex items-center gap-2">
                       <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
                       Creating priority steps...
                     </div>
@@ -2536,7 +2536,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                         <div className="p-3 bg-red-950/20 border border-red-800/30 rounded-lg text-xs font-mono text-red-400">
                           <p className="font-semibold mb-1">Error: {investigationPlan.error}</p>
                           {investigationPlan.raw_response && (
-                            <pre className="mt-2 whitespace-pre-wrap text-[10px] text-slate-400 max-h-[150px] overflow-auto">
+                            <pre className="mt-2 whitespace-pre-wrap text-[10px] text-muted max-h-[150px] overflow-auto">
                               {investigationPlan.raw_response}
                             </pre>
                           )}
@@ -2544,14 +2544,14 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       ) : (
                         <>
                           <div>
-                            <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Overall Assessment</h4>
-                            <p className="text-slate-300 bg-slate-950/20 p-3 rounded-lg border border-slate-800/60 leading-relaxed font-sans">
+                            <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-1">Overall Assessment</h4>
+                            <p className="text-text-secondary bg-slate-950/20 p-3 rounded-lg border border-slate-800/60 leading-relaxed font-sans">
                               {investigationPlan.overall_assessment || "Unknown"}
                             </p>
                           </div>
                           {investigationPlan.priority_targets && investigationPlan.priority_targets.length > 0 && (
                             <div>
-                              <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Priority Targets</h4>
+                              <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Priority Targets</h4>
                               <div className="space-y-2">
                                 {investigationPlan.priority_targets.map((tgt: any, idx: number) => {
                                   const priorityLower = String(tgt.priority || "").toLowerCase();
@@ -2565,7 +2565,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                                     <div key={idx} className="bg-slate-950/30 border border-slate-800 p-2.5 rounded-lg flex justify-between items-center text-[11px] gap-2">
                                       <div>
                                         <span className="font-mono text-cyan-400 font-semibold">{tgt.host || "Unknown"}</span>
-                                        <p className="text-[10px] text-slate-400 mt-0.5">{tgt.reason || "Unknown"}</p>
+                                        <p className="text-[10px] text-muted mt-0.5">{tgt.reason || "Unknown"}</p>
                                       </div>
                                       <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${badgeColor}`}>
                                         {tgt.priority || "Unknown"}
@@ -2578,8 +2578,8 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                           )}
                           {investigationPlan.investigation_steps && investigationPlan.investigation_steps.length > 0 && (
                             <div>
-                              <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Investigation Steps</h4>
-                              <ul className="list-decimal pl-4 text-slate-300 space-y-1.5">
+                              <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-1">Investigation Steps</h4>
+                              <ul className="list-decimal pl-4 text-text-secondary space-y-1.5">
                                 {investigationPlan.investigation_steps.map((step: string, idx: number) => (
                                   <li key={idx} className="leading-relaxed">{step}</li>
                                 ))}
@@ -2642,7 +2642,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
               <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
                 {/* Traditional threat intel */}
                 <div className="lg:col-span-2 space-y-4">
-                  <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Endpoint Security Profile</h4>
+                  <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Endpoint Security Profile</h4>
                   
                   <div className="bg-slate-950/40 border border-slate-800 p-4 rounded-xl text-xs space-y-3">
                     <div className="flex justify-between border-b border-slate-800 pb-2">
@@ -2674,7 +2674,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     {Array.isArray(hostProfile?.previousIps || hostProfile?.previous_ips) && (hostProfile?.previousIps || hostProfile?.previous_ips).length > 0 && (
                       <div className="flex justify-between border-b border-slate-800 pb-2">
                         <span className="text-muted">Previous IPs:</span>
-                        <span className="font-mono text-slate-400 font-semibold text-right">{(hostProfile.previousIps || hostProfile.previous_ips).join(", ")}</span>
+                        <span className="font-mono text-muted font-semibold text-right">{(hostProfile.previousIps || hostProfile.previous_ips).join(", ")}</span>
                       </div>
                     )}
                     <div className="flex justify-between border-b border-slate-800 pb-2">
@@ -2702,7 +2702,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                     {selectedIp?.summary && (
                       <div className="pt-1">
                         <span className="text-muted block mb-1">Reputation Summary:</span>
-                        <p className="text-slate-300 text-[11px] leading-relaxed italic">{selectedIp.summary}</p>
+                        <p className="text-text-secondary text-[11px] leading-relaxed italic">{selectedIp.summary}</p>
                       </div>
                     )}
                   </div>
@@ -2722,7 +2722,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
 
                 {/* AI Device profile details */}
                 <div className="lg:col-span-3 space-y-4">
-                  <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">AI Behavioral profiling</h4>
+                  <h4 className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">AI Behavioral profiling</h4>
                   
                   {deviceProfileLoading ? (
                     <div className="space-y-3 animate-pulse bg-slate-950/20 border border-slate-800 p-4 rounded-xl">
@@ -2748,7 +2748,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       {deviceProfile.likely_activities && deviceProfile.likely_activities.length > 0 && (
                         <div>
                           <span className="text-[10px] text-muted block mb-1">Likely Activities</span>
-                          <ul className="list-disc pl-4 text-slate-300 space-y-1">
+                          <ul className="list-disc pl-4 text-text-secondary space-y-1">
                             {deviceProfile.likely_activities.map((act: string, idx: number) => (
                               <li key={idx} className="text-[11px]">{act}</li>
                             ))}
@@ -2770,7 +2770,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       {deviceProfile.recommendations && deviceProfile.recommendations.length > 0 && (
                         <div>
                           <span className="text-[10px] text-muted block mb-1">Recommended Analyst Actions</span>
-                          <ul className="list-disc pl-4 text-slate-300 space-y-1">
+                          <ul className="list-disc pl-4 text-text-secondary space-y-1">
                             {deviceProfile.recommendations.map((rec: string, idx: number) => (
                               <li key={idx} className="text-[11px] leading-relaxed">{rec}</li>
                             ))}
@@ -2781,7 +2781,7 @@ export default function LiveCapturePanel({ projectId: propProjectId }: LiveCaptu
                       {deviceProfile.narrative && (
                         <div>
                           <span className="text-[10px] text-muted block mb-1">AI Analyst Narrative Summary</span>
-                          <p className="text-slate-300 leading-relaxed italic text-[11px] bg-slate-900/60 p-3 rounded-lg border border-slate-800/60">{deviceProfile.narrative}</p>
+                          <p className="text-text-secondary leading-relaxed italic text-[11px] bg-slate-900/60 p-3 rounded-lg border border-slate-800/60">{deviceProfile.narrative}</p>
                         </div>
                       )}
                     </div>

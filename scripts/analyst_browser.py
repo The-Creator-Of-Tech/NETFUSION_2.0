@@ -62,15 +62,17 @@ def run():
             workbench_path=project_path+"/evidence"
             expect(page.locator("main, [role='main']").first).to_be_visible(timeout=15000)
             no_page_overflow("desktop dashboard")
-            capture("netfusion-investigations-desktop.png",False)
             project_link=page.locator(f'a[href="{project_path}"]:visible').first
             expect(project_link).to_be_visible(timeout=15000)
+            # Capture actual loaded investigation data, not the route's loading shell.
+            page.evaluate("document.fonts.ready")
+            capture("netfusion-investigations-desktop.png",False)
             project_link.click()
             page.wait_for_url("**"+project_path,timeout=20000)
             no_page_overflow("desktop project")
-            capture("netfusion-project-desktop.png",False)
             evidence_link=page.locator(f'a[href="{workbench_path}"]:visible').first
             expect(evidence_link).to_be_visible(timeout=15000)
+            capture("netfusion-project-desktop.png",False)
             evidence_link.click()
             page.wait_for_url("**"+workbench_path,timeout=20000)
             print("PASS meaningful project and evidence navigation links")

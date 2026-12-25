@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import ConsoleIcon from "@/components/ConsoleIcon";
 import CopilotToggle from "@/components/copilot/CopilotToggle";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -277,8 +278,8 @@ export default function ProjectSidebar({ projectId }: Props) {
   const renderItem=(item:typeof settingsItem)=>{
     const active=isActive(item.href);
     return <Link key={item.label} href={base+item.href} onClick={()=>setMobileOpen(false)} aria-current={active?"page":undefined}
-      className={`flex items-center gap-2.5 px-3 py-2 rounded text-[13px] min-h-[36px] ${active?"bg-[#1b304a] text-[#a9d0ff] font-semibold":"text-muted hover:bg-surface-hover hover:text-foreground"}`}>
-      <span className="shrink-0 opacity-80" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
+      className="nf-nav-link">
+      <span className="shrink-0" aria-hidden="true">{item.href===""?<ConsoleIcon name="grid" width={18} height={18}/>:item.href==="/evidence"?<ConsoleIcon name="evidence" width={18} height={18}/>:item.href==="/assets"?<ConsoleIcon name="layers" width={18} height={18}/>:item.href==="/timeline"?<ConsoleIcon name="clock" width={18} height={18}/>:item.href==="/notes"||item.href==="/reports"?<ConsoleIcon name="file" width={18} height={18}/>:item.icon}</span><span>{item.label}</span>
     </Link>;
   };
   return <>
@@ -286,18 +287,18 @@ export default function ProjectSidebar({ projectId }: Props) {
       <button className="nf-button" aria-label="Open navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(true)}>☰ &nbsp; Project navigation</button><span className="md:hidden"><CopilotToggle/></span><Link href={base+"/evidence"} className="hidden sm:block text-sm text-accent">Evidence Workbench</Link>
     </div>
     {mobileOpen&&<button className="fixed inset-0 z-40 bg-black/70 lg:hidden" aria-label="Close navigation backdrop" onClick={()=>setMobileOpen(false)}/>}
-    <aside className={`w-[220px] shrink-0 bg-surface border-r border-border flex-col h-full fixed inset-y-0 left-0 z-50 lg:relative lg:z-auto lg:flex ${mobileOpen?"flex":"hidden"}`}>
+    <aside className={`w-[232px] shrink-0 nf-rail flex-col h-full fixed inset-y-0 left-0 z-50 lg:relative lg:z-auto lg:flex ${mobileOpen?"flex":"hidden"}`}>
       <div className="lg:hidden px-3 py-3 flex justify-between border-b border-border"><span className="nf-heading">Project menu</span><button aria-label="Close navigation" onClick={()=>setMobileOpen(false)}>✕</button></div>
-      <nav aria-label="Project navigation" className="flex-1 overflow-y-auto px-3 py-4">
-        <p className="nf-eyebrow px-3 mb-3">Investigation</p>
+      <nav aria-label="Project navigation" className="flex-1 overflow-y-auto px-4 py-6">
+        <p className="nf-eyebrow px-3 mb-4">Investigation</p>
         {navSections.filter(s=>!advanced.includes(s.title)).map(s=><div key={s.title} className="space-y-0.5 mb-1">{s.items.map(renderItem)}</div>)}
-        <div className="mt-5 pt-4 border-t border-border"><p className="nf-eyebrow px-3 mb-2">Advanced tools</p>{navSections.filter(s=>advanced.includes(s.title)).map(s=>{
+        <div className="mt-7 pt-5 border-t border-border"><p className="nf-eyebrow px-3 mb-2">Advanced tools</p>{navSections.filter(s=>advanced.includes(s.title)).map(s=>{
           const active=s.items.some(it=>isActive(it.href));const open=expanded[s.title]??active;
-          return <div key={s.title} className="mb-1"><button className="w-full px-3 py-2 text-left flex justify-between text-sm text-muted hover:text-foreground" aria-expanded={open} onClick={()=>setExpanded(prev=>({...prev,[s.title]:!open}))}>{s.title[0]+s.title.slice(1).toLowerCase()} <span aria-hidden="true">{open?"−":"+"}</span></button>{open&&<div className="pl-2">{s.items.map(renderItem)}</div>}</div>;
+          return <div key={s.title} className="mb-1"><button className="w-full px-3 py-2 text-left flex justify-between text-sm font-semibold text-muted hover:text-foreground" aria-expanded={open} onClick={()=>setExpanded(prev=>({...prev,[s.title]:!open}))}>{s.title[0]+s.title.slice(1).toLowerCase()} <span aria-hidden="true">{open?"−":"+"}</span></button>{open&&<div className="pl-2">{s.items.map(renderItem)}</div>}</div>;
         })}</div>
       </nav>
       <div className="px-3 py-3 border-t border-border">{renderItem(settingsItem)}</div>
-      <div className="px-6 pb-4 nf-muted">Authorized use only</div>
+      <div className="px-6 pb-5 nf-muted">Authorized investigations only</div>
     </aside>
   </>;
 }

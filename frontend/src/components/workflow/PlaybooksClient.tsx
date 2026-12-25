@@ -211,8 +211,8 @@ export default function PlaybooksClient({ projectId }: Props) {
               key={t.id}
               className={`flex items-start gap-3 rounded-xl border px-4 py-3 shadow-lg text-xs backdrop-blur-sm ${
                 t.status === "success"
-                  ? "bg-green-500/10 border-green-500/20 text-green-300"
-                  : "bg-red-500/10 border-red-500/20 text-red-300"
+                  ? "bg-green-500/10 border-green-500/20 text-success"
+                  : "bg-red-500/10 border-red-500/20 text-danger"
               }`}
             >
               <span className="text-base mt-0.5">{t.status === "success" ? "▶" : "✕"}</span>
@@ -223,10 +223,10 @@ export default function PlaybooksClient({ projectId }: Props) {
                   <div className="mt-1.5 flex items-center gap-2">
                     <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
                       t.execution.status === "running"
-                        ? "bg-green-500/20 text-green-300"
+                        ? "bg-green-500/20 text-success"
                         : t.execution.status === "completed"
                         ? "bg-accent/20 text-accent"
-                        : "bg-red-500/20 text-red-300"
+                        : "bg-red-500/20 text-danger"
                     }`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${t.execution.status === "running" ? "bg-green-400 animate-pulse" : "bg-current"}`} />
                       {t.execution.status}

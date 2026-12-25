@@ -189,7 +189,7 @@ export default function NotesClient({ projectId, initialNote }: Props) {
 
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
-    <div className="p-6 h-full flex flex-col space-y-6 bg-[#0b0f19] min-h-screen text-slate-100">
+    <div className="p-6 h-full flex flex-col space-y-6 bg-background min-h-screen text-slate-100">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-surface/30 border border-border/40 rounded-xl p-5 shadow-lg">
         <div className="space-y-1">
@@ -423,7 +423,7 @@ export default function NotesClient({ projectId, initialNote }: Props) {
             <div className="space-y-1.5 text-muted">
               <div className="flex justify-between">
                 <span>PROJECT ID:</span>
-                <span className="text-slate-200">{projectId.slice(0, 13)}...</span>
+                <span className="text-foreground">{projectId.slice(0, 13)}...</span>
               </div>
               <div className="flex justify-between">
                 <span>CASE STATE:</span>

@@ -80,22 +80,22 @@ type DrawerTab = "overview" | "findings" | "alerts" | "timeline" | "notes";
 // ── Vendor logo map ────────────────────────────────────────────────────────────
 
 const VENDOR_ICONS: Record<string, { icon: string; color: string; bg: string }> = {
-  dell:    { icon: "🖥️",  color: "text-blue-300",   bg: "bg-blue-500/10 border-blue-500/20" },
+  dell:    { icon: "🖥️",  color: "text-accent",   bg: "bg-blue-500/10 border-blue-500/20" },
   apple:   { icon: "🍎",  color: "text-gray-300",   bg: "bg-gray-500/10 border-gray-500/20" },
-  samsung: { icon: "📱",  color: "text-cyan-300",   bg: "bg-cyan-500/10 border-cyan-500/20" },
+  samsung: { icon: "📱",  color: "text-accent",   bg: "bg-cyan-500/10 border-cyan-500/20" },
   hp:      { icon: "💻",  color: "text-indigo-300", bg: "bg-indigo-500/10 border-indigo-500/20" },
-  cisco:   { icon: "🔗",  color: "text-green-300",  bg: "bg-green-500/10 border-green-500/20" },
+  cisco:   { icon: "🔗",  color: "text-success",  bg: "bg-green-500/10 border-green-500/20" },
   intel:   { icon: "⚡",  color: "text-blue-400",   bg: "bg-blue-500/10 border-blue-400/20" },
   windows: { icon: "🪟",  color: "text-sky-300",    bg: "bg-sky-500/10 border-sky-500/20" },
-  linux:   { icon: "🐧",  color: "text-yellow-300", bg: "bg-yellow-500/10 border-yellow-500/20" },
+  linux:   { icon: "🐧",  color: "text-warning", bg: "bg-yellow-500/10 border-yellow-500/20" },
   android: { icon: "🤖",  color: "text-green-400",  bg: "bg-green-500/10 border-green-500/20" },
   macos:   { icon: "💻",  color: "text-purple-300", bg: "bg-purple-500/10 border-purple-500/20" },
-  huawei:  { icon: "📡",  color: "text-red-300",    bg: "bg-red-500/10 border-red-500/20" },
+  huawei:  { icon: "📡",  color: "text-danger",    bg: "bg-red-500/10 border-red-500/20" },
   lenovo:  { icon: "🖥️",  color: "text-orange-300", bg: "bg-orange-500/10 border-orange-500/20" },
-  asus:    { icon: "💻",  color: "text-blue-300",   bg: "bg-blue-500/10 border-blue-500/20" },
-  "tp-link": { icon: "📡",  color: "text-green-300",  bg: "bg-green-500/10 border-green-500/20" },
+  asus:    { icon: "💻",  color: "text-accent",   bg: "bg-blue-500/10 border-blue-500/20" },
+  "tp-link": { icon: "📡",  color: "text-success",  bg: "bg-green-500/10 border-green-500/20" },
   netgear: { icon: "📡",  color: "text-purple-300", bg: "bg-purple-500/10 border-purple-500/20" },
-  default: { icon: "🖧",  color: "text-slate-400",  bg: "bg-slate-800 border-slate-700" },
+  default: { icon: "🖧",  color: "text-muted",  bg: "bg-slate-800 border-slate-700" },
 };
 
 function getVendorInfo(vendor?: string | null) {
@@ -137,7 +137,7 @@ function getSeverityConfig(sev: string) {
   if (s === "HIGH")     return "text-orange-400 bg-orange-500/10 border-orange-500/20";
   if (s === "MEDIUM")   return "text-yellow-400 bg-yellow-500/10 border-yellow-500/20";
   if (s === "LOW")      return "text-blue-400 bg-blue-500/10 border-blue-500/20";
-  return "text-slate-400 bg-slate-800 border-slate-700";
+  return "text-muted bg-slate-800 border-slate-700";
 }
 
 // ── Device name helper (exported for reuse) ────────────────────────────────────
@@ -204,8 +204,8 @@ function StatPill({ label, value, icon }: { label: string; value: string | numbe
   return (
     <div className="flex flex-col items-center gap-1 bg-slate-800/60 border border-slate-700 rounded-xl px-4 py-3 min-w-[76px]">
       <span className="text-lg leading-none">{icon}</span>
-      <span className="text-[#F8FAFC] font-bold text-sm">{value}</span>
-      <span className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">{label}</span>
+      <span className="text-foreground font-bold text-sm">{value}</span>
+      <span className="text-muted text-[10px] uppercase tracking-wider font-semibold">{label}</span>
     </div>
   );
 }
@@ -223,14 +223,14 @@ function TabButton({
       className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all duration-150 whitespace-nowrap ${
         active
           ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
-          : "text-slate-400 hover:text-[#F8FAFC] hover:bg-slate-700/50"
+          : "text-muted hover:text-foreground hover:bg-slate-700/50"
       }`}
     >
       {label}
       {count !== undefined && count > 0 && (
         <span
           className={`text-[9px] font-bold px-1 py-0.5 rounded-full ${
-            active ? "bg-cyan-500/20 text-cyan-400" : "bg-slate-700 text-slate-400"
+            active ? "bg-cyan-500/20 text-cyan-400" : "bg-slate-700 text-muted"
           }`}
         >
           {count}
@@ -282,7 +282,7 @@ export default function DeviceProfileDrawer({
       {/* Drawer panel */}
       <div
         ref={drawerRef}
-        className="relative w-full max-w-xl bg-[#0B1020] border-l border-slate-700/60 h-full flex flex-col shadow-2xl overflow-hidden animate-slide-in"
+        className="relative w-full max-w-xl bg-background border-l border-slate-700/60 h-full flex flex-col shadow-2xl overflow-hidden animate-slide-in"
       >
         {/* ── HEADER ─────────────────────────────────────────────────────── */}
         <div className="shrink-0 px-5 pt-5 pb-4 border-b border-slate-700/50 space-y-3 bg-gradient-to-b from-slate-900/80 to-transparent">
@@ -297,13 +297,13 @@ export default function DeviceProfileDrawer({
 
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="font-bold text-base text-[#F8FAFC] tracking-tight leading-tight truncate max-w-[220px]">
+                  <h2 className="font-bold text-base text-foreground tracking-tight leading-tight truncate max-w-[220px]">
                     {loading ? (
                       <span className="inline-block h-4 w-36 rounded bg-slate-700 animate-pulse" />
                     ) : deviceName}
                   </h2>
                   {device?.os && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded border border-slate-600 text-slate-400 font-mono flex items-center gap-1 shrink-0">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded border border-slate-600 text-muted font-mono flex items-center gap-1 shrink-0">
                       {osIcon} {device.os}
                     </span>
                   )}
@@ -311,7 +311,7 @@ export default function DeviceProfileDrawer({
 
                 {/* Sub label */}
                 {device && (device.vendor || device.deviceProfile?.device_type) && (
-                  <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                  <p className="text-[11px] text-muted mt-0.5 truncate">
                     {device.vendor || device.deviceProfile?.device_type}
                   </p>
                 )}
@@ -334,7 +334,7 @@ export default function DeviceProfileDrawer({
                             ? "text-emerald-400 bg-emerald-500/10 border-emerald-500/20"
                             : device.status === "offline"
                             ? "text-red-400 bg-red-500/10 border-red-500/20"
-                            : "text-slate-400 bg-slate-800 border-slate-700"
+                            : "text-muted bg-slate-800 border-slate-700"
                         }`}
                       >
                         {device.status === "online" && (
@@ -350,7 +350,7 @@ export default function DeviceProfileDrawer({
 
             <button
               onClick={onClose}
-              className="text-slate-400 hover:text-[#F8FAFC] transition-colors p-1.5 rounded-lg hover:bg-slate-700/50 shrink-0"
+              className="text-muted hover:text-foreground transition-colors p-1.5 rounded-lg hover:bg-slate-700/50 shrink-0"
               aria-label="Close device profile"
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -398,7 +398,7 @@ export default function DeviceProfileDrawer({
             </div>
           ) : !device ? (
             <div className="flex items-center justify-center h-full">
-              <p className="text-slate-400 text-sm">No device selected.</p>
+              <p className="text-muted text-sm">No device selected.</p>
             </div>
           ) : (
             <>
@@ -408,7 +408,7 @@ export default function DeviceProfileDrawer({
 
                   {/* Identity card */}
                   <div className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-4 space-y-3">
-                    <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Device Identity</h3>
+                    <h3 className="text-[10px] font-bold text-muted uppercase tracking-wider">Device Identity</h3>
                     <div className="space-y-2 text-xs">
                       {([
                         { label: "Device Name",      value: deviceName,                                            mono: false },
@@ -428,13 +428,13 @@ export default function DeviceProfileDrawer({
                             key={label}
                             className="flex justify-between items-start gap-4 pb-2 border-b border-slate-800/60 last:border-0 last:pb-0"
                           >
-                            <span className="text-slate-400 shrink-0">{label}</span>
+                            <span className="text-muted shrink-0">{label}</span>
                             <span className={`font-semibold text-right break-all ${
                               value === "--"
                                 ? "text-slate-500"
                                 : mono
                                 ? "font-mono text-cyan-400"
-                                : "text-[#F8FAFC]"
+                                : "text-foreground"
                             }`}>
                               {value ?? "--"}
                             </span>
@@ -446,7 +446,7 @@ export default function DeviceProfileDrawer({
 
                   {/* IP History */}
                   <div className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-4 space-y-3">
-                    <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">IP History</h3>
+                    <h3 className="text-[10px] font-bold text-muted uppercase tracking-wider">IP History</h3>
                     <IpHistoryChain history={ipHistory} current={device.ip} />
                   </div>
 
@@ -454,7 +454,7 @@ export default function DeviceProfileDrawer({
                   {device.riskReasons && device.riskReasons.length > 0 && (
                     <div className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-4 space-y-3">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Risk Evidence</h3>
+                        <h3 className="text-[10px] font-bold text-muted uppercase tracking-wider">Risk Evidence</h3>
                         <div className="flex items-center gap-2">
                           <div className="h-1.5 w-24 rounded-full bg-slate-800 overflow-hidden">
                             <div className={`h-full rounded-full ${risk.bar}`} style={{ width: `${Math.min(riskScore, 100)}%` }} />
@@ -464,7 +464,7 @@ export default function DeviceProfileDrawer({
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {device.riskReasons.map((r, i) => (
-                          <span key={i} className="bg-slate-800 text-slate-300 px-2.5 py-1 rounded text-xs border border-slate-700">
+                          <span key={i} className="bg-slate-800 text-text-secondary px-2.5 py-1 rounded text-xs border border-slate-700">
                             {r}
                           </span>
                         ))}
@@ -475,12 +475,12 @@ export default function DeviceProfileDrawer({
                   {/* AI Behavioral Profile */}
                   {device.deviceProfile && (
                     <div className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-4 space-y-3">
-                      <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">AI Behavioral Profile</h3>
+                      <h3 className="text-[10px] font-bold text-muted uppercase tracking-wider">AI Behavioral Profile</h3>
                       <div className="grid grid-cols-2 gap-3 text-xs">
                         {device.deviceProfile.device_type && (
                           <div>
                             <span className="text-slate-500 block text-[10px]">Device Type</span>
-                            <span className="text-[#F8FAFC] font-semibold">{device.deviceProfile.device_type}</span>
+                            <span className="text-foreground font-semibold">{device.deviceProfile.device_type}</span>
                           </div>
                         )}
                         {device.deviceProfile.confidence && (
@@ -495,7 +495,7 @@ export default function DeviceProfileDrawer({
                       {device.deviceProfile.likely_activities && device.deviceProfile.likely_activities.length > 0 && (
                         <div>
                           <span className="text-[10px] text-slate-500 block mb-1">Likely Activities</span>
-                          <ul className="space-y-1 text-xs text-slate-300">
+                          <ul className="space-y-1 text-xs text-text-secondary">
                             {device.deviceProfile.likely_activities.map((a, i) => (
                               <li key={i} className="flex gap-1.5"><span className="text-cyan-500 shrink-0">›</span>{a}</li>
                             ))}
@@ -515,7 +515,7 @@ export default function DeviceProfileDrawer({
                       {device.deviceProfile.recommendations && device.deviceProfile.recommendations.length > 0 && (
                         <div>
                           <span className="text-[10px] text-slate-500 block mb-1">Recommendations</span>
-                          <ul className="space-y-1 text-xs text-slate-300">
+                          <ul className="space-y-1 text-xs text-text-secondary">
                             {device.deviceProfile.recommendations.map((r, i) => (
                               <li key={i} className="flex gap-1.5"><span className="text-orange-400 shrink-0">!</span>{r}</li>
                             ))}
@@ -523,7 +523,7 @@ export default function DeviceProfileDrawer({
                         </div>
                       )}
                       {device.deviceProfile.narrative && (
-                        <p className="text-[11px] text-slate-300 italic bg-slate-800/60 p-3 rounded-xl border border-slate-700/40 leading-relaxed">
+                        <p className="text-[11px] text-text-secondary italic bg-slate-800/60 p-3 rounded-xl border border-slate-700/40 leading-relaxed">
                           {device.deviceProfile.narrative}
                         </p>
                       )}
@@ -533,8 +533,8 @@ export default function DeviceProfileDrawer({
                   {/* Reputation summary */}
                   {device.summary && (
                     <div className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-4 space-y-2">
-                      <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Reputation Summary</h3>
-                      <p className="text-[11px] text-slate-300 leading-relaxed italic">{device.summary}</p>
+                      <h3 className="text-[10px] font-bold text-muted uppercase tracking-wider">Reputation Summary</h3>
+                      <p className="text-[11px] text-text-secondary leading-relaxed italic">{device.summary}</p>
                     </div>
                   )}
                 </div>
@@ -553,8 +553,8 @@ export default function DeviceProfileDrawer({
                             {(f.severity ?? "?").slice(0, 1)}
                           </span>
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#F8FAFC]">{f.type}</p>
-                            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{f.description}</p>
+                            <p className="text-sm font-semibold text-foreground">{f.type}</p>
+                            <p className="text-xs text-muted mt-0.5 leading-relaxed">{f.description}</p>
                             {f.createdAt && (
                               <p className="text-[10px] text-slate-500 mt-1">{new Date(f.createdAt).toLocaleDateString()}</p>
                             )}
@@ -584,8 +584,8 @@ export default function DeviceProfileDrawer({
                               : "border-blue-500"
                           }`}
                         >
-                          <p className="text-sm font-semibold text-[#F8FAFC]">{a.title}</p>
-                          {a.description && <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{a.description}</p>}
+                          <p className="text-sm font-semibold text-foreground">{a.title}</p>
+                          {a.description && <p className="text-xs text-muted mt-0.5 leading-relaxed">{a.description}</p>}
                           <span className={`text-[10px] font-bold uppercase mt-1.5 inline-block ${getSeverityConfig(a.severity)} px-1.5 py-0.5 rounded border`}>
                             {a.severity}
                           </span>
@@ -617,15 +617,15 @@ export default function DeviceProfileDrawer({
                           </div>
                           <div className="pb-3 min-w-0">
                             {ev.time && <p className="text-[10px] text-slate-500">{ev.time}</p>}
-                            <p className="text-xs font-semibold text-[#F8FAFC] mt-0.5">{ev.title}</p>
-                            {ev.description && <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{ev.description}</p>}
+                            <p className="text-xs font-semibold text-foreground mt-0.5">{ev.title}</p>
+                            {ev.description && <p className="text-[11px] text-muted mt-0.5 leading-relaxed">{ev.description}</p>}
                             {(ev.src || ev.dst) && (
                               <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                                 {ev.src && <span className="font-mono text-[10px] text-cyan-400">{ev.src}</span>}
                                 {ev.src && ev.dst && <span className="text-slate-600 text-[10px]">→</span>}
                                 {ev.dst && <span className="font-mono text-[10px] text-cyan-400">{ev.dst}</span>}
                                 {ev.protocol && (
-                                  <span className="text-[9px] bg-slate-800 border border-slate-700 text-slate-400 px-1 py-0.5 rounded">{ev.protocol}</span>
+                                  <span className="text-[9px] bg-slate-800 border border-slate-700 text-muted px-1 py-0.5 rounded">{ev.protocol}</span>
                                 )}
                               </div>
                             )}
@@ -651,7 +651,7 @@ export default function DeviceProfileDrawer({
         <div className="shrink-0 px-5 py-4 border-t border-slate-700/50 flex gap-2 bg-slate-900/40">
           <button
             onClick={onClose}
-            className="flex-1 border border-slate-600 text-slate-300 hover:text-[#F8FAFC] hover:border-slate-500 py-2 rounded-xl text-xs font-semibold transition-colors"
+            className="flex-1 border border-slate-600 text-text-secondary hover:text-foreground hover:border-slate-500 py-2 rounded-xl text-xs font-semibold transition-colors"
           >
             Close
           </button>
@@ -675,7 +675,7 @@ function EmptyTab({ icon, title, sub }: { icon: string; title: string; sub: stri
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center gap-2">
       <span className="text-3xl">{icon}</span>
-      <p className="text-slate-300 text-sm font-medium">{title}</p>
+      <p className="text-text-secondary text-sm font-medium">{title}</p>
       <p className="text-slate-500 text-xs">{sub}</p>
     </div>
   );

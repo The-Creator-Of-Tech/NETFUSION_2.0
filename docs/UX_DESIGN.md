@@ -4,7 +4,7 @@
 A professional should not spend time interpreting decorative charts or learning a maze of menus. The primary workflow is: open an authorized investigation, compare evidence, inspect exact observations, record a decision, and export a trustworthy report. The console must make this path obvious while preserving access to existing collection, case, and knowledge tools.
 
 ## Visual and interaction decisions
-- Quiet graphite/navy surfaces, compact type, high-contrast evidence text and one consistent blue action accent. Reserve amber for review and red for actual errors or verified severity. No decorative glowing borders, generic activity counters, or invented "risk" scores.
+- Paper-white and cool neutral surfaces, locally bundled Manrope interface typography and IBM Plex Mono for technical evidence, and one consistent indigo action accent. Refined whitespace and clear visual hierarchy prioritize long investigation sessions. Reserve amber for review and red for actual errors or verified severity. No decorative glowing borders, generic activity counters, or invented "risk" scores.
 - A single compact case context, useful navigation groups, evidence workbench as a primary workflow, optional specialist tools as secondary. User/project identity, role and data availability are visible.
 - In a recorded comparison, show the observation queue and evidence inspector immediately rather than putting full capture upload, history and decorative metrics ahead of investigation activity. Capture identities remain easy to inspect; long hashes are selectable and readable.
 - Distinguish recorded facts, unassessed or unavailable evidence, an incomplete connection, and a reviewer's disposition. A benign review is not a guarantee of safety. No external AI calls by default.
