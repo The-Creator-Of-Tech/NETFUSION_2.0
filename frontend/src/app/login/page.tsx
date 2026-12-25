@@ -47,7 +47,7 @@ function LoginForm() {
       <main className="flex-1 grid lg:grid-cols-[1fr_440px] gap-12 items-center max-w-6xl w-full mx-auto px-5 sm:px-10 py-10">
         <section className="hidden lg:block max-w-md">
           <p className="nf-eyebrow mb-4">Authorized network investigations</p>
-          <h1 className="text-4xl font-semibold tracking-tight leading-tight">Evidence first.<br/>Decisions documented.</h1>
+          <h2 className="text-4xl font-semibold tracking-tight leading-tight">Evidence first.<br/>Decisions documented.</h2>
           <p className="mt-5 text-muted leading-relaxed">A focused workspace for packet capture comparison, network observations and human review.</p>
           <ul className="mt-8 border-t border-border divide-y divide-border text-sm text-muted">
             <li className="py-4"><strong className="text-foreground font-medium">01</strong> &nbsp; Compare baseline and current captures</li>
@@ -57,7 +57,7 @@ function LoginForm() {
         </section>
         <section className="nf-panel p-6 sm:p-8 w-full max-w-md mx-auto">
           <p className="nf-eyebrow mb-2">Account access</p>
-          <h2 className="nf-title">Sign in</h2>
+          <h1 className="nf-title">Sign in</h1>
           <p className="text-sm text-muted mt-1 mb-6">Enter your workspace credentials.</p>
           {registered && (
             <div className="mb-4 text-sm text-success bg-success/10 border border-success/20 rounded-lg px-4 py-3">
@@ -116,9 +116,9 @@ function LoginForm() {
             </button>
           </form>
         <p className="mt-6 text-sm text-muted border-t border-border pt-4">
-          Don&apos;t have an account?{" "}
+          Need access? Contact the workspace owner. If public registration is enabled,{" "}
           <Link href="/register" className="text-accent hover:underline font-medium">
-            Register
+            register here
           </Link>
         </p>
         </section>

@@ -1,20 +1,12 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "react-hot-toast";
 import { validateEnv } from "@/lib/env";
 
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-  display: "swap",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
-  display: "swap",
-});
+// Bundled variable fonts keep the console reproducible without a remote font fetch.
+const inter = localFont({ src: "./fonts/GeistVF.woff", variable: "--font-inter", display: "swap" });
+const jetbrainsMono = localFont({ src: "./fonts/GeistMonoVF.woff", variable: "--font-jetbrains-mono", display: "swap" });
 
 export const metadata: Metadata = {
   title: "NetFusion — Network Investigation Workspace",

@@ -252,12 +252,17 @@ describe('Section 1 — ResponseCache', () => {
     expect(peeked!.stale).toBe(false);
   });
 
-  test('age returns ms since caching', async () => {
-    cache.set('a', 1, 10_000);
-    await new Promise((r) => setTimeout(r, 10));
-    const age = cache.age('a');
-    expect(age).not.toBeNull();
-    expect(age!).toBeGreaterThanOrEqual(10);
+  test('age returns ms since caching', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      cache.set('a', 1, 10_000);
+      expect(cache.age('a')).toBe(0);
+      vi.advanceTimersByTime(10);
+      expect(cache.age('a')).toBe(10);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('age returns null for missing key', () => {
