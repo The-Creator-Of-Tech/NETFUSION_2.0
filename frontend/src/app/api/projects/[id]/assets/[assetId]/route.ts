@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { guardProject } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -19,7 +20,7 @@ export async function PUT(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const body = await req.json();
+    const body = await readBoundedJson(req);
     const { ip, hostname, type, tags, notes } = body;
 
     const parsedTags: string[] = Array.isArray(tags)
@@ -53,6 +54,7 @@ export async function PUT(
 
     return NextResponse.json({ asset });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Update asset error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -86,6 +88,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Delete asset error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

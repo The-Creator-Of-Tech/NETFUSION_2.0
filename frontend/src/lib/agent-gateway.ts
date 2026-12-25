@@ -1,3 +1,4 @@
+import { crossOriginWrite } from "./request-security";
 import { projectRole, canAccessProject } from "./project-access";
 import type { ProjectRole } from "./project-access";
 
@@ -46,14 +47,13 @@ export function validatePayloadScope(value: unknown, projectId: string) {
     throw new GatewayError(400, "Project mismatch");
 }
 export function rejectCrossOrigin(req: Request) {
-  if (["GET","HEAD"].includes(req.method)) return;
-  const origin = req.headers.get("origin");
-  const expected = process.env.AUTH_URL || process.env.NEXTAUTH_URL || req.url;
-  if (req.headers.get("sec-fetch-site") === "cross-site" || (origin && new URL(expected).origin !== origin))
+  if (crossOriginWrite(req, process.env.AUTH_URL || process.env.NEXTAUTH_URL))
     throw new GatewayError(403, "Cross-origin request denied");
 }
 export async function boundedBody(req: Request, maxBytes: number) {
-  const advertised = Number(req.headers.get("content-length") || 0);
+  const lengthHeader = req.headers.get("content-length");
+  if (lengthHeader !== null && !/^\d+$/.test(lengthHeader)) throw new GatewayError(400,"Invalid Content-Length");
+  const advertised = Number(lengthHeader || 0);
   if (advertised > maxBytes) throw new GatewayError(413, "Request too large");
   if (!req.body) return undefined;
   const reader = req.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
@@ -66,6 +66,17 @@ export async function boundedBody(req: Request, maxBytes: number) {
   const bytes = new Uint8Array(size); let offset=0;
   for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
   return bytes;
+}
+/** Strict bounded JSON parsing before direct database or rendering work. */
+export async function readBoundedJson(req: Request, maxBytes = 2 * 1024 * 1024) {
+  if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    throw new GatewayError(415,"JSON content type required");
+  const bytes = await boundedBody(req,maxBytes);
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Object required");
+    return parsed as Record<string, any>;
+  } catch { throw new GatewayError(400,"Invalid JSON object"); }
 }
 export async function scopedFetch(path: string, scope: AgentScope, init: RequestInit = {}) {
   const url = agentURL(path, scope.projectId);

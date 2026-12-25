@@ -219,3 +219,19 @@ def test_dns_qtype_matching_and_answer_types(tmp_path):
     result=analyze(path,path.name)
     assert result["observations"]["dns"][0]["status"]=="no_address_response"
     assert result["observations"]["dns"][0]["answers"]==[]
+
+def test_non_object_metadata_returns_integrity_conflict_on_all_paths(api,fixture_files):
+    c,h,data=api
+    result=_upload(c,h,fixture_files).json()
+    cid=result["comparison_id"]
+    path=next(data.glob("evidence/*/comparisons/"+cid+".json"))
+    original=path.read_bytes()
+    try:
+        for invalid in (b"[]",b"null",b"123",b'"not an object"'):
+            path.write_bytes(invalid)
+            for endpoint in ("/evidence/comparisons","/evidence/compare/"+cid):
+                assert c.get(endpoint,headers=h).status_code==409
+            assert _upload(c,h,fixture_files).status_code==409
+    finally:
+        path.write_bytes(original)
+    assert c.get("/evidence/compare/"+cid,headers=h).json()==result

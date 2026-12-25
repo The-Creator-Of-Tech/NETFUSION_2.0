@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { guardProject } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -27,7 +28,7 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const body = await req.json();
+    const body = await readBoundedJson(req);
     const {
       title,
       sections = ["executiveSummary", "assetInventory", "findingsBySeverity", "recommendations", "timeline"],
@@ -164,6 +165,7 @@ export async function POST(
       },
     });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Report generation error:", error);
     return NextResponse.json({ error: "Failed to generate report" }, { status: 500 });
   }

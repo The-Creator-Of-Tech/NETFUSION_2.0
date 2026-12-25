@@ -80,8 +80,11 @@ def _json_file(folder,id):
 def _load(path):
     if not path.is_file(): raise HTTPException(404,"Comparison not found")
     try:
-        with path.open("r",encoding="utf-8") as f: return json.load(f)
-    except (OSError,ValueError): raise HTTPException(409,"Stored evidence metadata is unreadable or corrupted")
+        with path.open("r",encoding="utf-8") as f: result=json.load(f)
+        if not isinstance(result,dict):
+            raise ValueError("Stored metadata must be an object")
+        return result
+    except (OSError,ValueError,RecursionError): raise HTTPException(409,"Stored evidence metadata is unreadable or corrupted")
 
 def _atomic_json(path,obj):
     pending=None

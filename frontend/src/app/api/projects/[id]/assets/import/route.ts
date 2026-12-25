@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { guardProject } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -20,7 +21,7 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const body = await req.json();
+    const body = await readBoundedJson(req);
     const { rows } = body;
 
     if (!Array.isArray(rows) || rows.length === 0) {
@@ -78,6 +79,7 @@ export async function POST(
 
     return NextResponse.json({ imported: validRows.length }, { status: 201 });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Import assets error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

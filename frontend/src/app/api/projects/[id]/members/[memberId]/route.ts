@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -27,7 +28,7 @@ export async function PATCH(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const { role } = await req.json();
+    const { role } = await readBoundedJson(req);
 
     if (!VALID_ROLES.includes(role as Role)) {
       return NextResponse.json({ error: "Role must be ANALYST or VIEWER" }, { status: 400 });
@@ -53,6 +54,7 @@ export async function PATCH(
 
     return NextResponse.json({ member });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Role change error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
@@ -101,6 +103,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Remove member error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

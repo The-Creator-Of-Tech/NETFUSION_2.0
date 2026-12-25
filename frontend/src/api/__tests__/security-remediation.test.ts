@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const findUnique=vi.hoisted(()=>vi.fn());
 vi.mock("@/lib/prisma",()=>({prisma:{project:{findUnique}}}));
 import { projectRole, guardProject, canAccessProject } from "@/lib/project-access";
-import { authorizeAgent, agentURL, boundedBody, gatewayFailure, scopedFetch, serviceHeaders, validatePayloadScope, rejectCrossOrigin } from "@/lib/agent-gateway";
+import { authorizeAgent, agentURL, boundedBody, readBoundedJson, gatewayFailure, scopedFetch, serviceHeaders, validatePayloadScope, rejectCrossOrigin } from "@/lib/agent-gateway";
 import { allowLoginAttempt } from "@/lib/login-limit";
 describe("project isolation, service handoff and safe defaults",()=>{
  beforeEach(()=>{findUnique.mockReset();vi.stubEnv("NETFUSION_PROJECT_ID","pilot");vi.stubEnv("NETFUSION_BACKEND_URL","http://agent:8000");vi.stubEnv("NETFUSION_SERVICE_TOKEN","a".repeat(32));});
@@ -42,6 +42,14 @@ describe("project isolation, service handoff and safe defaults",()=>{
  it("bounds request before collector call",async()=>{
   const request=new Request("http://localhost",{method:"POST",body:"abcdef"});
   await expect(boundedBody(request,5)).rejects.toMatchObject({status:413});
+ });
+ it("rejects invalid or oversized JSON before database work",async()=>{
+  const post=(body:string,headers:Record<string,string>={"Content-Type":"application/json"})=>new Request("http://localhost/api/projects",{method:"POST",headers,body});
+  await expect(readBoundedJson(post('{"name":"ok"}'))).resolves.toEqual({name:"ok"});
+  for(const body of ["not JSON","null","[]","123"])await expect(readBoundedJson(post(body))).rejects.toMatchObject({status:400});
+  await expect(readBoundedJson(post('{}',{"Content-Type":"text/plain"}))).rejects.toMatchObject({status:415});
+  await expect(readBoundedJson(post('{"name":"too big"}'),8)).rejects.toMatchObject({status:413});
+  await expect(boundedBody(post('{}',{"Content-Length":"invalid"}),128)).rejects.toMatchObject({status:400});
  });
  it("rejects cross-origin writes",()=>{
   vi.stubEnv("AUTH_URL","http://localhost");

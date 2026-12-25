@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { guardProject } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -42,7 +43,7 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
-    const body = await req.json();
+    const body = await readBoundedJson(req);
     const { ip, hostname, type, tags, notes } = body;
 
     if (!type) {
@@ -84,6 +85,7 @@ export async function POST(
 
     return NextResponse.json({ asset }, { status: 201 });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Create asset error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

@@ -105,9 +105,19 @@ def db():
     finally:
         conn.close()
 
+def _stored_bytes(value):
+    # SQLite is dynamically typed. A damaged or incorrectly migrated BLOB
+    # can otherwise make bytes(value) throw (or allocate for an integer).
+    if not isinstance(value, bytes):
+        raise HTTPException(409, "Telemetry stored record integrity mismatch")
+    return value
+
+def _verified_mac(value,expected):
+    return isinstance(value,str) and HEX.fullmatch(value) is not None and hmac.compare_digest(value,expected)
+
 def summary_from(row):
-    value = bytes(row["summary"])
-    if not hmac.compare_digest(row["manifest_mac"], sign(value, "manifest")):
+    value = _stored_bytes(row["summary"])
+    if not _verified_mac(row["manifest_mac"], sign(value, "manifest")):
         raise HTTPException(409, "Telemetry manifest integrity mismatch")
     try:
         result = json.loads(value)
@@ -123,7 +133,7 @@ def load_import(conn, archive_id):
     if row is None:
         raise HTTPException(404, "Telemetry import not found")
     summary = summary_from(row)
-    raw, normalized = bytes(row["raw"]), bytes(row["normalized"])
+    raw, normalized = _stored_bytes(row["raw"]), _stored_bytes(row["normalized"])
     if digest(raw) != summary["artifact"]["sha256"] or digest(normalized) != summary["normalized_sha256"]:
         raise HTTPException(409, "Telemetry raw or derived evidence integrity mismatch")
     try:
@@ -257,18 +267,18 @@ def read_reviews(conn,case_id):
     latest={}
     history=[]
     for idx,row in enumerate(rows,1):
-        body=bytes(row["body"])
+        body=_stored_bytes(row["body"])
         try:
             item=json.loads(body)
             valid=(item["case_id"]==case_id and item["alert_id"]==row["alert_id"] and
                    row["revision"]==idx==item["revision"] and item["previous_mac"]==prior)
         except (ValueError,KeyError,TypeError) as e:
             raise HTTPException(409,"Review log integrity mismatch") from e
-        if not valid or not hmac.compare_digest(row["mac"],sign(body,"review")):
+        if not valid or not _verified_mac(row["mac"],sign(body,"review")):
             raise HTTPException(409,"Review log integrity mismatch")
         prior=row["mac"]; latest[item["alert_id"]]=item; history.append(item)
     if stored_head:
-        if stored_head["revision"] != len(rows) or stored_head["head_mac"] != prior or not hmac.compare_digest(stored_head["commit_mac"],sign(canonical({"case_id":case_id,"revision":len(rows),"head_mac":prior}),"head")):
+        if stored_head["revision"] != len(rows) or stored_head["head_mac"] != prior or not _verified_mac(stored_head["commit_mac"],sign(canonical({"case_id":case_id,"revision":len(rows),"head_mac":prior}),"head")):
             raise HTTPException(409,"Review checkpoint integrity mismatch")
     elif rows:
         raise HTTPException(409,"Review checkpoint absent")

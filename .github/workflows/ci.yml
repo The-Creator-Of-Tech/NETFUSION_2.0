@@ -65,6 +65,8 @@ jobs:
         run: docker compose up -d --build
       - name: Verify fresh account, auth denial and project access
         run: python3 scripts/smoke.py
+      - name: Verify live HTTP security headers and origin boundary
+        run: python3 scripts/security_http.py
       - name: Install controlled loopback capture and browser test tools
         run: |
           sudo apt-get update

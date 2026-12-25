@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +12,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const body = await readBoundedJson(req);
     const { name, description } = body;
 
     if (!name || typeof name !== "string" || name.trim().length === 0) {
@@ -49,6 +50,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ project }, { status: 201 });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Create project error:", error);
     return NextResponse.json(
       { error: "Internal server error", code: "INTERNAL_ERROR" },
@@ -113,6 +115,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ projects });
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Get projects error:", error);
     return NextResponse.json(
       { error: "Internal server error", code: "INTERNAL_ERROR" },

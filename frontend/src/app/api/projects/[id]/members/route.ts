@@ -1,3 +1,4 @@
+import { GatewayError, gatewayFailure, readBoundedJson } from "@/lib/agent-gateway";
 import { guardProject } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -61,7 +62,7 @@ export async function POST(
     return NextResponse.json({ error: "Only the project owner can invite members" }, { status: 403 });
 
   try {
-    const body = await req.json();
+    const body = await readBoundedJson(req);
     const { email, role } = body as { email: string; role: string };
 
     if (typeof email!=="string" || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || !role) {
@@ -138,6 +139,7 @@ export async function POST(
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof GatewayError) return gatewayFailure(error);
     console.error("Invite error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

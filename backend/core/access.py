@@ -53,7 +53,7 @@ def effective_actor() -> str:
 
 def service_token() -> str:
     token = os.getenv("NETFUSION_SERVICE_TOKEN", "")
-    if len(token) < 32:
+    if len(token) < 32 or not token.isascii():
         raise HTTPException(503, "Private service authorization not configured")
     return token
 
@@ -93,7 +93,8 @@ def install_boundary(app):
         try:
             token = service_token()
             scope = configured_scope()
-            if not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token):
+            credential = request.headers.get("authorization", "")
+            if not credential.isascii() or not hmac.compare_digest(credential, "Bearer " + token):
                 raise HTTPException(401, "Authentication required")
             user = request.headers.get("x-netfusion-user", "").lower()
             project = request.headers.get("x-netfusion-project", "").lower()

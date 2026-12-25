@@ -184,3 +184,45 @@ def test_review_snapshot_survives_concurrent_valid_commit(telemetry_client):
     assert not errors and finished.is_set()
     with t.db() as reader:
         assert len(t.read_reviews(reader,case_id)[1])==2
+
+def test_malformed_credentials_fail_closed_without_server_error(telemetry_client):
+    c,h,_=telemetry_client
+    headers=[(k.encode(),v.encode()) for k,v in h.items() if k.lower() != "authorization"]
+    # HTTP permits opaque non-ASCII field bytes; they are not valid bearer tokens.
+    headers.append((b"authorization",b"Bearer \xff"))
+    assert c.get("/telemetry/imports",headers=headers).status_code==401
+    assert c.get("/telemetry/imports",headers=h).status_code==200
+
+
+def test_invalid_sqlite_storage_types_are_controlled_integrity_conflicts(telemetry_client):
+    c,h,data=telemetry_client
+    first=upload(c,h,raw_conn,"zeek_conn").json()["import"]["id"]
+    second=upload(c,h,raw_alert,"suricata_eve").json()["import"]["id"]
+    ids=[first,second]
+    query=[("ids",i) for i in ids]
+    case=c.get("/telemetry/correlate",headers=h,params=query).json()
+    alert_id=case["alerts"][0]["id"]
+    assert c.put("/telemetry/alerts/"+alert_id+"/review",headers=h,json={
+        "ids":ids,"status":"needs_investigation","note":"fictional regression","expected_revision":0}).status_code==200
+    archive=data/"telemetry"/PROJECT/"archive.sqlite3"
+    # Each independent mutation changes only a fixture record; restore exact
+    # original value after checking that the API neither trusts nor returns it.
+    with sqlite3.connect(archive) as db:
+        for table,column,key_column,key,bad,path in [
+            ("imports","manifest_mac","id",first,b"invalid-text-type","/telemetry/imports/"+first),
+            ("imports","manifest_mac","id",first,"non-ascii-\u00ff","/telemetry/imports/"+first),
+            ("imports","summary","id",first,123,"/telemetry/imports/"+first),
+            ("imports","raw","id",first,456,"/telemetry/imports/"+first),
+            ("imports","normalized","id",first,"invalid-binary-type","/telemetry/imports/"+first),
+            ("reviews","body","case_id",case["case_id"],"invalid-binary-type","/telemetry/correlate"),
+            ("reviews","mac","case_id",case["case_id"],b"invalid-text-type","/telemetry/correlate"),
+            ("heads","commit_mac","case_id",case["case_id"],b"invalid-text-type","/telemetry/correlate"),
+        ]:
+            old=db.execute(f"SELECT {column} FROM {table} WHERE {key_column}=?",(key,)).fetchone()[0]
+            try:
+                db.execute(f"UPDATE {table} SET {column}=? WHERE {key_column}=?",(bad,key));db.commit()
+                params=query if path.endswith("/correlate") else None
+                assert c.get(path,headers=h,params=params).status_code==409
+            finally:
+                db.execute(f"UPDATE {table} SET {column}=? WHERE {key_column}=?",(old,key));db.commit()
+            assert c.get(path,headers=h,params=params).status_code==200
