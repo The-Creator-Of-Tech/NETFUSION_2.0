@@ -98,7 +98,7 @@ export async function POST(
       keyFindings: findings.slice(0,50).map(f=>({severity:f.severity,title:f.type,description:f.description,recommendation:"Analyst verification required; no automatic action."})),
       assetSummary: `${assets.length} inventory records. Inventory membership does not establish that an asset was scanned.`,
       recommendations: findings.length ? [{priority:"MEDIUM",title:"Review recorded findings",description:"Verify each finding against authorized source evidence; triage by business context."}] : [],
-      riskLevel: findings.length ? (["CRITICAL","HIGH","MEDIUM","LOW","INFO"].find(severity=>severityCounts[severity]>0) ?? "UNASSESSED") : "UNASSESSED",
+      riskLevel: "UNASSESSED",
     };
 
     // ── Build report data ──────────────────────────────────────────────────────

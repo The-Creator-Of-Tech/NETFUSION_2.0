@@ -1,6 +1,8 @@
 """Scoped immutable capture comparisons and separate append-only review revisions."""
 from datetime import datetime, timezone
 import json
+import hashlib
+import hmac
 import os
 from pathlib import Path
 import re
@@ -13,7 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from core.access import MAX_COMPARE_UPLOAD, MAX_STORAGE, bounded_upload, current_scope, validate_project
+from core.access import MAX_COMPARE_UPLOAD, MAX_STORAGE, bounded_upload, current_scope, validate_project, service_token
 from core.runtime_paths import data_dir
 from services.offline_evidence import EvidenceError, analyze, compare_results, sha256_file
 
@@ -27,6 +29,38 @@ MAX_COMPARISON_METADATA_BYTES=128*1024*1024
 MAX_REVIEW_BYTES=64*1024*1024
 
 def _now(): return datetime.now(timezone.utc).isoformat()
+
+def _key():
+    # An explicitly provisioned separate secret is preferred; service-token
+    # fallback keeps existing private deployments compatible. Both must remain stable.
+    raw=os.getenv("NETFUSION_EVIDENCE_KEY") or service_token()
+    if len(raw)<32: raise HTTPException(503,"Evidence integrity key is not configured")
+    return hmac.digest(raw.encode(),b"netfusion-evidence-hmac-v1","sha256")
+
+def _signature(domain,payload):
+    canonical=json.dumps(payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+    return hmac.new(_key(),domain.encode()+b"\0"+current_scope().project.encode()+b"\0"+canonical,hashlib.sha256).hexdigest()
+
+def _seal(domain,payload):
+    return {**payload,"integrity":{"scheme":"HMAC-SHA256-v1","signature":_signature(domain,payload)}}
+
+def _verify(domain,data):
+    try:
+        integrity=data["integrity"]
+        payload={k:v for k,v in data.items() if k!="integrity"}
+        if integrity["scheme"]!="HMAC-SHA256-v1" or not hmac.compare_digest(integrity["signature"],_signature(domain,payload)):
+            raise ValueError("invalid signature")
+    except (KeyError,TypeError,ValueError,AttributeError):
+        raise HTTPException(409,"Stored evidence integrity mismatch or unsigned legacy evidence; re-import original captures")
+    return data
+
+def _checkpoint_path(reviews,comparison_id):
+    return reviews/(comparison_id+".checkpoint")
+
+def _checkpoint(reviews,comparison_id,count,head):
+    _atomic_json(_checkpoint_path(reviews,comparison_id),
+                 _seal("review-checkpoint",{"comparison_id":comparison_id,"count":count,"head":head}))
+
 
 def _dirs():
     project_dir=data_dir("evidence")/current_scope().project
@@ -47,7 +81,7 @@ def _load(path):
     if not path.is_file(): raise HTTPException(404,"Comparison not found")
     try:
         with path.open("r",encoding="utf-8") as f: return json.load(f)
-    except (OSError,ValueError): raise HTTPException(500,"Stored evidence metadata is unavailable")
+    except (OSError,ValueError): raise HTTPException(409,"Stored evidence metadata is unreadable or corrupted")
 
 def _atomic_json(path,obj):
     pending=None
@@ -57,6 +91,11 @@ def _atomic_json(path,obj):
             json.dump(obj,f,ensure_ascii=False,sort_keys=True,separators=(",",":"))
             f.flush();os.fsync(f.fileno())
         pending.chmod(0o600);os.replace(pending,path)
+        # Durable rename on platforms permitting directory fsync.
+        if os.name!="nt":
+            fd=os.open(path.parent,os.O_RDONLY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
     finally:
         if pending and pending.exists(): pending.unlink()
 
@@ -67,10 +106,13 @@ def _archive_pair(paths, names):
         result=compare_results(baseline,current)
     except EvidenceError as e:
         raise HTTPException(422,str(e))
-    artifacts,comparisons,_,_=_dirs()
+    artifacts,comparisons,reviews,_=_dirs()
     with _lock:
         output=_json_file(comparisons,result["comparison_id"])
         existing=output.exists()
+        if existing:
+            # Reject metadata tampering even on the duplicate POST path.
+            return read_comparison(result["comparison_id"])
         if not existing:
             prior_files=list(comparisons.glob("*.json"))
             result_size=len(json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
@@ -94,9 +136,10 @@ def _archive_pair(paths, names):
             target=artifacts/(sha+".pcap")
             if not target.exists():
                 os.replace(path,target);target.chmod(0o600)
-        if existing:
-            return _load(output)
         result["created_at"]=_now()
+        result["created_by"]=current_scope().user
+        result=_seal("comparison:"+result["comparison_id"],result)
+        _checkpoint(reviews,result["comparison_id"],0,"")
         _atomic_json(output,result)
         return result
 
@@ -123,15 +166,25 @@ async def upload_comparison(baseline:UploadFile=File(...),current:UploadFile=Fil
 def list_comparisons():
     _,comparisons,_,_=_dirs()
     result=[]
+    legacy_count=0
     for path in sorted(comparisons.glob("*.json")):
         data=_load(path)
+        if data.get("engine_version")=="netfusion-offline-evidence-v1" and "integrity" not in data:
+            try:
+                old_id=hashlib.sha256(f"netfusion-offline-evidence-v1:{data['baseline']['sha256']}:{data['current']['sha256']}".encode()).hexdigest()
+            except (KeyError,TypeError): raise HTTPException(409,"Invalid unsigned legacy comparison")
+            if old_id!=path.stem: raise HTTPException(409,"Stored comparison integrity mismatch")
+            legacy_count+=1
+            continue
+        _verify("comparison:"+path.stem,data)
         result.append({k:data[k] for k in ("comparison_id","created_at","baseline","current")}|{"findings_count":len(data["findings"])})
-    return {"comparisons":sorted(result,key=lambda r:r["created_at"],reverse=True)}
+    return {"comparisons":sorted(result,key=lambda r:r["created_at"],reverse=True),"unsigned_legacy_count":legacy_count}
 
 @router.get("/compare/{comparison_id}")
 def read_comparison(comparison_id:str):
     artifacts,comparisons,_,_=_dirs()
-    result=_load(_json_file(comparisons,comparison_id))
+    result=_verify("comparison:"+comparison_id,_load(_json_file(comparisons,comparison_id)))
+    if result["comparison_id"]!=comparison_id: raise HTTPException(409,"Stored comparison identity mismatch")
     for sha in {result["baseline"]["sha256"],result["current"]["sha256"]}:
         if not _hex.fullmatch(sha):
             raise HTTPException(409,"Invalid stored artifact digest")
@@ -142,12 +195,29 @@ def read_comparison(comparison_id:str):
 
 def _revisions(reviews,comparison_id):
     path=reviews/(comparison_id+".jsonl")
-    if not path.exists(): return []
-    try:
-        with path.open("r",encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except (OSError,ValueError):
-        raise HTTPException(500,"Review audit log is unavailable")
+    checkpoint_path=_checkpoint_path(reviews,comparison_id)
+    if not checkpoint_path.is_file():
+        raise HTTPException(409,"Review checkpoint missing or unsigned legacy log")
+    checkpoint=_verify("review-checkpoint",_load(checkpoint_path))
+    if checkpoint.get("comparison_id")!=comparison_id:
+        raise HTTPException(409,"Review checkpoint identity mismatch")
+    rows=[]
+    if path.exists():
+        try:
+            if path.stat().st_size>MAX_REVIEW_BYTES: raise ValueError("Review quota exceeded")
+            with path.open("r",encoding="utf-8") as f:
+                rows=[json.loads(line) for line in f if line.strip()]
+        except (OSError,ValueError):
+            raise HTTPException(409,"Review audit log unreadable or corrupted")
+    head=""
+    for number,row in enumerate(rows,1):
+        _verify("review:"+comparison_id,row)
+        if row.get("revision")!=number or row.get("previous_signature")!=head:
+            raise HTTPException(409,"Review audit sequence mismatch")
+        head=row["integrity"]["signature"]
+    if checkpoint.get("count")!=len(rows) or checkpoint.get("head")!=head:
+        raise HTTPException(409,"Review checkpoint mismatch; log may be truncated or modified")
+    return rows
 
 @router.get("/compare/{comparison_id}/dispositions")
 def read_dispositions(comparison_id:str):
@@ -155,8 +225,9 @@ def read_dispositions(comparison_id:str):
     _,_,reviews,_=_dirs()
     with _lock:
         latest={}
-        for row in _revisions(reviews,comparison["comparison_id"]): latest[row["finding_id"]]=row
-    return {"dispositions":list(latest.values())}
+        revisions=_revisions(reviews,comparison["comparison_id"])
+        for row in revisions: latest[row["finding_id"]]=row
+    return {"dispositions":list(latest.values()),"verified_revision_count":len(revisions)}
 
 class DispositionRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -175,10 +246,15 @@ def write_disposition(comparison_id:str,finding_id:str,request:DispositionReques
             raise HTTPException(507,"Review audit quota reached")
         row={"finding_id":finding_id,"status":request.status,"note":request.note,
              "updated_at":_now(),"actor":current_scope().user,"revision":len(revisions)+1}
+        row["previous_signature"]=revisions[-1]["integrity"]["signature"] if revisions else ""
+        row=_seal("review:"+comparison_id,row)
         path=reviews/(comparison_id+".jsonl")
-        # Append-only relative to API; storage admin can still alter files.
+        # A crash between journal append and checkpoint replacement fails closed
+        # on subsequent access; coordinated restore is required. Never re-sign
+        # unverified history automatically.
         fd=os.open(path,os.O_CREAT|os.O_APPEND|os.O_WRONLY,0o600)
         with os.fdopen(fd,"a",encoding="utf-8") as f:
             f.write(json.dumps(row,ensure_ascii=False,separators=(",",":"))+"\n")
             f.flush();os.fsync(f.fileno())
+        _checkpoint(reviews,comparison_id,len(revisions)+1,row["integrity"]["signature"])
         return row

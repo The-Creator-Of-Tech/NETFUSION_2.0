@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import SettingsClient from "@/components/settings/SettingsClient";
@@ -9,8 +9,7 @@ interface Props {
 
 export default async function SettingsPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   const project = await prisma.project.findUnique({
     where: { id: params.id },
@@ -37,7 +36,7 @@ export default async function SettingsPage({ params: promisedParams }: Props) {
     user: m.user,
   }));
 
-  const pendingInvites = project.invites.map((inv) => ({
+  const pendingInvites = (role==="OWNER"?project.invites:[]).map((inv) => ({
     id: inv.id,
     email: inv.email,
     role: inv.role as string,

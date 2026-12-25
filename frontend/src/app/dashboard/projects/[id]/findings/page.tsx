@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -12,8 +12,7 @@ const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"] as const;
 
 export default async function FindingsPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   const [findings, assets] = await Promise.all([
     prisma.finding.findMany({

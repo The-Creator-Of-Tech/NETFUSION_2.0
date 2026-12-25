@@ -1,17 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import AutomationClient from "@/components/workflow/AutomationClient";
-
-interface Props { params: Promise<{ id: string }> }
-
-export default async function AutomationPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  return (
-    <Suspense>
-      <AutomationClient projectId={params.id} />
-    </Suspense>
-  );
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Automation" description="Automated response is not supported. Record analyst decisions and follow manual authorized workflows."/>;}

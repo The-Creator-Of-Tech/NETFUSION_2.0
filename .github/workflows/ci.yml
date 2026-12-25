@@ -75,10 +75,14 @@ jobs:
         run: python3 scripts/analyst_smoke.py --disposable-pilot --actual-loopback
       - name: Real browser analyst workflow and evidence report
         run: python3 scripts/analyst_browser.py --disposable-pilot --screenshot /tmp/netfusion-ux/netfusion-evidence-desktop.png
+      - name: Browser telemetry triage acceptance
+        run: python3 scripts/telemetry_browser.py --disposable-pilot --screenshot /tmp/netfusion-ux/netfusion-telemetry-desktop.png
       - name: Restart collector and verify durable evidence
         run: |
           docker compose restart backend
           python3 scripts/analyst_smoke.py --disposable-pilot --verify-persisted
+      - name: Independent release gates (disposable stack)
+        run: python3 scripts/release_gate.py --disposable-pilot --compose-project netfusion2
       - name: Preserve synthetic evidence UI proof
         if: success()
         uses: actions/upload-artifact@v4

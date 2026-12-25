@@ -1,17 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import KnowledgeSearchClient from "@/components/knowledge/KnowledgeSearchClient";
-
-interface Props { params: Promise<{ id: string }> }
-
-export default async function KnowledgeSearchPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  return (
-    <Suspense>
-      <KnowledgeSearchClient projectId={params.id} />
-    </Suspense>
-  );
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Knowledge search" description="Legacy intelligence search is unavailable; use project search for recorded assets, findings and notes."/>;}

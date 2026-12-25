@@ -429,28 +429,11 @@ export class DashboardStore extends Store<DashboardState> {
   }
 
   async loadHealth(): Promise<void> {
+    const status=(value:unknown):"healthy"|"unhealthy"|"unknown"=>value==="healthy"||value==="unhealthy"?value:"unknown";
     try {
-      const res = await request.get<any>('/api/health');
-      this.setState({
-        health: {
-          database: res.database || 'unhealthy',
-          backend: res.backend || 'unhealthy',
-          captureAgent: res.captureAgent || 'unhealthy',
-          aiProviders: res.aiProviders || 'unhealthy',
-          repositoryServer: res.repositoryServer || 'unhealthy',
-        }
-      });
-    } catch (err) {
-      this.setState({
-        health: {
-          database: 'unhealthy',
-          backend: 'unhealthy',
-          captureAgent: 'unhealthy',
-          aiProviders: 'unhealthy',
-          repositoryServer: 'unhealthy',
-        }
-      });
-    }
+      const res=await request.get<any>('/api/health');
+      this.setState({health:{database:status(res.database),backend:status(res.backend),captureAgent:status(res.captureAgent),aiProviders:status(res.aiProviders),repositoryServer:status(res.repositoryServer)}});
+    } catch {this.setState({health:{database:"unknown",backend:"unknown",captureAgent:"unknown",aiProviders:"unknown",repositoryServer:"unknown"}});}
   }
 
   loadInvestigations(): void {

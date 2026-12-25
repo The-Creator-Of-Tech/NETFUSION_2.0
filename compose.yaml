@@ -65,6 +65,7 @@ services:
       NETFUSION_PROJECT_ID: ${NETFUSION_PROJECT_ID:?run setup first}
       NETFUSION_OWNER_ID: ${NETFUSION_OWNER_ID:?run setup first}
       NETFUSION_DATA_DIR: /data
+      NETFUSION_EVIDENCE_KEY: ${NETFUSION_EVIDENCE_KEY:-}
       HOME: /tmp
       XDG_CONFIG_HOME: /tmp/netfusion-config
       NETFUSION_TSHARK_PATH: /usr/bin/tshark

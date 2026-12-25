@@ -1,17 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import ExecutionMonitorClient from "@/components/workflow/ExecutionMonitorClient";
-
-interface Props { params: Promise<{ id: string; playbookId: string }> }
-
-export default async function PlaybookExecutionsPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  return (
-    <Suspense>
-      <ExecutionMonitorClient projectId={params.id} playbookId={params.playbookId} />
-    </Suspense>
-  );
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Execution Monitor" description="Automated executions are unavailable. No automated response is performed."/>;}

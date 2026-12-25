@@ -50,11 +50,11 @@ class ATREService:
         self._query_history.append(result)
 
         # Record to memory
-        if request.investigation_id:
+        if request.investigation_id and result.status != "abstained":
             self.memory.store_memory(
                 investigation_id=request.investigation_id,
                 pattern_type=result.intent.value,
-                analyst_confirmations=[h.title for h in result.hypotheses if h.confidence_score > 0.8],
+                analyst_confirmations=[],  # Only a separately authenticated human review may confirm.
                 dismissed_hypotheses=[h.title for h in result.hypotheses if h.status.value == "DISMISSED"],
                 tags=[e.canonical_id for e in result.resolved_entities],
             )

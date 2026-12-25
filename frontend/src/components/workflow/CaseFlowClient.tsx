@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useCaseFlows } from "@/hooks/useCaseFlows";
 import { usePagination } from "@/hooks/usePagination";
 import type { CasePriority, CaseStatus, CaseFlow } from "@/types/api";
 
-interface Props { projectId: string }
+export interface EvidenceCaseDraft{title:string;description:string;source:string}
+interface Props { projectId: string; editable?:boolean;draftContext?:EvidenceCaseDraft }
 
 const STATUS_STYLE: Record<string, { bg: string; text: string }> = {
   open:        { bg: "bg-green-500/10",  text: "text-green-400" },
@@ -23,10 +25,10 @@ const PRIORITY_STYLE: Record<string, string> = {
 const STATUSES: CaseStatus[] = ["open","in_progress","pending","resolved","closed","reopened"];
 const PRIORITIES: CasePriority[] = ["critical","high","medium","low"];
 
-function CreateCaseModal({ projectId, onClose, onCreate }: { projectId: string; onClose: () => void; onCreate: () => void }) {
+function CreateCaseModal({ projectId, onClose, onCreate,context }: { projectId: string; onClose: () => void; onCreate: () => void;context?:EvidenceCaseDraft }) {
   const { create } = useCaseFlows(projectId);
-  const [title, setTitle] = useState("");
-  const [desc, setDesc] = useState("");
+  const [title, setTitle] = useState(context?.title??"");
+  const [desc, setDesc] = useState(context?.description??"");
   const [priority, setPriority] = useState<CasePriority>("medium");
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
@@ -49,7 +51,7 @@ function CreateCaseModal({ projectId, onClose, onCreate }: { projectId: string; 
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" /></svg>
           </button>
         </div>
-        <form onSubmit={submit} className="space-y-4">
+        {context&&<p className="nf-muted mb-3">Prefilled from server-validated observation. Review these references before creating a case. <Link className="text-accent font-bold" href={context.source}>Open source evidence</Link></p>}<form onSubmit={submit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-muted mb-1">Title *</label>
             <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Case title..." className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
@@ -75,12 +77,12 @@ function CreateCaseModal({ projectId, onClose, onCreate }: { projectId: string; 
   );
 }
 
-export default function CaseFlowClient({ projectId }: Props) {
+export default function CaseFlowClient({ projectId,editable=true,draftContext }: Props) {
   const { cases, loading, error, refresh, close, reopen, update, select, selected } = useCaseFlows(projectId);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [priorityFilter, setPriorityFilter] = useState("ALL");
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(Boolean(editable&&draftContext));
   const [addingNote, setAddingNote] = useState(false);
   const [noteContent, setNoteContent] = useState("");
   const { addNote, addTask } = useCaseFlows(projectId);
@@ -116,7 +118,7 @@ export default function CaseFlowClient({ projectId }: Props) {
 
   return (
     <div className="p-6">
-      {showCreate && <CreateCaseModal projectId={projectId} onClose={() => setShowCreate(false)} onCreate={() => setShowCreate(false)} />}
+      {showCreate && <CreateCaseModal context={draftContext} projectId={projectId} onClose={() => setShowCreate(false)} onCreate={() => setShowCreate(false)} />}
       <div className="flex items-start justify-between mb-5">
         <div>
           <h1 className="text-lg font-bold text-foreground">Case Flow</h1>
@@ -124,7 +126,7 @@ export default function CaseFlowClient({ projectId }: Props) {
         </div>
         <div className="flex gap-2">
           <button onClick={refresh} className="px-3 py-2 text-xs border border-border rounded-lg text-muted hover:text-foreground hover:bg-surface-2 transition-all">Refresh</button>
-          <button onClick={() => setShowCreate(true)} className="px-3 py-2 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all font-semibold">+ New Case</button>
+          {editable&&<button onClick={() => setShowCreate(true)} className="px-3 py-2 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all font-semibold">+ New Case</button>}
         </div>
       </div>
 
@@ -132,8 +134,8 @@ export default function CaseFlowClient({ projectId }: Props) {
         <div className="flex flex-col items-center justify-center min-h-[40vh] text-center">
           <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-border flex items-center justify-center mb-4 text-2xl">📁</div>
           <p className="text-foreground font-medium mb-1">No Cases Open</p>
-          <p className="text-muted text-sm max-w-xs mb-4">Create a case to track an investigation, assign tasks, and document findings.</p>
-          <button onClick={() => setShowCreate(true)} className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent/80 transition-all">Create Case</button>
+          <p className="text-muted text-sm max-w-xs mb-4">Record reviewed evidence, assign tasks and document decisions in an authorized case.</p>
+          {editable&&<button onClick={() => setShowCreate(true)} className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent/80 transition-all">Create Case</button>}
         </div>
       ) : (
         <>
@@ -173,7 +175,7 @@ export default function CaseFlowClient({ projectId }: Props) {
                       const st = STATUS_STYLE[c.status] ?? STATUS_STYLE.open;
                       const isSelected = selected?.id === c.id;
                       return (
-                        <tr key={c.id} onClick={() => select(isSelected ? null : c)} className={`border-b border-border last:border-0 cursor-pointer transition-colors ${isSelected ? "bg-accent/5" : "hover:bg-surface-2/60"}`}>
+                        <tr key={c.id} tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select(isSelected?null:c);}}} onClick={() => select(isSelected ? null : c)} className={`border-b border-border last:border-0 cursor-pointer transition-colors ${isSelected ? "bg-accent/5" : "hover:bg-surface-2/60"}`}>
                           <td className="px-4 py-3">
                             <p className="text-xs font-semibold text-foreground">{c.title}</p>
                             {c.description && <p className="text-xs text-muted truncate max-w-xs mt-0.5">{c.description}</p>}
@@ -189,10 +191,10 @@ export default function CaseFlowClient({ projectId }: Props) {
                           <td className="px-4 py-3 text-right" onClick={e => e.stopPropagation()}>
                             <div className="flex items-center justify-end gap-1">
                               {(c.status !== 'closed' && c.status !== 'resolved') && (
-                                <button onClick={() => close(c.id)} title="Close" className="p-1.5 text-xs text-muted hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all">✓</button>
+                                <button disabled={!editable} onClick={()=>{if(editable)void close(c.id);}} title="Close" className="p-1.5 text-xs text-muted hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all">✓</button>
                               )}
                               {(c.status === 'closed' || c.status === 'resolved') && (
-                                <button onClick={() => reopen(c.id)} title="Reopen" className="p-1.5 text-xs text-muted hover:text-green-400 hover:bg-green-500/10 rounded-lg transition-all">↺</button>
+                                <button disabled={!editable} onClick={()=>{if(editable)void reopen(c.id);}} title="Reopen" className="p-1.5 text-xs text-muted hover:text-green-400 hover:bg-green-500/10 rounded-lg transition-all">↺</button>
                               )}
                             </div>
                           </td>
@@ -242,7 +244,7 @@ export default function CaseFlowClient({ projectId }: Props) {
                   ))}
                   <div className="flex gap-2 mt-2">
                     <input value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="New task title..." className="flex-1 bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
-                    <button onClick={async () => { if (taskTitle.trim()) { await addTask(selected.id, { title: taskTitle.trim() }); setTaskTitle(""); } }} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Add</button>
+                    <button disabled={!editable} onClick={async () => { if (editable&&taskTitle.trim()) { await addTask(selected.id, { title: taskTitle.trim() }); setTaskTitle(""); } }} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Add</button>
                   </div>
                 </div>
                 {/* Notes */}
@@ -255,12 +257,12 @@ export default function CaseFlowClient({ projectId }: Props) {
                     <div className="space-y-2">
                       <textarea value={noteContent} onChange={e => setNoteContent(e.target.value)} rows={2} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none" placeholder="Write a note..." />
                       <div className="flex gap-1">
-                        <button onClick={async () => { if (noteContent.trim()) { await addNote(selected.id, { content: noteContent.trim() }); setNoteContent(""); setAddingNote(false); }}} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Save</button>
+                        <button disabled={!editable} onClick={async () => { if (editable&&noteContent.trim()) { await addNote(selected.id, { content: noteContent.trim() }); setNoteContent(""); setAddingNote(false); }}} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Save</button>
                         <button onClick={() => { setAddingNote(false); setNoteContent(""); }} className="px-2 py-1 text-xs border border-border rounded-lg text-muted hover:text-foreground transition-colors">Cancel</button>
                       </div>
                     </div>
                   ) : (
-                    <button onClick={() => setAddingNote(true)} className="text-xs text-accent hover:underline">+ Add note</button>
+                    <button disabled={!editable} onClick={()=>{if(editable)setAddingNote(true);}} className="text-xs text-accent hover:underline">+ Add note</button>
                   )}
                 </div>
                 <p className="text-[10px] text-muted">Created {new Date(selected.createdAt).toLocaleDateString()}</p>

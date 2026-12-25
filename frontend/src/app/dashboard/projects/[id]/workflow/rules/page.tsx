@@ -1,17 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import RulesClient from "@/components/workflow/RulesClient";
-
-interface Props { params: Promise<{ id: string }> }
-
-export default async function RulesPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  return (
-    <Suspense>
-      <RulesClient projectId={params.id} />
-    </Suspense>
-  );
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Rules" description="Automated detection and response rules are not enabled in this release. Review deterministic observations in the evidence and telemetry workspaces."/>;}

@@ -70,6 +70,7 @@ export async function proxyWorkflow(req: NextRequest, projectId: string, init?: 
     if(!session?.user?.id) throw new GatewayError(401,"Unauthorized");
     rejectCrossOrigin(req);
     const scope=await authorizeAgent(projectId,session.user.id,req.method);
+    if(!/\/workflow\/cases(?:\/|$)/.test(new URL(req.url).pathname))throw new GatewayError(410,"Legacy automation, playbooks, rules and execution statistics are paused pending verification. Manual investigation cases remain supported.");
     const bytes=await boundedBody(req,2*1024*1024);
     const upstream=await scopedFetch(buildBackendUrl(req,projectId),scope,{method:req.method, headers:{"Content-Type":"application/json"},...init,...(bytes?{body:new TextDecoder().decode(bytes)}:{})});
     const result=forwardedResponse(upstream);

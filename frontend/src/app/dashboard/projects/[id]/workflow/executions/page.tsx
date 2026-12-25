@@ -1,17 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import ExecutionPlaybookPickerClient from "@/components/workflow/ExecutionPlaybookPickerClient";
-
-interface Props { params: Promise<{ id: string }> }
-
-export default async function ExecutionsIndexPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  return (
-    <Suspense>
-      <ExecutionPlaybookPickerClient projectId={params.id} />
-    </Suspense>
-  );
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Execution Monitor" description="Automated executions are unavailable. The supported workflow is evidence review and case documentation."/>;}

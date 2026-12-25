@@ -17,11 +17,14 @@ async function proxy(req: NextRequest, {params: promisedParams}: {params:Promise
     const parts=params.path;
     if(!parts.every(part=>/^[a-zA-Z0-9_.:-]+$/.test(part) && part!=="." && part!=="..")) throw new GatewayError(400,"Invalid collector path");
     const path=parts.join("/");
-    const dynamic=path===`capture/session/${params.id}` || /^endpoint\/profile\/[a-zA-Z0-9:.]+$/.test(path) || (req.method==="GET" && (/^intelligence\/graph\/node\/[a-zA-Z0-9_.:-]+(\/neighbors)?$/.test(path) || ["intelligence/graph/subgraph","intelligence/graph/visualization","intelligence/graph/search","intelligence/graph/traverse","intelligence/graph/path","intelligence/graph/statistics"].includes(path)));
     const evidencePath=(req.method==="POST" && path==="evidence/compare") ||
       (req.method==="GET" && (path==="evidence/comparisons" || /^evidence\/compare\/[a-zA-Z0-9_-]{1,128}(\/dispositions)?$/.test(path))) ||
       (req.method==="PUT" && /^evidence\/compare\/[a-zA-Z0-9_-]{1,128}\/dispositions\/[a-zA-Z0-9_-]{1,128}$/.test(path));
-    if(!paths.has(path) && !dynamic && !evidencePath) throw new GatewayError(404,"Collector operation unavailable");
+    const legacy=paths.has(path) || /^capture\/session\//.test(path) || /^(endpoint\/profile|intelligence\/graph)\//.test(path);
+    if(!evidencePath){
+      if(legacy)throw new GatewayError(410,"Legacy collector operation paused; use immutable evidence or telemetry.");
+      throw new GatewayError(404,"Collector operation unavailable");
+    }
     const query=new URL(req.url).search;
     if(path==="intelligence/graph/statistics" && new URL(req.url).searchParams.get("recompute")==="true")throw new GatewayError(403,"Graph rebuild unavailable through read-only route");
     const ct=req.headers.get("content-type") || "";

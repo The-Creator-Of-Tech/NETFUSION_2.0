@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import ScansPageClient from "@/components/ScansPageClient";
@@ -9,8 +9,7 @@ interface Props {
 
 export default async function ProjectScansPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   // Pre-fetch scan history so there's no client-side loading flash
   const scans = await prisma.scan.findMany({

@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import NotesClient from "@/components/notes/NotesClient";
@@ -9,8 +9,7 @@ interface Props {
 
 export default async function NotesPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   const note = await prisma.note.findFirst({
     where: { projectId: params.id },
@@ -29,5 +28,5 @@ export default async function NotesPage({ params: promisedParams }: Props) {
       }
     : null;
 
-  return <NotesClient projectId={params.id} initialNote={serialized} />;
+  return <NotesClient projectId={params.id} initialNote={serialized} editable={role!=="VIEWER"} />;
 }

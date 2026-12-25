@@ -1,0 +1,110 @@
+"""End-to-end browser acceptance on an explicitly disposable local pilot; genuine backend, synthetic evidence."""
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright, expect
+from analyst_smoke import env_config
+
+def run():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--disposable-pilot",action="store_true",required=True)
+    parser.add_argument("--screenshot",type=Path)
+    args=parser.parse_args()
+    cfg=env_config()
+    url=f"http://localhost:{int(cfg.get('NETFUSION_PORT','3000'))}"
+    project=str(uuid.UUID(cfg["NETFUSION_PROJECT_ID"]))
+    with tempfile.TemporaryDirectory(prefix="nf-telemetry-ui-") as tmp,sync_playwright() as pw:
+        p=Path(tmp)
+        subprocess.run([sys.executable,str(Path(__file__).with_name("generate_telemetry_fixture.py")),str(p)],check=True)
+        manifest=json.loads((p/"manifest.json").read_text())
+        tag="browser-"+uuid.uuid4().hex[:10]
+        browser=pw.chromium.launch(headless=True,executable_path=shutil.which("google-chrome") or shutil.which("chromium") or None)
+        try:
+            context=browser.new_context(viewport={"width":1440,"height":960},accept_downloads=True)
+            page=context.new_page()
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.goto(url+"/login",wait_until="domcontentloaded")
+            page.get_by_label("Email").fill(cfg["NETFUSION_OWNER_EMAIL"])
+            page.get_by_label("Password").fill(cfg["NETFUSION_OWNER_PASSWORD"])
+            page.get_by_role("button",name="Sign In").click()
+            page.wait_for_url("**/dashboard**",timeout=30000)
+            base=f"/dashboard/projects/{project}"
+            page.locator(f'a[href="{base}"]:visible').first.click()
+            page.wait_for_url("**"+base,timeout=20000)
+            link=page.locator(f'a[href="{base}/telemetry"]:visible').first
+            expect(link).to_be_visible(timeout=20000)
+            link.click()
+            expect(page.get_by_role("heading",name="Alert triage")).to_be_visible(timeout=20000)
+            page.get_by_label("Site",exact=True).fill(tag)
+            page.get_by_label("Sensor",exact=True).fill("sensor-a")
+            names=[]
+            retained=page.get_by_role("button",name="Retain and normalize")
+            for name,artifact in manifest["artifacts"].items():
+                renamed=f"{tag}-{name}"
+                (p/renamed).write_bytes((p/name).read_bytes())
+                names.append(renamed)
+                page.get_by_label("Log source").select_option(artifact["source"])
+                page.get_by_label("Authorized log file").set_input_files(str(p/renamed))
+                retained.click()
+                checkbox=page.get_by_role("checkbox",name="Select "+renamed)
+                expect(checkbox).to_be_checked(timeout=30000)
+                expect(retained).to_be_disabled()
+            expect(page.get_by_text("3/4 selected",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Correlate selected logs").click()
+            expect(page.get_by_role("heading",name=re.compile("1 sensor alerts.*5 normalized events"))).to_be_visible(timeout=30000)
+            details=page.get_by_label("Alert details")
+            expect(details.get_by_text("Sensor observation / Corroborated")).to_be_visible()
+            expect(details.get_by_text("Community id",exact=False)).to_be_visible()
+            page.get_by_role("button",name="Open source line").first.click()
+            source=page.get_by_label("Raw source evidence")
+            expect(source.get_by_role("heading",name="Verified source line 1")).to_be_visible(timeout=15000)
+            original=(p/"suricata-eve.jsonl").read_bytes().splitlines(keepends=True)[0]
+            assert hashlib.sha256(original).hexdigest() in source.inner_text()
+            source.get_by_role("button",name="Close").click()
+            rationale="Browser QA: reviewed fictional alert and corroborating connection"
+            page.get_by_label("Disposition").select_option("needs_investigation")
+            page.get_by_label("Review rationale").fill(rationale)
+            page.get_by_role("button",name="Save analyst review").click()
+            expect(details.get_by_text("Saved revision 1",exact=False)).to_be_visible(timeout=15000)
+            # A genuine backend-generated JSON envelope is downloaded by the frontend.
+            with page.expect_download(timeout=30000) as dl:
+                page.get_by_role("button",name="Export traceable report").click()
+            export=p/"triage.json";dl.value.save_as(export)
+            obj=json.loads(export.read_text())
+            canonical=json.dumps(obj["report"],sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+            assert hashlib.sha256(canonical).hexdigest()==obj["sha256"]
+            assert re.fullmatch(r"[0-9a-f]{64}",obj["server_mac"])
+            assert obj["report"]["correlation"]["compromised"]=="unknown"
+            assert obj["report"]["review_history"][-1]["note"]==rationale
+            assert {i["artifact"]["sha256"] for i in obj["report"]["imports"]}=={a["sha256"] for a in manifest["artifacts"].values()}
+            for viewport,label in [({"width":1440,"height":960},"desktop"),({"width":390,"height":844},"mobile")]:
+                page.set_viewport_size(viewport)
+                page.wait_for_function("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2",timeout=10000)
+                details.scroll_into_view_if_needed()
+                expect(details.get_by_text("Saved revision 1",exact=False)).to_be_visible()
+                if args.screenshot:
+                    args.screenshot.parent.mkdir(parents=True,exist_ok=True)
+                    screenshot=args.screenshot if label=="desktop" else args.screenshot.with_name(args.screenshot.stem+"-mobile.png")
+                    page.screenshot(path=str(screenshot),animations="disabled")
+            # Reload the actual archive and reselect; no implicit client retention.
+            page.reload(wait_until="domcontentloaded")
+            expect(page.get_by_role("heading",name="Alert triage")).to_be_visible(timeout=20000)
+            for name in names:
+                page.get_by_role("checkbox",name="Select "+name).check(timeout=20000)
+            page.get_by_role("button",name="Correlate selected logs").click()
+            expect(page.get_by_label("Review rationale")).to_have_value(rationale,timeout=20000)
+            assert not errors,"Browser JavaScript errors were recorded"
+            print("PASS real telemetry page navigation, three imports, correlation/source references, review, report digest, reload persistence and desktop/mobile viewport")
+        finally:
+            browser.close()
+
+if __name__=="__main__":run()

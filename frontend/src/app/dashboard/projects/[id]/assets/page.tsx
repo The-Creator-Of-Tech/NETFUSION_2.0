@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -10,8 +10,7 @@ interface Props {
 
 export default async function AssetsPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   const assets = await prisma.asset.findMany({
     where: { projectId: params.id },

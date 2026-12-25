@@ -114,6 +114,15 @@ def install_boundary(app):
             path = request.url.path
             if path.startswith("/debug/"):
                 raise HTTPException(404, "Endpoint not available")
+            # These legacy APIs depend on unverified graph/caller assertions or
+            # process-wide mutable capture state. No environment flag overrides this.
+            if path.startswith(("/reasoning/","/host/")) or path in {
+                "/correlation/analyze", "/pcap/packet-details", "/pcap/follow-stream",
+                "/pcap/traffic-intelligence", "/pcap/http", "/pcap/dns", "/pcap/iocs",
+                "/capture/packets", "/capture/network-graph", "/mitre/map", "/ai/investigate",
+                "/ai/attack-story", "/ai/investigation-plan", "/ai/host-assessment",
+            }:
+                raise HTTPException(410, "Legacy endpoint has no verified evidence provenance; use scoped offline evidence comparisons")
             # No customer evidence to an external AI provider without explicit opt-in.
             if (path.startswith("/ai/") or path.startswith("/api/v2/ai/") or path.startswith("/api/ai/") or path in {"/pcap/summary","/pcap/findings"}) and (os.getenv("NETFUSION_ALLOW_EXTERNAL_AI") != "1" or not os.getenv("GROQ_API_KEY")):
                 raise HTTPException(503, "External AI is disabled for this private pilot")

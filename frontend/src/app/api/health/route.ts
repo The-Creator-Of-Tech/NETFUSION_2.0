@@ -1,20 +1,25 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { authorizeAgent, scopedFetch } from "@/lib/agent-gateway";
+import { authorizeAgent, GatewayError, scopedFetch } from "@/lib/agent-gateway";
+import { applyReadiness, emptyHealth } from "@/lib/readiness";
 
-export async function GET() {
- const session=await auth();if(!session?.user?.id)return NextResponse.json({error:"Unauthorized"},{status:401});
- const health: Record<string,"healthy"|"unhealthy"|"unknown">={database:"unhealthy",backend:"unknown",captureAgent:"unknown",aiProviders:"unknown",repositoryServer:"unknown"};
- try { await prisma.$queryRaw`SELECT 1`;health.database="healthy";health.repositoryServer="healthy"; }catch{}
- try {
-   const projectId=process.env.NETFUSION_PROJECT_ID;
-   if(projectId){
-     const scope=await authorizeAgent(projectId,session.user.id);
-     const response=await scopedFetch("/health",scope,{signal:AbortSignal.timeout(3000)});
-     health.backend=response.ok?"healthy":"unhealthy";
-     // Liveness alone cannot attest packet capture or provider connectivity.
-   }
- }catch{health.backend="unhealthy";}
+export async function GET(){
+ const session=await auth();
+ if(!session?.user?.id)return NextResponse.json({error:"Unauthorized"},{status:401});
+ let health=emptyHealth();
+ try {await prisma.$queryRaw`SELECT 1`;health.database="healthy";}catch{health.database="unhealthy";}
+ const id=process.env.NETFUSION_PROJECT_ID;
+ if(id){
+  try{
+   const scope=await authorizeAgent(id,session.user.id);
+   const response=await scopedFetch("/health/readiness",scope,{signal:AbortSignal.timeout(5000)});
+   health=applyReadiness(health,response.ok,await response.json().catch(()=>null));
+   // Do not confuse installed capture tools or readiness with an active sensor or AI provider.
+  }catch(err){
+   // A user who cannot access the configured project cannot observe collector health.
+   health.backend=err instanceof GatewayError&&[403,409].includes(err.status)?"unknown":"unhealthy";
+  }
+ }
  return NextResponse.json(health,{headers:{"Cache-Control":"no-store"}});
 }

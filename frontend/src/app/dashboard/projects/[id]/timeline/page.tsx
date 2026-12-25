@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import TimelineClient from "@/components/timeline/TimelineClient";
@@ -9,8 +9,7 @@ interface Props {
 
 export default async function TimelinePage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   const rows = await prisma.timelineEntry.findMany({
     where: { projectId: params.id },

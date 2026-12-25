@@ -52,7 +52,7 @@ common={**os.environ, **{k:cfg[k] for k in ("NETFUSION_OWNER_ID","NETFUSION_OWNE
 common["NETFUSION_TSHARK_PATH"]=native.get("TSHARK_PATH") or shutil.which("tshark") or ("C:/Program Files/Wireshark/tshark.exe" if os.name=="nt" else "tshark")
 common["NETFUSION_NMAP_PATH"]=native.get("NMAP_COMMAND") or shutil.which("nmap") or "nmap"
 # No user secrets are printed, and only child-process environments receive credentials.
-be={**common,"DATABASE_URL":native["NF_NATIVE_POSTGRES_URL"],"PORT":"4000"}
+be={**common,"NETFUSION_EVIDENCE_KEY":cfg.get("NETFUSION_EVIDENCE_KEY",""),"DATABASE_URL":native["NF_NATIVE_POSTGRES_URL"],"PORT":"4000"}
 fe={**common,"NETFUSION_OWNER_PASSWORD":cfg["NETFUSION_OWNER_PASSWORD"],"DATABASE_URL":native["NF_NATIVE_MYSQL_URL"],"AUTH_SECRET":cfg["NF_AUTH_SECRET"],
     "NEXTAUTH_SECRET":cfg["NF_AUTH_SECRET"],"AUTH_URL":f"http://localhost:{port}","NEXTAUTH_URL":f"http://localhost:{port}",
     "AUTH_TRUST_HOST":"true","NEXT_TELEMETRY_DISABLED":"1"}

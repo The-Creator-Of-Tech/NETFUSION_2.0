@@ -17,7 +17,7 @@ Windows: double-click `START-NATIVE-WINDOWS.cmd`. Other platforms: `python3.12 s
 3. Windows: double-click `START-WINDOWS.cmd`. macOS/Linux: run `./start.sh`.
 4. Wait for service startup. Use `docker compose ps` and locally inspect `docker compose logs frontend gateway backend`. Use `STOP-WINDOWS.cmd` or `docker compose stop` to stop without deleting data.
 
-Both methods generate unique local owner credentials and a service token in an ignored `.env`; keep it private. Login at **http://localhost:3000** with those generated credentials. No example incidents are inserted. Do not use `docker compose down -v` unless you intentionally want to erase this installation's data. The app is loopback-only; raw API/persistence ports are not public. No third-party API key is required for the local pilot. Do not expose to the internet, scan unauthorized targets, or rely on unverified observations.
+Both methods generate unique local owner credentials, a service token and (on fresh installs) a separate evidence integrity key in an ignored `.env`; keep it private. Login at **http://localhost:3000** with those generated credentials. No example incidents are inserted. Do not use `docker compose down -v` unless you intentionally want to erase this installation's data. The app is loopback-only; raw API/persistence ports are not public. No third-party API key is required for the local pilot. Do not expose to the internet, scan unauthorized targets, or rely on unverified observations.
 
 ## Scope
 
@@ -35,6 +35,12 @@ Inside the provisioned project, choose **Evidence Workbench**. Compare two autho
 The redesigned console prioritizes a compact investigation workspace, evidence queue and inspector, with expandable advanced tools. See [Design and usability rationale](docs/UX_DESIGN.md).
 
 See [Analyst validation](docs/ANALYST_VALIDATION.md) for reproducible golden/loopback capture and browser acceptance gates. This workflow analyzes actual input bytes locally; it is not a general-purpose IDS, continuously staffed SOC or a proof of compromise.
+
+## Telemetry triage — one defensible analyst case
+
+Choose **Telemetry triage** to import authorized Zeek connection/DNS and Suricata EVE JSON Lines exports. Retain source bytes, show data coverage, correlate observed alert/connection records using site, sensor, identity, tuple and time constraints, inspect exact source lines, save human dispositions and export a signed investigation bundle. Missing and ambiguous evidence remain unknown; no unsupported active-threat claims or automated remediation. [Workflow, boundaries and operating limits](docs/TELEMETRY.md).
+
+Unsupported legacy AI, correlation, mutable packet inspection and inferred-intelligence workflows are intentionally unavailable rather than displaying invented findings. Existing unsigned v1 comparisons are preserved but must be re-imported from original captures for v2 verification. See [Evidence integrity](docs/EVIDENCE_INTEGRITY.md).
 
 ## Verification
 

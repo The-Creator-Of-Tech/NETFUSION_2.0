@@ -16,6 +16,7 @@ config = {
     "NF_POSTGRES_PASSWORD": secrets.token_hex(24),
     "NF_AUTH_SECRET": secrets.token_hex(32),
     "NETFUSION_SERVICE_TOKEN": secrets.token_hex(32),
+    "NETFUSION_EVIDENCE_KEY": secrets.token_hex(32),
 }
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as f:

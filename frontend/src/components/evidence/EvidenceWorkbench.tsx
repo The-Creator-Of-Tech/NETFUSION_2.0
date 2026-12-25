@@ -4,9 +4,10 @@ import type { FormEvent } from "react";
 import Link from "next/link";
 import ConsoleIcon,{IconBox} from "@/components/ConsoleIcon";
 import type { ProjectRole } from "@/lib/project-access";
-import { type Artifact, type Comparison, type ComparisonSummary, type Disposition, type Observation, type ObservationSet, type ReviewStatus, evidenceError, filterQueue, labels, parseComparison, parseDispositions, parseSummaries, reviewLabels, textValue } from "@/lib/evidence-workbench";
+import { type Artifact, type Comparison, type ComparisonSummary, type Disposition, type Observation, type ObservationSet, type ReviewStatus, evidenceError, filterQueue, labels, parseComparison, parseDispositions, parseSummaries, reviewLabels, textValue, timestampLabel } from "@/lib/evidence-workbench";
 
 const MAX_FILE=24*1024*1024;
+const QUEUE_PAGE_SIZE=50;
 const panel="nf-panel p-5";
 const muted="text-muted text-xs";
 const btn="nf-button";
@@ -28,7 +29,7 @@ function ArtifactCard({artifact,title}:{artifact:Artifact,title:string}){
   <div className="min-w-0">
     <p className={labelText}>{title}</p>
     <div className="nf-evidence-file-line"><p className="font-extrabold text-sm nf-hash">{artifact.filename}</p><span className="nf-muted tabular-nums">{artifact.packet_count.toLocaleString()} packets</span></div>
-    <details className="text-xs"><summary className="cursor-pointer text-accent font-bold">SHA-256 &amp; capture coverage</summary><div className="mt-2"><Hash value={artifact.sha256}/></div><dl className="mt-2 space-y-1">{Object.entries(artifact.coverage).map(([key,value])=><div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2"><dt className="text-muted">{pretty(key)}</dt><dd className="nf-hash">{textValue(value)}</dd></div>)}</dl></details>
+    <details className="text-xs"><summary className="cursor-pointer text-accent font-bold">SHA-256 &amp; capture coverage</summary><div className="mt-2"><Hash value={artifact.sha256}/></div><dl className="mt-2 space-y-1 text-xs"><dt className="text-muted">Earliest recorded timestamp</dt><dd className="nf-hash">{timestampLabel(artifact.time_range_ns?.earliest)}</dd><dt className="text-muted">Latest recorded timestamp</dt><dd className="nf-hash">{timestampLabel(artifact.time_range_ns?.latest)}</dd><dt className="text-muted">Capture interfaces</dt><dd className="nf-hash">{textValue(artifact.interfaces??"Not supplied")}</dd></dl><dl className="mt-2 space-y-1">{Object.entries(artifact.coverage).map(([key,value])=><div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2"><dt className="text-muted">{pretty(key)}</dt><dd className="nf-hash">{textValue(value)}</dd></div>)}</dl></details>
   </div>
  </section>;
 }
@@ -68,7 +69,7 @@ function FindingDetail({finding,disposition,editable,reviewState,onSave,saving,d
     <div className="flex items-center justify-between gap-2"><p className={labelText}>Observation details</p><span className={"rounded px-2 py-1 text-[10px] font-bold "+(finding.severity==="review"?"nf-review":"nf-status")}>{finding.severity==="review"?"REVIEW":"INFORMATION"}</span></div>
     <h3 className="nf-inspector-title">{finding.title}</h3>
     <p className="text-sm text-text-secondary leading-relaxed">{finding.explanation}</p>
-    <p className={muted}>Observed, not a confirmed vulnerability or compromise. Capture timestamps are not provided in this record.</p>
+    <p className={muted}>Observed, not a confirmed vulnerability or compromise. Artifact time range and frame references describe captured evidence only.</p>
   </header>
   <div className="nf-evidence-grounding">
     <p className="nf-heading flex items-center gap-2"><ConsoleIcon name="file" width={17} height={17}/> Grounding evidence</p>
@@ -96,6 +97,7 @@ export default function EvidenceWorkbench({projectId,role,configured,initialComp
  const [comparison,setComparison]=useState<Comparison|null>(null),[comparisonState,setComparisonState]=useState<LoadState>("ready");
  const [reviews,setReviews]=useState<Disposition[]>([]),[reviewState,setReviewState]=useState<LoadState>("ready");
  const [selected,setSelected]=useState<string|null>(null),[filter,setFilter]=useState<"all"|"review"|"unreviewed">("all"),[query,setQuery]=useState("");
+ const [page,setPage]=useState(0);
  const [busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const version=useRef(0);
  const [drafts,setDrafts]=useState<Record<string,Draft>>({});
@@ -115,7 +117,7 @@ export default function EvidenceWorkbench({projectId,role,configured,initialComp
  },[api]);
  const showComparison=useCallback(async(comp:Comparison,revision:number)=>{
   if(revision!==version.current)return;
-  setComparison(comp);setComparisonState("ready");setSelected(comp.findings[0]?.id??null);setReviews([]);setFilter("all");setQuery("");setDrafts({});setBaseline(null);setCurrent(null);setView("queue");setShowIntake(false);
+  setComparison(comp);setComparisonState("ready");setSelected(comp.findings[0]?.id??null);setPage(0);setReviews([]);setFilter("all");setQuery("");setDrafts({});setBaseline(null);setCurrent(null);setView("queue");setShowIntake(false);
   if(typeof window!=="undefined"){const location=new URL(window.location.href);location.searchParams.set("comparison",comp.comparison_id);window.history.replaceState(null,"",location);}
   await loadReviews(comp,revision);
  },[loadReviews]);
@@ -150,8 +152,11 @@ export default function EvidenceWorkbench({projectId,role,configured,initialComp
  }
  useEffect(()=>{if(!Object.keys(drafts).length)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[drafts]);
  const queue=comparison?filterQueue(comparison,reviews,filter,query):[];
+ const pageCount=Math.max(1,Math.ceil(queue.length/QUEUE_PAGE_SIZE));
+ const currentPage=Math.min(page,pageCount-1);
+ const visibleQueue=queue.slice(currentPage*QUEUE_PAGE_SIZE,(currentPage+1)*QUEUE_PAGE_SIZE);
  const selectedFinding=comparison?.findings.find(x=>x.id===selected&&queue.some(q=>q.id===x.id));
- useEffect(()=>{if(comparison&&!saving&&!queue.some(f=>f.id===selected))setSelected(queue[0]?.id??null);},[comparison,selected,filter,query,reviews,saving]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(comparison&&!saving&&!visibleQueue.some(f=>f.id===selected))setSelected(visibleQueue[0]?.id??null);},[comparison,selected,filter,query,reviews,saving,currentPage]); // eslint-disable-line react-hooks/exhaustive-deps
  const reviewMap=new Map(reviews.map(x=>[x.finding_id,x]));
  if(!configured)return <div className="nf-page"><h1 className="text-2xl font-bold">Evidence Workbench</h1><div className={panel+" mt-5"} role="status"><h2 className="font-semibold text-warning">Collector not configured for this project</h2><p className="mt-2 text-sm text-muted">The pilot accepts captures only in the explicitly configured project. No evidence was accessed or inferred.</p><Link href="/dashboard" className="text-accent mt-3 inline-block text-sm">Back to investigations</Link></div></div>;
  return <div className="nf-page nf-evidence-workbench text-foreground">
@@ -180,7 +185,7 @@ export default function EvidenceWorkbench({projectId,role,configured,initialComp
     <section className="nf-panel nf-evidence-record" aria-label="Comparison metadata">
       <div className="nf-evidence-record-line">
        <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="nf-status">Immutable record</span><span className={muted}>Recorded {formatDate(comparison.created_at)}</span></div>
-       <div className="nf-evidence-record-tools"><a className="text-sm text-accent font-bold" target="_blank" rel="noreferrer" href={`${api}/compare/${comparison.comparison_id}`}>Open source JSON</a><details className="text-xs min-w-0"><summary className="cursor-pointer text-muted">Comparison identity &amp; engine</summary><p className="nf-hash font-mono mt-2">{comparison.comparison_id}</p><p className={muted}>{comparison.engine_version??"Engine version not supplied"}</p></details></div>
+       <div className="nf-evidence-record-tools"><a className="text-sm text-accent font-bold" target="_blank" rel="noreferrer" href={`${api}/compare/${comparison.comparison_id}`}>Open source JSON</a><details className="text-xs min-w-0"><summary className="cursor-pointer text-muted">Comparison identity &amp; engine</summary><p className="nf-hash font-mono mt-2">{comparison.comparison_id}</p><p className={muted}>{comparison.engine_version??"Engine version not supplied"}</p><p className={muted}>Recorded by: {comparison.created_by??"Not supplied"}</p><p className={muted}>Collector signature: {comparison.integrity?.scheme??"Not supplied"}</p>{comparison.integrity&&<><Hash value={comparison.integrity.signature}/><p className={muted}>Collector-provided integrity metadata; this console does not independently verify signatures.</p></>}</details></div>
       </div>
       <div className="nf-evidence-artifacts"><ArtifactCard title="Baseline capture" artifact={comparison.baseline}/><ArtifactCard title="Current capture" artifact={comparison.current}/></div>
       {notice&&<div role="status" className="nf-evidence-record-notice"><span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-accent shrink-0"/>{notice}</div>}
@@ -190,9 +195,9 @@ export default function EvidenceWorkbench({projectId,role,configured,initialComp
       <div className="nf-evidence-tabs">{([["queue","Observation queue"],["activity","Observed activity"],["coverage","Coverage"]] as const).map(([value,label])=><button key={value} className={btn+(view===value?" !bg-[#eeedfa] !border-[#c9c5f4]":"")} aria-pressed={view===value} onClick={()=>setView(value)}>{label}</button>)}</div>
     </div>
     {view==="queue"&&<section className="nf-evidence-split">
-      <section className="nf-panel nf-evidence-queue overflow-hidden" aria-label="Observation queue"><div className="nf-evidence-queue-head"><div className="flex items-center justify-between gap-2"><h2 className="nf-heading">Observation queue</h2><span className={muted}>{queue.length} shown</span></div><input aria-label="Search observations" placeholder="Search endpoint, DNS, observation…" value={query} onChange={e=>setQuery(e.target.value)} className={control}/><div className="nf-evidence-filters">{(["all","review","unreviewed"] as const).map(value=><button key={value} className={btn+" !text-xs "+(filter===value?"!border-[#c9c5f4] !bg-[#eeedfa]":"")} aria-pressed={filter===value} disabled={value==="unreviewed"&&reviewState!=="ready"} onClick={()=>setFilter(value)}>{value==="all"?"All observations":value==="review"?"Review priority":"Unreviewed"}</button>)}</div></div>
-      {queue.length===0?<EmptyPanel message={comparison.findings.length?"No observations match your filters.":"No supported comparison observations recorded. This is not proof of safety."}/>:<div>{queue.map(f=><button key={f.id} onClick={()=>setSelected(f.id)} disabled={saving} aria-pressed={selected===f.id} className="nf-queue-row"><div className="nf-evidence-row-meta"><span className={`nf-status ${f.severity==="review"?"nf-review":""}`}>{f.severity==="review"?"Review":"Information"} · {labels[f.kind]}</span><span className={muted}>{reviewState==="ready"?reviewLabels[reviewMap.get(f.id)?.status??"unreviewed"]:"Review status unknown"}</span></div><p className="font-bold text-sm break-words">{f.title}</p><p className={muted+" mt-1"}>{f.evidence.reduce((n,r)=>n+r.frame_numbers.length,0)} referenced frames{drafts[f.id]?" · Draft":""}</p></button>)}</div>}</section>
-      {selectedFinding?<FindingDetail finding={selectedFinding} disposition={reviewMap.get(selectedFinding.id)} editable={editable} reviewState={reviewState} onSave={saveDisposition} saving={saving} draft={drafts[selectedFinding.id]} onDraft={draft=>setDrafts(prev=>{const next={...prev};const saved=reviewMap.get(selectedFinding.id);if(draft.status===(saved?.status??"unreviewed")&&draft.note===(saved?.note??""))delete next[selectedFinding.id];else next[selectedFinding.id]=draft;return next;})}/>:<div className={panel}><EmptyPanel message="Select a recorded observation to inspect its evidence."/></div>}
+      <section className="nf-panel nf-evidence-queue overflow-hidden" aria-label="Observation queue"><div className="nf-evidence-queue-head"><div className="flex items-center justify-between gap-2"><h2 className="nf-heading">Observation queue</h2><span className={muted}>{queue.length?currentPage*QUEUE_PAGE_SIZE+1:0}–{Math.min(queue.length,(currentPage+1)*QUEUE_PAGE_SIZE)} of {queue.length}</span></div><input aria-label="Search observations" placeholder="Search endpoint, DNS, observation…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} className={control}/><div className="nf-evidence-filters">{(["all","review","unreviewed"] as const).map(value=><button key={value} className={btn+" !text-xs "+(filter===value?"!border-[#c9c5f4] !bg-[#eeedfa]":"")} aria-pressed={filter===value} disabled={value==="unreviewed"&&reviewState!=="ready"} onClick={()=>{setFilter(value);setPage(0);}}>{value==="all"?"All observations":value==="review"?"Review priority":"Unreviewed"}</button>)}</div></div>
+      {queue.length===0?<EmptyPanel message={comparison.findings.length?"No observations match your filters.":"No supported comparison observations recorded. This is not proof of safety."}/>:<div>{visibleQueue.map(f=><button key={f.id} onClick={()=>setSelected(f.id)} disabled={saving} aria-pressed={selected===f.id} className="nf-queue-row"><div className="nf-evidence-row-meta"><span className={`nf-status ${f.severity==="review"?"nf-review":""}`}>{f.severity==="review"?"Review":"Information"} · {labels[f.kind]}</span><span className={muted}>{reviewState==="ready"?reviewLabels[reviewMap.get(f.id)?.status??"unreviewed"]:"Review status unknown"}</span></div><p className="font-bold text-sm break-words">{f.title}</p><p className={muted+" mt-1"}>{f.evidence.reduce((n,r)=>n+r.frame_numbers.length,0)} referenced frames{drafts[f.id]?" · Draft":""}</p></button>)}</div>}{pageCount>1&&<nav aria-label="Observation pages" className="px-4 py-3 border-t border-border flex items-center justify-between gap-2"><button className={btn} disabled={saving||currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button><span className={muted}>Page {currentPage+1} of {pageCount}</span><button className={btn} disabled={saving||currentPage>=pageCount-1} onClick={()=>setPage(currentPage+1)}>Next</button></nav>}</section>
+      {selectedFinding?<div className="min-w-0 space-y-3"><FindingDetail finding={selectedFinding} disposition={reviewMap.get(selectedFinding.id)} editable={editable} reviewState={reviewState} onSave={saveDisposition} saving={saving} draft={drafts[selectedFinding.id]} onDraft={draft=>setDrafts(prev=>{const next={...prev};const saved=reviewMap.get(selectedFinding.id);if(draft.status===(saved?.status??"unreviewed")&&draft.note===(saved?.note??""))delete next[selectedFinding.id];else next[selectedFinding.id]=draft;return next;})}/>{editable&&<div className="flex justify-end"><Link className={btn} href={`/dashboard/projects/${encodeURIComponent(projectId)}/workflow/cases?comparison=${encodeURIComponent(comparison.comparison_id)}&finding=${encodeURIComponent(selectedFinding.id)}`}>Draft case from observation</Link></div>}</div>:<div className={panel}><EmptyPanel message="Select a recorded observation to inspect its evidence."/></div>}
     </section>}
     {view==="activity"&&<FlowObservations comparison={comparison}/>}
     {view==="coverage"&&<section className={panel}><h2 className="nf-heading">Coverage limitations</h2><ul className="mt-2 text-sm text-muted leading-relaxed list-disc pl-5 space-y-2">{comparison.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul><p className="mt-3 text-sm text-warning">A completed handshake is an observed connection, not a verified service version. An unanswered SYN is not a confirmed listening port. DNS resolution is not evidence of compromise.</p></section>}

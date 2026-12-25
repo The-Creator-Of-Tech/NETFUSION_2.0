@@ -186,6 +186,7 @@ class Contradiction(BaseModel):
 
 
 class RiskAssessment(BaseModel):
+    status: str = "unknown"
     asset_risk: float = 0.0
     host_risk: float = 0.0
     investigation_risk: float = 0.0
@@ -193,7 +194,7 @@ class RiskAssessment(BaseModel):
     threat_actor_confidence: float = 0.0
     attack_likelihood: float = 0.0
     business_impact: float = 0.0
-    weighted_total_score: float = 0.0
+    weighted_total_score: Optional[float] = None
     weighting_config: Dict[str, float] = Field(default_factory=dict)
 
 
@@ -268,6 +269,7 @@ class ExplanationResult(BaseModel):
 
 
 class ReasoningResult(BaseModel):
+    status: str = "abstained"
     request: ReasoningRequest
     intent: QuestionType
     resolved_entities: List[CIILResolvedEntity] = Field(default_factory=list)

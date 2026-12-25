@@ -36,6 +36,10 @@ def intercept(route):
   assert b'filename="baseline.pcap"' in payload and b'filename="current.pcap"' in payload
   state["uploads"]+=1;state["recorded"]=True
   return route.fulfill(json=comparison)
+ if path=="compare/controlled-volume":
+  volume={**comparison,"comparison_id":"controlled-volume","findings":[finding("volume-"+str(i),"new_service","Synthetic volume marker-"+str(i).zfill(4),"Controlled UI fixture, not observed network traffic.",[1],{"fixture":i}) for i in range(2000)]}
+  return route.fulfill(json=volume)
+ if path=="compare/controlled-volume/dispositions":return route.fulfill(json={"dispositions":[]})
  if path=="compare/controlled-fixture":return route.fulfill(json=comparison)
  if path=="compare/controlled-fixture/dispositions":
   if state["review_fail"]:return route.fulfill(status=503,json={"error":"Review records unavailable"})
@@ -52,7 +56,10 @@ harness=ROOT/"src/app/evidence-ui-test-private"
 assert not harness.exists(), "Refusing to overwrite existing harness"
 harness.mkdir()
 (harness/"page.tsx").write_text('''import Workbench from "@/components/evidence/EvidenceWorkbench";
-export default async function Page({searchParams}:{searchParams:Promise<{role?:string;configured?:string;comparison?:string}>}){const p=await searchParams;return <Workbench projectId="pilot" role={p.role==="VIEWER"?"VIEWER":"ANALYST"} configured={p.configured!=="false"} initialComparison={p.comparison}/>;}
+import NotesClient from "@/components/notes/NotesClient";
+import ProjectSidebar from "@/components/project/ProjectSidebar";
+import WorkflowDashboardClient from "@/components/workflow/WorkflowDashboardClient";
+export default async function Page({searchParams}:{searchParams:Promise<{role?:string;configured?:string;comparison?:string;mode?:string}>}){const p=await searchParams;if(p.mode==="notes")return <NotesClient projectId="pilot" initialNote={null}/>;if(p.mode==="nav")return <ProjectSidebar projectId="pilot"/>;if(p.mode==="workflow")return <WorkflowDashboardClient projectId="pilot"/>;return <Workbench projectId="pilot" role={p.role==="VIEWER"?"VIEWER":"ANALYST"} configured={p.configured!=="false"} initialComparison={p.comparison}/>;}
 ''')
 port=33297
 env={**os.environ,"DATABASE_URL":"mysql://dummy:dummy@127.0.0.1:33306/dummy","AUTH_SECRET":"browser-contract-test-only-not-real-secret","AUTH_URL":f"http://localhost:{port}","NEXT_TELEMETRY_DISABLED":"1"}
@@ -149,8 +156,31 @@ try:
   expect(page.get_by_text("Collector not configured for this project")).to_be_visible()
   state["mode"]="unavailable";page.goto(base);expect(page.get_by_text("History unavailable. No synthetic records displayed.")).to_be_visible();expect(page.get_by_role("alert").filter(has_text="Collector unavailable")).to_be_visible()
   state["mode"]="denied";page.goto(base);expect(page.get_by_role("alert").filter(has_text="Access denied")).to_be_visible()
+  # Large accepted-payload queue is bounded to 50 DOM rows; last-page filtering remains exact.
+  state["mode"]="ok";page.goto(base+"?comparison=controlled-volume");queue=page.get_by_role("region",name="Observation queue")
+  expect(queue.locator(".nf-queue-row")).to_have_count(50)
+  expect(page.get_by_text("Page 1 of 40",exact=True)).to_be_visible()
+  page.get_by_role("button",name="Next",exact=True).click();expect(page.get_by_text("Page 2 of 40",exact=True)).to_be_visible()
+  page.get_by_label("Search observations").fill("marker-1999")
+  expect(queue.locator(".nf-queue-row")).to_have_count(1)
+  expect(queue.get_by_text("Synthetic volume marker-1999")).to_be_visible()
+  # Notes failure must not present blank editable state. Synthetic storage errors only.
+  context.route("**/api/projects/pilot/notes",lambda route: route.fulfill(status=503,json={"error":"Storage unavailable"}))
+  page.goto(base+"?mode=notes");expect(page.get_by_text("Notebook storage unavailable.",exact=False)).to_be_visible()
+  expect(page.get_by_role("button",name="Commit notes")).to_be_disabled()
+  assert page.locator('.tiptap[contenteditable=true]').count()==0
+  # Mobile keyboard focus enters rail, cycles within it, Escape restores trigger.
+  page.set_viewport_size({"width":390,"height":844});page.goto(base+"?mode=nav")
+  page.get_by_role("button",name="Open navigation").focus();page.keyboard.press("Enter")
+  expect(page.get_by_role("button",name="Close navigation",exact=True)).to_be_focused()
+  page.keyboard.press("Shift+Tab")
+  assert page.evaluate("!!document.activeElement.closest('#project-rail')")
+  page.keyboard.press("Escape");expect(page.get_by_role("button",name="Open navigation")).to_be_focused()
+  # Paused automation dashboard cannot manufacture healthy zeros.
+  page.goto(base+"?mode=workflow");expect(page.get_by_text("Paused capabilities",exact=True)).to_be_visible()
+  expect(page.get_by_text("Counts and success rate are unavailable",exact=False)).to_be_visible()
   assert state["uploads"]==1 and not errors, errors
-  print("PASS browser UI: empty, input file sizes and multipart names, known artifact/frame, report link, persisted disposition, draft switch, filtered inspector, review refresh failure, read-only, unconfigured, unavailable, denied; zero page errors")
+  print("PASS browser UI: empty, input file sizes and multipart names, known artifact/frame, report link, persisted disposition, draft switch, filtered inspector, review refresh failure, read-only, unconfigured, unavailable, denied; 2k queue pagination, notebook failure, mobile keyboard focus, paused automation; zero page errors")
   browser.close()
 finally:
  server.terminate()

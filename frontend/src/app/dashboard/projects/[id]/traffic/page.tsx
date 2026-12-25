@@ -1,15 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import TrafficPanel from "@/components/project/TrafficPanel";
-
-interface Props {
-  params: Promise<{ id: string }>;
-}
-
-export default async function ProjectTrafficPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-
-  return <TrafficPanel projectId={params.id} />;
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Traffic Intelligence" description="The legacy traffic view used mutable collector state. Import authorized telemetry or compare immutable captures to inspect observed activity."/>;}

@@ -1,5 +1,3 @@
-import LiveCapturePanel from "@/components/LiveCapturePanel";
-
-export default function CapturePage() {
-  return <LiveCapturePanel />;
-}
+import UnavailableCapability from "@/components/project/UnavailableCapability";
+import { requireProjectPage } from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Live Capture" description="Live capture is not enabled in this evidence-first configuration. Compare authorized offline captures or import recorded telemetry instead."/>;}

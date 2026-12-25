@@ -115,3 +115,107 @@ def test_artifact_integrity_is_checked_on_read(api,fixture_files):
     storage=next(data.glob("evidence/*/artifacts/"+EXPECTED_SHA[0]+".pcap"))
     with storage.open("ab") as f:f.write(b"tamper")
     assert c.get("/evidence/compare/"+j["comparison_id"],headers=h).status_code==409
+
+
+def test_metadata_and_review_tampering_fail_closed(api,fixture_files):
+    c,h,data=api
+    result=_upload(c,h,fixture_files).json()
+    cid=result["comparison_id"]
+    fid=result["findings"][0]["id"]
+    compare="/evidence/compare/"+cid
+    review=compare+"/dispositions"
+    metadata=next(data.glob("evidence/*/comparisons/"+cid+".json"))
+    original=metadata.read_bytes()
+    edited=json.loads(original)
+    edited["findings"][0]["title"]="Invented evidence"
+    edited["findings"][0]["evidence"][0]["frame_numbers"]=[1,2,3]
+    metadata.write_text(json.dumps(edited))
+    assert c.get(compare,headers=h).status_code==409
+    assert c.get("/evidence/comparisons",headers=h).status_code==409
+    assert _upload(c,h,fixture_files).status_code==409
+    metadata.write_bytes(original)
+    assert c.get(compare,headers=h).json()==result
+    assert c.put(review+"/"+fid,headers=h,json={"status":"needs_investigation","note":"actual review"}).status_code==200
+    assert c.put(review+"/"+fid,headers=h,json={"status":"unreviewed","note":"reopen"}).status_code==200
+    log=next(data.glob("evidence/*/reviews/"+cid+".jsonl"))
+    saved_log=log.read_bytes()
+    lines=saved_log.splitlines()
+    row=json.loads(lines[0]);row["status"]="benign"
+    log.write_bytes(json.dumps(row).encode()+b"\n"+lines[1]+b"\n")
+    assert c.get(review,headers=h).status_code==409
+    log.write_bytes(lines[0]+b"\n")
+    assert c.get(review,headers=h).status_code==409
+    assert c.put(review+"/"+fid,headers=h,json={"status":"benign"}).status_code==409
+    log.unlink()
+    assert c.get(review,headers=h).status_code==409
+    log.write_bytes(saved_log)
+    assert c.get(review,headers=h).json()["verified_revision_count"]==2
+    assert c.get(review,headers=h).json()["dispositions"][0]["status"]=="unreviewed"
+    cp=next(data.glob("evidence/*/reviews/"+cid+".checkpoint"))
+    saved_cp=cp.read_bytes()
+    cp.unlink()
+    assert c.get(review,headers=h).status_code==409
+    cp.write_bytes(saved_cp)
+    assert c.get(review,headers=h).status_code==200
+
+
+def _pcapng_frames(packets,interfaces,timestamps):
+    def block(kind,payload):
+        pad=b"\0"*((-len(payload))%4);size=12+len(payload)+len(pad)
+        return struct.pack("<II",kind,size)+payload+pad+struct.pack("<I",size)
+    result=block(0x0a0d0d0a,struct.pack("<IHHq",0x1a2b3c4d,1,0,-1))
+    for _ in range(max(interfaces)+1):
+        result+=block(1,struct.pack("<HHI",1,0,65535))
+    for data,interface,seconds in zip(packets,interfaces,timestamps):
+        tick=int(seconds*1000000)
+        result+=block(6,struct.pack("<IIIII",interface,tick>>32,tick&0xffffffff,len(data),len(data))+data)
+    return result
+
+
+def test_pcapng_interface_and_time_scoped_transport(tmp_path):
+    from tests.golden_pcap import frames
+    packets=frames()
+    path=tmp_path/"scope.pcapng"
+    path.write_bytes(_pcapng_frames(packets,[0,1,0,0,1],[1,2,3,4,5]))
+    result=analyze(path,path.name)
+    assert result["observations"]["services"]==[]
+    assert result["observations"]["dns"]==[]
+    assert result["artifact"]["coverage"]["unmatched_dns_responses"]==1
+    assert result["artifact"]["interfaces"]==[{"section":0,"interface":0},{"section":0,"interface":1}]
+    path.write_bytes(_pcapng_frames(packets,[0]*5,[1,150,151,160,200]))
+    result=analyze(path,path.name)
+    assert result["observations"]["services"]==[]
+    assert result["observations"]["dns"]==[]
+    assert result["artifact"]["time_range_ns"]=={"earliest":"1000000000","latest":"200000000000"}
+    path.write_bytes(_pcapng_frames(packets,[0]*5,[1,2,3,4,5]))
+    result=analyze(path,path.name)
+    assert result["observations"]["services"][0]["frame_numbers"]==[1,2,3]
+    assert result["observations"]["dns"][0]["frame_numbers"]==[4,5]
+
+
+def test_dns_qtype_matching_and_answer_types(tmp_path):
+    import dpkt
+    from tests.golden_pcap import frames,pcap_bytes,BASE_TIME
+    packets=frames()[3:5]
+    frame=dpkt.ethernet.Ethernet(packets[1])
+    dns=dpkt.dns.DNS(frame.data.data.data)
+    dns.qd[0].type=dpkt.dns.DNS_AAAA
+    frame.data.data.data=bytes(dns)
+    frame.data.data.sum=0
+    frame.data.sum=0
+    path=tmp_path/"mismatch.pcap"
+    path.write_bytes(pcap_bytes([packets[0],bytes(frame)],BASE_TIME))
+    result=analyze(path,path.name)
+    assert result["observations"]["dns"]==[]
+    assert result["artifact"]["coverage"]["unmatched_dns_responses"]==1
+    # Make the query match AAAA, but an A record still is not an AAAA answer.
+    q=dpkt.ethernet.Ethernet(packets[0])
+    d=dpkt.dns.DNS(q.data.data.data)
+    d.qd[0].type=dpkt.dns.DNS_AAAA
+    q.data.data.data=bytes(d)
+    q.data.data.sum=0
+    q.data.sum=0
+    path.write_bytes(pcap_bytes([bytes(q),bytes(frame)],BASE_TIME))
+    result=analyze(path,path.name)
+    assert result["observations"]["dns"][0]["status"]=="no_address_response"
+    assert result["observations"]["dns"][0]["answers"]==[]

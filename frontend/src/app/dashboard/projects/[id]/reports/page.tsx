@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import ReportsClient from "@/components/reports/ReportsClient";
@@ -10,8 +10,7 @@ interface Props {
 
 export default async function ReportsPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
+  const {session,role} = await requireProjectPage(params.id);
 
   const project = await prisma.project.findUnique({
     where: { id: params.id },

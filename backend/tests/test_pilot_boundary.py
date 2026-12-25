@@ -77,3 +77,26 @@ def test_pdf_accepts_only_text_not_image_markup(client,headers):
     marker='<img src="https://example.invalid/fixture-image">'
     result=client.post("/report/pdf",headers=headers,json={"summary":marker})
     assert result.status_code==200 and result.content.startswith(b"%PDF")
+
+
+def test_legacy_unverified_routes_are_unavailable(client,headers):
+    for path in ("/reasoning/query","/reasoning/attack-chain","/reasoning/recommendations","/correlation/analyze","/pcap/packet-details","/pcap/follow-stream","/pcap/iocs","/mitre/map","/ai/investigate","/ai/attack-story","/ai/investigation-plan","/ai/host-assessment"):
+        result=client.post(path,headers=headers,json={})
+        assert result.status_code==410, path
+    for path in ("/reasoning/history","/pcap/traffic-intelligence","/pcap/http","/pcap/dns","/capture/packets","/capture/network-graph","/host/192.0.2.1/summary","/host/192.0.2.1/mitre"):
+        assert client.get(path,headers=headers).status_code==410
+
+
+def test_threat_reasoning_abstains_without_verified_provenance():
+    from netfusion_ai.reasoning.risk import RiskEngine
+    from netfusion_ai.reasoning.models import ReasoningRequest
+    from netfusion_ai.reasoning.service import ATREService
+    service=ATREService()
+    result=service.query(ReasoningRequest(user_question="Are there any confirmed threats?",investigation_id="empty-test"))
+    assert result.status=="abstained"
+    assert result.evidence==[] and result.hypotheses==[] and result.recommendations==[]
+    assert result.risk_assessment.status=="unknown"
+    assert result.risk_assessment.weighted_total_score is None
+    assert result.attack_chain.stages==[]
+    assert service.memory.get_memory("empty-test") is None
+    assert RiskEngine().calculate_risk([]).weighted_total_score is None

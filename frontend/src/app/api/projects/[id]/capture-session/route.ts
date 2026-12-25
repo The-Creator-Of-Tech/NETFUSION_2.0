@@ -52,35 +52,10 @@ export async function GET(
   }
 }
 
-// The scoped collector is the source of capture observations.
-export async function PUT(req:NextRequest,{params: promisedParams}:{params:Promise<{id:string}>}) {
-  const params=await promisedParams;
- try {
-  const session=await auth();if(!session?.user?.id)throw new GatewayError(401,"Unauthorized");
-  rejectCrossOrigin(req);
-  const scope=await authorizeAgent(params.id,session.user.id,"PUT");
-  const response=await scopedFetch(`/capture/session/${encodeURIComponent(params.id)}`,scope,{signal:AbortSignal.timeout(15000)});
-  if(!response.ok)throw new GatewayError(502,"Collector snapshot unavailable");
-  const raw=await response.json();
-  if(!raw || raw.session===null || raw.captureStatus==="idle")throw new GatewayError(409,"No recorded capture session");
-  const snapshot=raw.session && typeof raw.session==="object" ? {...raw,...raw.session} : raw;
-  if(snapshot.projectId && snapshot.projectId!==params.id)throw new GatewayError(409,"Collector scope mismatch");
-  const analysis=snapshot.liveAnalysis || snapshot.trafficIntelligence || snapshot.analysis || {};
-  const arrays=(value: unknown,max=1000)=>Array.isArray(value)?value.slice(0,max):[];
-  const count=Number(analysis.total_packets ?? snapshot.total_packets ?? 0);
-  const data={
-   alerts:arrays(snapshot.alerts),iocs:arrays(snapshot.iocs),timeline:arrays(snapshot.timeline),mitre:arrays(snapshot.mitre),
-   riskRanking:arrays(snapshot.riskRanking),executiveReport:"",
-   trafficIntelligence:{provenance:"collector_snapshot",observedAt:new Date().toISOString(),
-     total_packets:Number.isFinite(count)&&count>=0 ? count : 0,protocols:analysis.protocols||{},conversations:arrays(analysis.conversations),
-     conversation_count:Number(analysis.conversation_count || 0),top_sources:arrays(analysis.top_sources),top_destinations:arrays(analysis.top_destinations),
-     packets:arrays(snapshot.packets||analysis.packets),liveSummary:typeof snapshot.liveSummary==="string"?snapshot.liveSummary.slice(0,20000):""},
-   captureStatus:["running","stopped","analyzing"].includes(snapshot.captureStatus)?snapshot.captureStatus:"stopped",
-   captureComplete:snapshot.captureComplete===true,
-  };
-  const stored=await prisma.captureSession.upsert({where:{projectId:params.id},create:{projectId:params.id,...data},update:data});
-  return NextResponse.json({session:{...stored,...data.trafficIntelligence}});
- } catch(err){return gatewayFailure(err);}
+// Mutable capture snapshots are retired; recorded historical data remains readable.
+export async function PUT(req:NextRequest,{params}:{params:Promise<{id:string}>}) {
+ const session=await auth();if(!session?.user?.id)return NextResponse.json({error:"Unauthorized"},{status:401});
+ try{rejectCrossOrigin(req);await authorizeAgent((await params).id,session.user.id,"PUT");return NextResponse.json({error:"Mutable capture snapshots are unavailable; use Evidence Workbench or Telemetry."},{status:410});}catch(err){return gatewayFailure(err);}
 }
 export async function DELETE(_req:NextRequest,{params: promisedParams}:{params:Promise<{id:string}>}) {
   const params=await promisedParams;
