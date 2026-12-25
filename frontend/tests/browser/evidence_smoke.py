@@ -20,7 +20,7 @@ comparison={"comparison_id":"controlled-fixture","created_at":"2026-12-25T12:00:
  "findings":[finding("new-service","new_service","New completed TCP handshake to 10.10.0.20:8443","Completed handshake observed. Service version unknown.",[6,7,8],{"dst_ip":"10.10.0.20","dst_port":8443}), finding("new-dns","new_dns_resolution","New resolution updates.example.test","Query and response observed.",[9,10],{"qname":"updates.example.test","answers":["192.0.2.44"]}), finding("syn-only","unanswered_syn","Unanswered SYN to 10.10.0.20:9443","Attempt only; no response captured.",[11],{"dst_port":9443}), finding("dns-failure","dns_failure","Unresolved DNS missing.example.test","NXDOMAIN response observed.",[12,13],{"rcode":3})],
  "observations":{"baseline":{"services":[{"dst_ip":"10.10.0.20","dst_port":443}],"dns":[],"pending_syn":[]},"current":{"services":[{"dst_ip":"10.10.0.20","dst_port":443},{"dst_ip":"10.10.0.20","dst_port":8443}],"dns":[{"qname":"updates.example.test","answers":["192.0.2.44"]}],"pending_syn":[{"dst_port":9443}]}},
  "limitations":["Synthetic offline packet captures; no network access."]}
-state={"recorded":False,"dispositions":[],"mode":"ok","uploads":0}
+state={"recorded":False,"dispositions":[],"mode":"ok","uploads":0,"review_fail":False}
 def intercept(route):
  req=route.request; path=req.url.split("/agent/evidence/")[-1].split("?")[0]
  if state["mode"]=="unavailable":return route.fulfill(status=503,json={"error":"Collector unavailable"})
@@ -37,7 +37,9 @@ def intercept(route):
   state["uploads"]+=1;state["recorded"]=True
   return route.fulfill(json=comparison)
  if path=="compare/controlled-fixture":return route.fulfill(json=comparison)
- if path=="compare/controlled-fixture/dispositions":return route.fulfill(json={"dispositions":state["dispositions"]})
+ if path=="compare/controlled-fixture/dispositions":
+  if state["review_fail"]:return route.fulfill(status=503,json={"error":"Review records unavailable"})
+  return route.fulfill(json={"dispositions":state["dispositions"]})
  if path=="compare/controlled-fixture/dispositions/new-service" and req.method=="PUT":
   body=req.post_data_json
   assert body=={"status":"needs_investigation","note":"Validate known service with inventory"}
@@ -83,10 +85,40 @@ try:
   expect(detail.get_by_text("Frame(s) 6, 7, 8")).to_be_visible()
   expect(detail.get_by_text(cur_hash)).to_be_visible()
   expect(page.get_by_role("link",name="Export evidence report")).to_have_attribute("href","/api/projects/pilot/evidence-report/controlled-fixture")
-  page.get_by_label("Disposition").select_option("needs_investigation");page.get_by_label("Analyst note").fill("Validate known service with inventory");page.get_by_role("button",name="Save disposition").click()
+  page.get_by_label("Disposition").select_option("needs_investigation");page.get_by_label("Analyst note").fill("Validate known service with inventory")
+  expect(detail.get_by_text("Unsaved changes")).to_be_visible()
+  queue.get_by_text("Unanswered SYN to 10.10.0.20:9443").click()
+  expect(detail.get_by_text("Frame(s) 11")).to_be_visible()
+  queue.get_by_text("New completed TCP handshake to 10.10.0.20:8443").click()
+  expect(page.get_by_label("Analyst note")).to_have_value("Validate known service with inventory")
+  page.get_by_role("button",name="Save disposition").click()
   expect(detail.get_by_text("Saved by fixture-analyst",exact=False)).to_be_visible()
+  screenshot_dir=os.environ.get("NF_SCREENSHOT_DIR")
+  if screenshot_dir:
+   out=pathlib.Path(screenshot_dir);out.mkdir(parents=True,exist_ok=True)
+   page.screenshot(path=str(out/"evidence-desktop-controlled.png"),full_page=True)
+   page.set_viewport_size({"width":390,"height":844})
+   assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile evidence overflow"
+   page.screenshot(path=str(out/"evidence-mobile-controlled.png"),full_page=True)
+   page.set_viewport_size({"width":1440,"height":900})
+   page.goto(f"http://localhost:{port}/login")
+   expect(page.get_by_role("button",name="Sign In")).to_be_visible()
+   page.screenshot(path=str(out/"login-desktop.png"))
+   page.set_viewport_size({"width":390,"height":844})
+   assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile login overflow"
+   page.screenshot(path=str(out/"login-mobile.png"))
+   page.set_viewport_size({"width":1440,"height":900})
+   page.goto(base+"?comparison=controlled-fixture");expect(page.get_by_role("region",name="Observation queue")).to_be_visible()
   page.get_by_label("Search observations").fill("9443");expect(queue.get_by_text("New completed TCP handshake to 10.10.0.20:8443")).not_to_be_visible()
-  queue.get_by_text("Unanswered SYN to 10.10.0.20:9443").click();expect(detail.get_by_text("Frame(s) 11")).to_be_visible()
+  expect(detail.get_by_text("Frame(s) 11")).to_be_visible()
+  # A failed review refresh after an accepted save must not claim verified success.
+  page.get_by_label("Search observations").fill("")
+  queue.get_by_text("New completed TCP handshake to 10.10.0.20:8443").click()
+  state["review_fail"]=True
+  page.get_by_role("button",name="Save disposition").click()
+  expect(page.get_by_text("Collector accepted the review, but its refreshed record is unavailable. Reopen to verify.")).to_be_visible()
+  expect(page.get_by_role("button",name="Export unavailable")).to_be_disabled()
+  state["review_fail"]=False
   page.goto(base+"?role=VIEWER&comparison=controlled-fixture")
   expect(page.get_by_text("Read-only access: open recorded comparisons from the history.")).to_be_visible();expect(page.get_by_label("Disposition")).to_be_disabled()
   expect(page.get_by_text("Saved by fixture-analyst",exact=False)).to_be_visible()
@@ -95,7 +127,7 @@ try:
   state["mode"]="unavailable";page.goto(base);expect(page.get_by_text("History unavailable. No synthetic records displayed.")).to_be_visible();expect(page.get_by_role("alert").filter(has_text="Collector unavailable")).to_be_visible()
   state["mode"]="denied";page.goto(base);expect(page.get_by_role("alert").filter(has_text="Access denied")).to_be_visible()
   assert state["uploads"]==1 and not errors, errors
-  print("PASS browser UI: empty, input file sizes and multipart names, known artifact/frame, report link, persisted disposition, filter, read-only, unconfigured, unavailable, denied; zero page errors")
+  print("PASS browser UI: empty, input file sizes and multipart names, known artifact/frame, report link, persisted disposition, draft switch, filtered inspector, review refresh failure, read-only, unconfigured, unavailable, denied; zero page errors")
   browser.close()
 finally:
  server.terminate()

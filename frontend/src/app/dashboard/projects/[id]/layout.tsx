@@ -68,7 +68,7 @@ export default async function ProjectLayout({ children, params: promisedParams }
 
   // Current user's role in this project
   const membership = project.members.find((m) => m.userId === session.user.id);
-  const projectRole = membership?.role ?? "VIEWER";
+  const projectRole = isOwner ? "OWNER" : (membership?.role ?? "VIEWER");
 
   return (
     <ProjectShell

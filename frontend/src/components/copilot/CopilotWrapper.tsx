@@ -81,6 +81,8 @@ export default function CopilotWrapper({ projectId, children }: Props) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [toggleCopilot]);
 
+  useEffect(()=>{window.addEventListener("netfusion:toggle-copilot",toggleCopilot);return()=>window.removeEventListener("netfusion:toggle-copilot",toggleCopilot);},[toggleCopilot]);
+
   // Drag Resizing logic
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -107,16 +109,15 @@ export default function CopilotWrapper({ projectId, children }: Props) {
     [width, handleWidthChange]
   );
 
-  const isCopilotOpen = open;
 
   return (
-    <div ref={wrapperRef} className="flex flex-1 overflow-hidden relative">
+    <div ref={wrapperRef} className="flex flex-1 min-w-0 overflow-hidden relative">
       {/* Main content area */}
       <div
-        className={`flex flex-1 overflow-hidden ${
+        className={`nf-copilot-content flex flex-1 min-w-0 overflow-hidden ${
           isResizing ? "" : "transition-[margin] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
         }`}
-        style={{ marginRight: open ? width : 0 }}
+        style={{ marginRight: open ? `min(${width}px, 45vw)` : 0 }}
       >
         {children}
       </div>
@@ -138,33 +139,6 @@ export default function CopilotWrapper({ projectId, children }: Props) {
         netfusionContext={netfusionContext ?? undefined}
       />
 
-      {/* Unified Floating Action Button (FAB) */}
-      <button
-        onClick={toggleCopilot}
-        aria-label={isCopilotOpen ? "Close AI Copilot (Ctrl+K)" : "Open AI Copilot (Ctrl+K)"}
-        title="AI Copilot Assistant (Ctrl+K)"
-        className={`
-          fixed bottom-6 right-6 z-50
-          h-12 px-4 rounded-2xl shadow-xl border border-accent/30
-          flex items-center gap-2.5 font-semibold text-xs
-          transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
-          ${
-            isCopilotOpen
-              ? "bg-surface border-border text-muted scale-90 opacity-80 hover:opacity-100"
-              : "bg-accent text-foreground hover:bg-accent-hover scale-100 opacity-100 shadow-accent/20 active:scale-95"
-          }
-        `}
-      >
-        <div className="w-6 h-6 rounded-lg bg-foreground/10 flex items-center justify-center">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
-            <path d="M7.5 1.116a1 1 0 0 1 1 0l5.25 3.032a1 1 0 0 1 .5.866v6.972a1 1 0 0 1-.5.866L8.5 14.884a1 1 0 0 1-1 0L2.25 11.852a1 1 0 0 1-.5-.866V4.014a1 1 0 0 1 .5-.866ZM8 2.45 3.25 5.183v5.634L8 13.55l4.75-2.733V5.183Z" />
-          </svg>
-        </div>
-        <span>{isCopilotOpen ? "Hide Copilot" : "AI Copilot"}</span>
-        <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[9px] font-mono bg-foreground/15 rounded border border-foreground/20">
-          ⌘K
-        </kbd>
-      </button>
     </div>
   );
 }

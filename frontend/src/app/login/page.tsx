@@ -5,6 +5,7 @@ import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Suspense } from "react";
+import Brand from "@/components/Brand";
 
 function LoginForm() {
   const router = useRouter();
@@ -41,29 +42,23 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
-      <div className="w-full max-w-sm">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 mb-4">
-            <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
-                <circle cx="10" cy="10" r="3" fill="#0d1117" />
-                <circle cx="10" cy="10" r="7" stroke="#0d1117" strokeWidth="1.5" fill="none" />
-                <line x1="10" y1="3" x2="10" y2="0" stroke="#0d1117" strokeWidth="1.5" />
-                <line x1="10" y1="17" x2="10" y2="20" stroke="#0d1117" strokeWidth="1.5" />
-                <line x1="3" y1="10" x2="0" y2="10" stroke="#0d1117" strokeWidth="1.5" />
-                <line x1="17" y1="10" x2="20" y2="10" stroke="#0d1117" strokeWidth="1.5" />
-              </svg>
-            </div>
-            <span className="text-lg font-bold text-foreground">NetFusion</span>
-          </div>
-          <h1 className="text-2xl font-bold text-foreground">Welcome back</h1>
-          <p className="text-muted text-sm mt-1">Sign in to your workspace</p>
-        </div>
-
-        {/* Card */}
-        <div className="bg-surface border border-border rounded-xl p-6 shadow-lg">
+    <div className="min-h-screen bg-background flex flex-col">
+      <header className="h-16 border-b border-border px-6 flex items-center"><Brand subtitle/></header>
+      <main className="flex-1 grid lg:grid-cols-[1fr_440px] gap-12 items-center max-w-6xl w-full mx-auto px-5 sm:px-10 py-10">
+        <section className="hidden lg:block max-w-md">
+          <p className="nf-eyebrow mb-4">Authorized network investigations</p>
+          <h1 className="text-4xl font-semibold tracking-tight leading-tight">Evidence first.<br/>Decisions documented.</h1>
+          <p className="mt-5 text-muted leading-relaxed">A focused workspace for packet capture comparison, network observations and human review.</p>
+          <ul className="mt-8 border-t border-border divide-y divide-border text-sm text-muted">
+            <li className="py-4"><strong className="text-foreground font-medium">01</strong> &nbsp; Compare baseline and current captures</li>
+            <li className="py-4"><strong className="text-foreground font-medium">02</strong> &nbsp; Inspect frame references and coverage</li>
+            <li className="py-4"><strong className="text-foreground font-medium">03</strong> &nbsp; Record disposition and export evidence</li>
+          </ul>
+        </section>
+        <section className="nf-panel p-6 sm:p-8 w-full max-w-md mx-auto">
+          <p className="nf-eyebrow mb-2">Account access</p>
+          <h2 className="nf-title">Sign in</h2>
+          <p className="text-sm text-muted mt-1 mb-6">Enter your workspace credentials.</p>
           {registered && (
             <div className="mb-4 text-sm text-success bg-success/10 border border-success/20 rounded-lg px-4 py-3">
               Account created — you can sign in now.
@@ -81,12 +76,12 @@ function LoginForm() {
                 Email
               </label>
               <input
-                id="email"
+                id="email" autoComplete="email"
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-colors"
+                className="nf-input"
                 placeholder="you@example.com"
               />
             </div>
@@ -96,18 +91,18 @@ function LoginForm() {
                 Password
               </label>
               <input
-                id="password"
+                id="password" autoComplete="current-password"
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-colors"
+                className="nf-input"
                 placeholder="••••••••"
               />
             </div>
 
             {error && (
-              <div className="text-danger text-sm bg-danger-dim border border-danger/20 rounded-lg px-4 py-3">
+              <div role="alert" className="text-danger text-sm bg-danger-dim border border-danger/20 rounded-lg px-4 py-3">
                 {error}
               </div>
             )}
@@ -115,20 +110,19 @@ function LoginForm() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-accent text-background py-2.5 rounded-lg text-sm font-semibold hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors mt-1"
+              className="nf-primary w-full mt-2"
             >
               {loading ? "Signing in..." : "Sign In"}
             </button>
           </form>
-        </div>
-
-        <p className="mt-5 text-sm text-center text-muted">
+        <p className="mt-6 text-sm text-muted border-t border-border pt-4">
           Don&apos;t have an account?{" "}
           <Link href="/register" className="text-accent hover:underline font-medium">
             Register
           </Link>
         </p>
-      </div>
+        </section>
+      </main>
     </div>
   );
 }

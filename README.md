@@ -32,6 +32,8 @@ Both methods generate unique local owner credentials and a service token in an i
 
 Inside the provisioned project, choose **Evidence Workbench**. Compare two authorized captures to surface newly observed TCP connections, DNS resolutions/failures and unanswered connection attempts. Each observation cites SHA-256 artifact identity and exact packet frames, not model-generated suspicion scores. Record a disposition separately from immutable evidence and export a server-generated report. Coverage limits remain visible, and the system never infers compromise from a DNS result or a port number.
 
+The redesigned console prioritizes a compact investigation workspace, evidence queue and inspector, with expandable advanced tools. See [Design and usability rationale](docs/UX_DESIGN.md).
+
 See [Analyst validation](docs/ANALYST_VALIDATION.md) for reproducible golden/loopback capture and browser acceptance gates. This workflow analyzes actual input bytes locally; it is not a general-purpose IDS, continuously staffed SOC or a proof of compromise.
 
 ## Verification

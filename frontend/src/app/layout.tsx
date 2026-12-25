@@ -17,9 +17,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "NetFusion — Enterprise Cybersecurity Platform",
+  title: "NetFusion — Network Investigation Workspace",
   description:
-    "NetFusion brings network discovery, traffic analysis, threat reasoning, evidence management, and SOC collaboration into a unified enterprise platform.",
+    "Compare authorized captures, review network evidence, and document analyst decisions.",
 };
 
 export default function RootLayout({

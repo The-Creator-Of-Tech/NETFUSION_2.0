@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import CopilotToggle from "@/components/copilot/CopilotToggle";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface Props {
   projectId: string;
@@ -13,7 +14,7 @@ const navSections = [
     title: "CASE",
     items: [
       {
-        label: "Investigation Workspace",
+        label: "Overview",
         href: "",
         icon: (
           <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
@@ -265,109 +266,38 @@ export default function ProjectSidebar({ projectId }: Props) {
   const pathname = usePathname();
   const base = `/dashboard/projects/${projectId}`;
   const [mobileOpen, setMobileOpen] = useState(false);
-
+  const advanced = ["NETWORK", "INTELLIGENCE", "WORKFLOW"];
+  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
   function isActive(href: string) {
     const full = `${base}${href}`;
-    if (href === "") return pathname === base;
-    return pathname.startsWith(full);
+    return href === "" ? pathname === base : pathname === full || pathname.startsWith(full+"/");
   }
-
-  return (
-    <>
-      {/* Mobile backdrop */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Mobile hamburger button — shown when sidebar is closed */}
-      <button
-        className="fixed top-[104px] left-3 z-50 lg:hidden w-8 h-8 flex items-center justify-center bg-surface border border-border rounded-lg text-muted hover:text-foreground transition-colors"
-        onClick={() => setMobileOpen(true)}
-        aria-label="Open navigation"
-        style={{ display: mobileOpen ? "none" : undefined }}
-      >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75Zm0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75Zm0 5a.75.75 0 0 1 .75-.75h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1-.75-.75Z" />
-        </svg>
-      </button>
-
-      {/* Sidebar */}
-      <aside
-        className={`
-          w-52 shrink-0 bg-surface border-r border-border flex flex-col h-full
-          fixed inset-y-0 left-0 z-50 transition-transform duration-300
-          lg:relative lg:translate-x-0 lg:z-auto
-          ${mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
-        `}
-      >
-        {/* Mobile close button inside sidebar */}
-        <button
-          className="lg:hidden absolute top-3 right-3 text-muted hover:text-foreground transition-colors p-1 rounded"
-          onClick={() => setMobileOpen(false)}
-          aria-label="Close navigation"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-            <path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" />
-          </svg>
-        </button>
-
-        <nav className="flex-1 py-4 px-2 space-y-2.5 overflow-y-auto">
-          {navSections.map((section, idx) => (
-            <div key={idx} className="space-y-1">
-              {idx > 0 && <div className="h-px bg-border/60 my-3 mx-2" />}
-              {section.title && (
-                <div className="px-3 pt-1 pb-1 text-[10px] font-bold text-muted/40 uppercase tracking-widest">
-                  {section.title}
-                </div>
-              )}
-              {section.items.map((item) => {
-                const active = isActive(item.href);
-                return (
-                  <Link
-                    key={item.label}
-                    href={`${base}${item.href}`}
-                    onClick={() => setMobileOpen(false)}
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all relative group ${
-                      active
-                        ? "bg-surface-2/60 text-accent"
-                        : "text-muted hover:text-foreground hover:bg-surface-hover"
-                    }`}
-                  >
-                    {active && <span className="absolute left-0 top-2 bottom-2 w-0.5 bg-accent rounded-r" />}
-                    <span className={`shrink-0 transition-colors ${active ? "text-accent" : "text-muted group-hover:text-foreground"}`}>
-                      {item.icon}
-                    </span>
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        <div className="px-2 pb-4 border-t border-border pt-3">
-          {(() => {
-            const active = isActive(settingsItem.href);
-            return (
-              <Link
-                href={`${base}${settingsItem.href}`}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-                  active
-                    ? "bg-accent/10 text-accent font-medium"
-                    : "text-muted hover:text-foreground hover:bg-surface-2"
-                }`}
-              >
-                <span className={active ? "text-accent" : "text-muted"}>{settingsItem.icon}</span>
-                {settingsItem.label}
-              </Link>
-            );
-          })()}
-        </div>
-      </aside>
-    </>
-  );
+  useEffect(()=>{setMobileOpen(false);},[pathname]);
+  useEffect(()=>{if(!mobileOpen)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setMobileOpen(false);};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[mobileOpen]);
+  const renderItem=(item:typeof settingsItem)=>{
+    const active=isActive(item.href);
+    return <Link key={item.label} href={base+item.href} onClick={()=>setMobileOpen(false)} aria-current={active?"page":undefined}
+      className={`flex items-center gap-2.5 px-3 py-2 rounded text-[13px] min-h-[36px] ${active?"bg-[#1b304a] text-[#a9d0ff] font-semibold":"text-muted hover:bg-surface-hover hover:text-foreground"}`}>
+      <span className="shrink-0 opacity-80" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
+    </Link>;
+  };
+  return <>
+    <div className="lg:hidden px-3 py-2 bg-surface border-b border-border flex items-center justify-between">
+      <button className="nf-button" aria-label="Open navigation" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(true)}>☰ &nbsp; Project navigation</button><span className="md:hidden"><CopilotToggle/></span><Link href={base+"/evidence"} className="hidden sm:block text-sm text-accent">Evidence Workbench</Link>
+    </div>
+    {mobileOpen&&<button className="fixed inset-0 z-40 bg-black/70 lg:hidden" aria-label="Close navigation backdrop" onClick={()=>setMobileOpen(false)}/>}
+    <aside className={`w-[220px] shrink-0 bg-surface border-r border-border flex-col h-full fixed inset-y-0 left-0 z-50 lg:relative lg:z-auto lg:flex ${mobileOpen?"flex":"hidden"}`}>
+      <div className="lg:hidden px-3 py-3 flex justify-between border-b border-border"><span className="nf-heading">Project menu</span><button aria-label="Close navigation" onClick={()=>setMobileOpen(false)}>✕</button></div>
+      <nav aria-label="Project navigation" className="flex-1 overflow-y-auto px-3 py-4">
+        <p className="nf-eyebrow px-3 mb-3">Investigation</p>
+        {navSections.filter(s=>!advanced.includes(s.title)).map(s=><div key={s.title} className="space-y-0.5 mb-1">{s.items.map(renderItem)}</div>)}
+        <div className="mt-5 pt-4 border-t border-border"><p className="nf-eyebrow px-3 mb-2">Advanced tools</p>{navSections.filter(s=>advanced.includes(s.title)).map(s=>{
+          const active=s.items.some(it=>isActive(it.href));const open=expanded[s.title]??active;
+          return <div key={s.title} className="mb-1"><button className="w-full px-3 py-2 text-left flex justify-between text-sm text-muted hover:text-foreground" aria-expanded={open} onClick={()=>setExpanded(prev=>({...prev,[s.title]:!open}))}>{s.title[0]+s.title.slice(1).toLowerCase()} <span aria-hidden="true">{open?"−":"+"}</span></button>{open&&<div className="pl-2">{s.items.map(renderItem)}</div>}</div>;
+        })}</div>
+      </nav>
+      <div className="px-3 py-3 border-t border-border">{renderItem(settingsItem)}</div>
+      <div className="px-6 pb-4 nf-muted">Authorized use only</div>
+    </aside>
+  </>;
 }

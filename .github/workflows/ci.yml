@@ -74,7 +74,7 @@ jobs:
       - name: Golden and actual loopback analyst acceptance (real API and database)
         run: python3 scripts/analyst_smoke.py --disposable-pilot --actual-loopback
       - name: Real browser analyst workflow and evidence report
-        run: python3 scripts/analyst_browser.py --disposable-pilot --screenshot /tmp/netfusion-evidence-ui.png
+        run: python3 scripts/analyst_browser.py --disposable-pilot --screenshot /tmp/netfusion-ux/netfusion-evidence-desktop.png
       - name: Restart collector and verify durable evidence
         run: |
           docker compose restart backend
@@ -83,8 +83,8 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: netfusion-synthetic-evidence-ui
-          path: /tmp/netfusion-evidence-ui.png
+          name: netfusion-professional-ux-proof
+          path: /tmp/netfusion-ux/*.png
           if-no-files-found: error
       - name: Check container status
         if: always()

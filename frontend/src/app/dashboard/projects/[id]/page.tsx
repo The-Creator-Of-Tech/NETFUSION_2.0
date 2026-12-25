@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { auth } from "@/lib/auth";
+import { projectRole } from "@/lib/project-access";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import ProjectOverviewClient from "@/components/project/ProjectOverviewClient";
@@ -12,6 +13,8 @@ export default async function ProjectOverviewPage({ params: promisedParams }: Pr
   const params=await promisedParams;
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
+
+  if (!(await projectRole(params.id,session.user.id))) redirect("/dashboard?error=access_denied");
 
   const project = await prisma.project.findUnique({
     where: { id: params.id },
@@ -101,6 +104,7 @@ export default async function ProjectOverviewPage({ params: promisedParams }: Pr
 
   return (
     <ProjectOverviewClient
+      configured={process.env.NETFUSION_PROJECT_ID===params.id}
       projectId={params.id}
       projectName={project.name}
       description={project.description}
