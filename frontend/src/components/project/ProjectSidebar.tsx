@@ -26,6 +26,7 @@ const navSections = [
   {
     title: "EVIDENCE",
     items: [
+      {label:"Evidence Workbench",href:"/evidence",icon:<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M4 6h8M4 9h6M4 12h4"/></svg>},
       {
         label: "Assets",
         href: "/assets",

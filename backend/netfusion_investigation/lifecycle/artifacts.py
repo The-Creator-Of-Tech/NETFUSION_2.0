@@ -8,6 +8,7 @@ JSON/CSV/HTML/PDF/Markdown documents, with SHA-256 integrity verification.
 from datetime import datetime, timezone
 import hashlib
 import os
+from core.runtime_paths import data_dir
 import threading
 from typing import Any, Dict, List, Optional, Union
 import uuid
@@ -19,7 +20,7 @@ class ArtifactManager:
     """Stores, manages, and retrieves investigation artifacts."""
 
     def __init__(self, storage_dir: Optional[str] = None):
-        self._storage_dir = storage_dir or os.path.join(os.getcwd(), "data", "artifacts")
+        self._storage_dir = storage_dir or str(data_dir("artifacts"))
         os.makedirs(self._storage_dir, exist_ok=True)
         self._artifacts: Dict[str, Artifact] = {}
         self._lock = threading.RLock()

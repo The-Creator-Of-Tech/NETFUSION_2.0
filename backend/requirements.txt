@@ -12,3 +12,4 @@ PyYAML==6.0.2
 SQLAlchemy==2.0.41
 python-evtx==0.8.1
 nest-asyncio==1.6.0
+dpkt==1.9.8

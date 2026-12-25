@@ -8,6 +8,7 @@ and checksum validation.
 from datetime import datetime, timezone
 import hashlib
 import os
+from core.runtime_paths import data_dir
 import threading
 from typing import Dict, List, Optional, Union
 import uuid
@@ -19,7 +20,7 @@ class AttachmentManager:
     """Manages file attachments attached to investigations."""
 
     def __init__(self, storage_dir: Optional[str] = None):
-        self._storage_dir = storage_dir or os.path.join(os.getcwd(), "data", "attachments")
+        self._storage_dir = storage_dir or str(data_dir("attachments"))
         os.makedirs(self._storage_dir, exist_ok=True)
         self._attachments: Dict[str, Attachment] = {}
         self._lock = threading.RLock()

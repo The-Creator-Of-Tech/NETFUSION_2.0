@@ -994,7 +994,8 @@ def _get_or_init_utkg() -> UnifiedThreatKnowledgeGraph:
     if _utkg_service_instance is None:
         try:
             import os
-            db_url = os.getenv("UTKG_DB_URL", "sqlite:///./runtime-data/utkg.db")
+            from core.runtime_paths import knowledge_db_url
+            db_url = knowledge_db_url()
             graph_repo = GraphRepository(db_url=db_url)
             intel_repo = get_intelligence_engine().repository
             _utkg_service_instance = UnifiedThreatKnowledgeGraph(

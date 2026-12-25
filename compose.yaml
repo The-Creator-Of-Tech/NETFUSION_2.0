@@ -65,12 +65,20 @@ services:
       NETFUSION_PROJECT_ID: ${NETFUSION_PROJECT_ID:?run setup first}
       NETFUSION_OWNER_ID: ${NETFUSION_OWNER_ID:?run setup first}
       NETFUSION_DATA_DIR: /data
+      HOME: /tmp
+      XDG_CONFIG_HOME: /tmp/netfusion-config
       NETFUSION_TSHARK_PATH: /usr/bin/tshark
       NETFUSION_NMAP_PATH: /usr/bin/nmap
       NETFUSION_ALLOWED_CIDRS: ""
       NETFUSION_ENABLE_LIVE_CAPTURE: "0"
       NETFUSION_ALLOW_EXTERNAL_AI: "0"
       NETFUSION_ALLOW_EXTERNAL_LOOKUPS: "0"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=128m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - evidence:/data
     depends_on:

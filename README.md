@@ -28,6 +28,12 @@ Both methods generate unique local owner credentials and a service token in an i
 - Imported artifacts and local lab workflows are the intended first use. Live capture depends on explicit authorization and proper sensor deployment, and container network visibility is limited.
 - Any optional external intelligence/AI provider must be configured independently with consent, privacy controls and a real provider key. It is not included.
 
+## Evidence Workbench — real analyst workflow
+
+Inside the provisioned project, choose **Evidence Workbench**. Compare two authorized captures to surface newly observed TCP connections, DNS resolutions/failures and unanswered connection attempts. Each observation cites SHA-256 artifact identity and exact packet frames, not model-generated suspicion scores. Record a disposition separately from immutable evidence and export a server-generated report. Coverage limits remain visible, and the system never infers compromise from a DNS result or a port number.
+
+See [Analyst validation](docs/ANALYST_VALIDATION.md) for reproducible golden/loopback capture and browser acceptance gates. This workflow analyzes actual input bytes locally; it is not a general-purpose IDS, continuously staffed SOC or a proof of compromise.
+
 ## Verification
 
 Run `python scripts/smoke.py` after startup to test local sign-in, unauthorized access rejection and the provisioned project. See the release verification notes for measured unit/build tests and limitations. Do not mistake a successful frontend build or mocked unit suite for a completed real-network investigation.

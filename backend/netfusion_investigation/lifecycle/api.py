@@ -6,6 +6,7 @@ timeline, reports, and activity logs.
 """
 
 from typing import Any, Dict, List, Optional
+from threading import Lock
 from fastapi import APIRouter, HTTPException, Query, Path, Body
 
 from netfusion_investigation.lifecycle.manager import InvestigationLifecycleManager
@@ -14,10 +15,16 @@ from netfusion_investigation.lifecycle.models import Priority, Severity, Investi
 router = APIRouter(prefix="/investigations", tags=["IL-10 Investigation Lifecycle Manager"])
 
 # Singleton manager instance for REST API endpoints
-_lifecycle_manager = InvestigationLifecycleManager()
+_lifecycle_manager = None
+_lifecycle_lock = Lock()
 
 
 def get_manager() -> InvestigationLifecycleManager:
+    global _lifecycle_manager
+    if _lifecycle_manager is None:
+        with _lifecycle_lock:
+            if _lifecycle_manager is None:
+                _lifecycle_manager = InvestigationLifecycleManager()
     return _lifecycle_manager
 
 

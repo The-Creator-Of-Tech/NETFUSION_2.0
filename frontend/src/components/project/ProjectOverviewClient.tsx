@@ -935,6 +935,7 @@ export default function ProjectOverviewClient({
           >
             {loading ? "Syncing..." : "Sync Now"}
           </button>
+          <Link href={`/dashboard/projects/${projectId}/evidence`} className="px-3.5 py-2 rounded bg-cyan-700 text-white font-semibold text-xs hover:bg-cyan-600">Compare Evidence</Link>
           <Link
             href={`/dashboard/projects/${projectId}/scans`}
             className="px-3.5 py-2 rounded bg-[#1A2234] hover:bg-[#232F46] text-[#3B82F6] font-semibold text-xs transition-all shadow-sm"

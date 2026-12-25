@@ -1552,7 +1552,8 @@ class AIInvestigationExecutor(StepExecutor):
             except Exception:
                 pass
         if not artifact_dir or not os.path.exists(artifact_dir):
-            artifact_dir = os.path.join(os.getcwd(), "Captured_packets")
+            from core.runtime_paths import data_dir
+            artifact_dir = str(data_dir("workflow_reports"))
         if not os.path.exists(artifact_dir):
             os.makedirs(artifact_dir, exist_ok=True)
             
@@ -2086,7 +2087,8 @@ class ReportGeneratorExecutor(StepExecutor):
             except Exception:
                 pass
         if not artifact_dir or not os.path.exists(artifact_dir):
-            artifact_dir = os.path.join(os.getcwd(), "Captured_packets")
+            from core.runtime_paths import data_dir
+            artifact_dir = str(data_dir("workflow_reports"))
         if not os.path.exists(artifact_dir):
             os.makedirs(artifact_dir, exist_ok=True)
             

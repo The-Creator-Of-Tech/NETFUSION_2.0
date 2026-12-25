@@ -28,3 +28,9 @@ Dependency support must be monitored; Next.js 15 maintenance support ends Januar
 No source licensing assertion is added here; verify repository licensing before redistributing.
 
 See the combined project deployment guide and remediation validation report for release gates.
+
+## Evidence Workbench
+Use the **Evidence Workbench** navigation item inside the configured pilot project. Compare a baseline and current PCAP/PCAPNG (24 MiB per file), inspect observed changes by SHA-256 and frame references, record separate analyst dispositions, and export a Markdown report generated from the immutable collector record and persisted reviews. The comparison has offline coverage only; an unanswered SYN is never a confirmed service.
+
+## Prisma CLI dependency advisories
+The narrow npm override for `@prisma/config@6.19.3` pins `deepmerge-ts@8.0.3` and `effect@3.22.6` to address [GHSA-ggr8-5vv4-36mx](https://github.com/advisories/GHSA-ggr8-5vv4-36mx) and [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw). Deepmerge 8 changes some major-version behaviors; Prisma's configuration merge uses the unchanged `deepmerge` export on developer configuration data, not packet payloads. This narrowly scoped override needs review when Prisma changes version. Validate/generate/migration SQL commands and project regression suite are the application release checks; audit zero means no advisories reported by this registry at check time, not an assurance of zero vulnerabilities.

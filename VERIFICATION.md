@@ -32,3 +32,14 @@ A single configured owner/project is the conservative scope for collector-backed
 - No measured production detection precision, recall, scale, latency, or customer adoption.
 
 Do not expose beyond the local authorized pilot or sell as proven production security monitoring until those gates are passed.
+
+## Evidence Workbench and deployment validation increment
+
+This increment addresses the two observed full-stack CI failures caused by a write to the read-only application directory. Runtime state uses the configured writable state root; backend container code is read-only, with no ambient capabilities and a bounded temporary volume. Independent local read-only filesystem Uvicorn/FastAPI boot and liveness checks passed. A real database-backed full-stack CI run is still required and will not be called green until it completes.
+
+- Backend full regression using actual signed Debian TShark 4.4.19: **217 passed, zero failed, zero skipped** (12.54 s; legacy deprecation warnings remain).
+- Actual offline decoder verified on independently generated baseline/current captures: 5/13 frames, all four expected observations, exact artifact SHA-256 and frame numbers, no fabricated compromise conclusion.
+- Independent root FastAPI contract test passed against the exact staged source; invalid capture, duplicate idempotence, scoped comparison and separate persisted disposition validated by backend tests.
+- Frontend full regression **944 passed** (15 new evidence-workbench tests), production npm audit reported **0 known vulnerabilities** for the revised lock. This does not certify application security; remaining Python/dependency review and actual stack validation are distinct.
+- CI now explicitly exercises the full backend suite and fails on skipped regression cases, golden HTTP workflow, real local-loopback capture, browser report download and durable evidence across collector restart.
+- Real user acceptance, customer network performance, multi-tenant isolation, live IDS effectiveness, disaster recovery and independent security assurance remain unverified. Local file evidence is immutable relative to the API; a storage administrator could alter underlying files. Treat this as a single-owner, controlled analyst product candidate.

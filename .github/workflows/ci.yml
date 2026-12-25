@@ -39,24 +39,20 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt -r requirements-dev.txt
-      - name: Offline regression tests (no external scan or provider)
+      - name: Install real packet decoder
         run: |
-          python - <<'PYTEST'
-          import os, socket, subprocess, uuid, pytest
-          os.environ["NETFUSION_OWNER_ID"]=str(uuid.uuid4())
-          os.environ["NETFUSION_PROJECT_ID"]=str(uuid.uuid4())
-          os.environ["NETFUSION_SERVICE_TOKEN"]="ci-local-only-test-token-"*2
-          def blocked(*args, **kwargs): raise OSError("Network/process blocked in offline regression")
-          socket.socket.connect=blocked
-          socket.getaddrinfo=blocked
-          subprocess.Popen=blocked
-          raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","tests/test_pilot_boundary.py","tests/workflow","tests/ai","tests/platform/test_security.py","tests/nmap/test_xml_parsing.py","tests/tshark/test_offline_pcap.py"]))
-          PYTEST
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark nmap
+      - name: Full offline regression suite (missing tools or skipped tests fail)
+        run: python -m tests.run_offline_suite
   local-stack:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Generate disposable config
         run: python3 scripts/setup.py >/dev/null
       - name: Validate Compose
@@ -65,6 +61,27 @@ jobs:
         run: docker compose up -d --build
       - name: Verify fresh account, auth denial and project access
         run: python3 scripts/smoke.py
+      - name: Install controlled loopback capture and browser test tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+          python3 -m pip install playwright==1.62.0
+          if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null; then python3 -m playwright install --with-deps chromium --only-shell; fi
+      - name: Golden and actual loopback analyst acceptance (real API and database)
+        run: python3 scripts/analyst_smoke.py --disposable-pilot --actual-loopback
+      - name: Real browser analyst workflow and evidence report
+        run: python3 scripts/analyst_browser.py --disposable-pilot --screenshot /tmp/netfusion-evidence-ui.png
+      - name: Restart collector and verify durable evidence
+        run: |
+          docker compose restart backend
+          python3 scripts/analyst_smoke.py --disposable-pilot --verify-persisted
+      - name: Preserve synthetic evidence UI proof
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: netfusion-synthetic-evidence-ui
+          path: /tmp/netfusion-evidence-ui.png
+          if-no-files-found: error
       - name: Check container status
         if: always()
         run: docker compose ps -a

@@ -7,6 +7,7 @@ File-backed and SQLite persistence for investigations, snapshots, activities, se
 from datetime import datetime, timezone
 import json
 import os
+from core.runtime_paths import data_dir
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
@@ -18,7 +19,7 @@ class FilePersistence:
     """Manages file-based JSON persistence of investigation records."""
 
     def __init__(self, storage_dir: Optional[str] = None):
-        self._storage_dir = storage_dir or os.path.join(os.getcwd(), "data", "investigations")
+        self._storage_dir = storage_dir or str(data_dir("investigations"))
         os.makedirs(self._storage_dir, exist_ok=True)
         self._lock = threading.RLock()
 

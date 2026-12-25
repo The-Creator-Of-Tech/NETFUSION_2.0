@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
 MAX_UPLOAD = 32 * 1024 * 1024
+MAX_COMPARE_UPLOAD = 24 * 1024 * 1024
 MAX_JSON = 2 * 1024 * 1024
 MAX_STORAGE = 512 * 1024 * 1024
 _storage_lock = threading.Lock()
@@ -122,7 +123,7 @@ def install_boundary(app):
                 raise HTTPException(503, "External lookups are disabled for this pilot")
             if request.method not in {"GET","HEAD","OPTIONS"}:
                 ct = request.headers.get("content-type","")
-                maximum = MAX_UPLOAD + 65536 if ct.startswith("multipart/") else MAX_JSON
+                maximum = (2 * MAX_COMPARE_UPLOAD + 131072 if path == "/evidence/compare" else MAX_UPLOAD + 65536) if ct.startswith("multipart/") else MAX_JSON
                 declared = request.headers.get("content-length")
                 if declared is not None:
                     try: length = int(declared)
@@ -173,7 +174,7 @@ def capture_dir() -> Path:
 def capture_usage() -> int:
     return sum(f.stat().st_size for f in capture_dir().iterdir() if f.is_file() and not f.is_symlink())
 
-async def bounded_upload(upload, stream):
+async def bounded_upload(upload, stream, limit=MAX_UPLOAD):
     """Do not read the whole upload into RAM. Validate capture format."""
     size = 0
     first = True
@@ -183,8 +184,8 @@ async def bounded_upload(upload, stream):
             if chunk[:4] not in {b"\x0a\x0d\x0d\x0a", b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d"}:
                 raise HTTPException(415, "Unsupported capture format")
         size += len(chunk)
-        if size > MAX_UPLOAD:
-            raise HTTPException(413, "Capture exceeds 32 MiB pilot limit")
+        if size > limit:
+            raise HTTPException(413, f"Capture exceeds {limit // (1024 * 1024)} MiB limit")
         stream.write(chunk)
     if first or size < 24:
         raise HTTPException(422, "Empty or incomplete capture")

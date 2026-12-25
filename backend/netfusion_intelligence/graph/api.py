@@ -54,7 +54,8 @@ def get_utkg() -> UnifiedThreatKnowledgeGraph:
     if _utkg_instance is None:
         # Lazy init with in-memory SQLite for testing / cold start
         from netfusion_intelligence.graph.repository import GraphRepository
-        repo = GraphRepository(db_url="sqlite:///./runtime-data/utkg.db")
+        from core.runtime_paths import knowledge_db_url
+        repo = GraphRepository(db_url=knowledge_db_url())
         _utkg_instance = UnifiedThreatKnowledgeGraph(graph_repository=repo)
     return _utkg_instance
 

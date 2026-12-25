@@ -85,6 +85,12 @@ def readiness():
     from core.access import internal_headers
     import shutil
     checks = {"tshark": bool(shutil.which(TSHARK_PATH)), "nmap": bool(shutil.which(NMAP_COMMAND))}
+    from core.runtime_paths import data_root
+    try:
+        with tempfile.NamedTemporaryFile(dir=data_root(), prefix=".readiness_", delete=True):
+            checks["writable_evidence"] = True
+    except OSError:
+        checks["writable_evidence"] = False
     try:
         result = requests.get(PRISMA_API_BASE_URL + "/health/readiness", headers=internal_headers(), timeout=2)
         checks["persistence"] = result.status_code == 200
@@ -95,6 +101,9 @@ def readiness():
 
 from api.router import root_router
 app.include_router(root_router)
+
+from api.evidence.compare_router import router as evidence_compare_router
+app.include_router(evidence_compare_router)
 
 from netfusion_ai.reasoning.api import router as atre_reasoning_router
 app.include_router(atre_reasoning_router)
