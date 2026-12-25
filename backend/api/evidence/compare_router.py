@@ -19,9 +19,12 @@ from services.offline_evidence import EvidenceError, analyze, compare_results, s
 
 router=APIRouter(prefix="/evidence",tags=["Offline evidence comparisons"])
 _lock=threading.RLock()
+_upload_slots=threading.BoundedSemaphore(2)
 _hex=re.compile(r"^[0-9a-f]{64}$")
 MAX_COMPARISONS=1000
 MAX_REVISIONS=10000
+MAX_COMPARISON_METADATA_BYTES=128*1024*1024
+MAX_REVIEW_BYTES=64*1024*1024
 
 def _now(): return datetime.now(timezone.utc).isoformat()
 
@@ -68,8 +71,11 @@ def _archive_pair(paths, names):
     with _lock:
         output=_json_file(comparisons,result["comparison_id"])
         existing=output.exists()
-        if not existing and len(list(comparisons.glob("*.json")))>=MAX_COMPARISONS:
-            raise HTTPException(507,"Comparison storage quota reached")
+        if not existing:
+            prior_files=list(comparisons.glob("*.json"))
+            result_size=len(json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+            if len(prior_files)>=MAX_COMPARISONS or result_size>4*1024*1024 or sum(f.stat().st_size for f in prior_files)+result_size>MAX_COMPARISON_METADATA_BYTES:
+                raise HTTPException(507,"Comparison metadata quota reached")
         unique={}
         for path,record in zip(paths,(baseline,current)):
             sha=record["artifact"]["sha256"]
@@ -97,9 +103,11 @@ def _archive_pair(paths, names):
 @router.post("/compare")
 async def upload_comparison(baseline:UploadFile=File(...),current:UploadFile=File(...),projectId:str|None=Form(None)):
     validate_project(projectId)
-    _,_,_,staging=_dirs()
+    if not _upload_slots.acquire(blocking=False):
+        raise HTTPException(429,"Comparison worker limit reached")
     paths=[]
     try:
+        _,_,_,staging=_dirs()
         for upload in (baseline,current):
             with tempfile.NamedTemporaryFile(dir=staging,suffix=".capture",delete=False) as f:
                 paths.append(Path(f.name))
@@ -109,6 +117,7 @@ async def upload_comparison(baseline:UploadFile=File(...),current:UploadFile=Fil
         for path in paths:
             path.unlink(missing_ok=True)
         await baseline.close();await current.close()
+        _upload_slots.release()
 
 @router.get("/comparisons")
 def list_comparisons():
@@ -121,8 +130,15 @@ def list_comparisons():
 
 @router.get("/compare/{comparison_id}")
 def read_comparison(comparison_id:str):
-    _,comparisons,_,_=_dirs()
-    return _load(_json_file(comparisons,comparison_id))
+    artifacts,comparisons,_,_=_dirs()
+    result=_load(_json_file(comparisons,comparison_id))
+    for sha in {result["baseline"]["sha256"],result["current"]["sha256"]}:
+        if not _hex.fullmatch(sha):
+            raise HTTPException(409,"Invalid stored artifact digest")
+        artifact=artifacts/(sha+".pcap")
+        if not artifact.is_file() or sha256_file(artifact)!=sha:
+            raise HTTPException(409,"Stored artifact integrity mismatch")
+    return result
 
 def _revisions(reviews,comparison_id):
     path=reviews/(comparison_id+".jsonl")
@@ -155,7 +171,8 @@ def write_disposition(comparison_id:str,finding_id:str,request:DispositionReques
     _,_,reviews,_=_dirs()
     with _lock:
         revisions=_revisions(reviews,comparison_id)
-        if len(revisions)>=MAX_REVISIONS: raise HTTPException(507,"Review audit quota reached")
+        if len(revisions)>=MAX_REVISIONS or sum(f.stat().st_size for f in reviews.glob("*.jsonl"))>MAX_REVIEW_BYTES:
+            raise HTTPException(507,"Review audit quota reached")
         row={"finding_id":finding_id,"status":request.status,"note":request.note,
              "updated_at":_now(),"actor":current_scope().user,"revision":len(revisions)+1}
         path=reviews/(comparison_id+".jsonl")

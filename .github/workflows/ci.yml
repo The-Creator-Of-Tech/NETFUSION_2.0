@@ -38,7 +38,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock.txt
+      - name: Dependency advisory check (one documented non-reachable Pillow exception)
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit -r requirements.lock.txt --ignore-vuln CVE-2026-137940
       - name: Install real packet decoder
         run: |
           sudo apt-get update
@@ -98,3 +102,61 @@ jobs:
       - name: Stop disposable stack
         if: always()
         run: docker compose down -v
+  native-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: netfusion2_frontend
+          MYSQL_USER: netfusion2
+          MYSQL_PASSWORD: native-ci-database-only
+          MYSQL_ROOT_PASSWORD: native-ci-root-only
+        ports: ["33306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: netfusion2_backend
+          POSTGRES_USER: netfusion2
+          POSTGRES_PASSWORD: native-ci-database-only
+        ports: ["35432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U netfusion2 -d netfusion2_backend"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install optional packet tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark nmap
+      - name: Launch native Python and Node applications, with disposable database services
+        run: |
+          python3 scripts/setup.py >/dev/null
+          printf '%s\n' 'NF_NATIVE_MYSQL_URL=mysql://netfusion2:native-ci-database-only@127.0.0.1:33306/netfusion2_frontend' 'NF_NATIVE_POSTGRES_URL=postgresql://netfusion2:native-ci-database-only@127.0.0.1:35432/netfusion2_backend?schema=public' > .env.native
+          setsid python3.12 scripts/start_native.py > /tmp/netfusion-native-ci.log 2>&1 &
+          pid=$!
+          trap 'kill -TERM -- -"$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 180); do
+            if curl -fsS --max-time 2 http://localhost:3000/login >/dev/null; then break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then echo "Native launcher stopped"; exit 1; fi
+            sleep 3
+          done
+          python3 scripts/smoke.py
+          python3 scripts/analyst_smoke.py --disposable-pilot
+      - name: Collect redacted native failure diagnostics
+        if: failure()
+        run: |
+          if [ -f /tmp/netfusion-native-ci.log ]; then tail -100 /tmp/netfusion-native-ci.log | python3 scripts/redact-ci.py; fi
+          for f in runtime/gateway.log runtime/backend.log runtime/frontend.log; do
+            if [ -f "$f" ]; then tail -100 "$f" | python3 scripts/redact-ci.py; fi
+          done

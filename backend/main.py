@@ -19,7 +19,12 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
-from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import PageBreak, Paragraph as _ReportParagraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from html import escape as _html_escape
+
+def Paragraph(value, style):
+    """Render untrusted report text literally, never resolve inline image markup."""
+    return _ReportParagraph(_html_escape(str(value)), style)
 
 from core.config import (
     ABUSEIPDB_API_KEY,
@@ -1589,7 +1594,8 @@ def generate_executive_report(data: dict):
 
 @app.post("/report/generate")
 def generate_report(data: dict):
-    summary = data.get("summary", "")
+    safe = lambda value: _html_escape(str(value))
+    summary = safe(data.get("summary") or "No summary supplied; no conclusion.")
     correlation_findings = data.get("correlation_findings", [])
     iocs = data.get("iocs", [])
     ai_findings = data.get("ai_findings", [])
@@ -1598,12 +1604,12 @@ def generate_report(data: dict):
 
     def make_findings_html(items):
         if not items:
-            return "<p>No findings.</p>"
+            return "<p>No finding records supplied.</p>"
         parts = []
         for it in items:
             if isinstance(it, dict):
-                title = it.get("title", "")
-                desc = it.get("description", "")
+                title = safe(it.get("title", ""))
+                desc = safe(it.get("description", ""))
                 if desc:
                     parts.append(
                         f"<div class=\"finding\"><strong>{title}</strong><br><br>{desc}</div>"
@@ -1613,24 +1619,24 @@ def generate_report(data: dict):
                         f"<div class=\"finding\"><strong>{title}</strong></div>"
                     )
             else:
-                s = str(it)
+                s = safe(it)
                 parts.append(f"<div class=\"finding\">{s}</div>")
         return "\n".join(parts)
 
     def make_ioc_html(items):
         if not items:
-            return "<p>No IOCs detected.</p>"
+            return "<p>No IOC records supplied; safety not established.</p>"
         parts = []
         for it in items:
             if isinstance(it, dict):
-                title = it.get("title") or it.get("type") or "IOC"
-                severity = str(it.get("severity", "UNKNOWN")).upper()
-                description = it.get("description") or it.get("details") or ""
+                title = safe(it.get("title") or it.get("type") or "IOC")
+                severity = safe(str(it.get("severity", "UNKNOWN")).upper())
+                description = safe(it.get("description") or it.get("details") or "")
                 parts.append(
                     f"<div class=\"ioc\"><strong>{title}</strong><br><br>Severity: {severity}<br><br>{description}</div>"
                 )
             else:
-                parts.append(f"<div class=\"ioc\">{str(it)}</div>")
+                parts.append(f"<div class=\"ioc\">{safe(it)}</div>")
         return "\n".join(parts)
 
     findings_html = ""
@@ -1638,39 +1644,23 @@ def generate_report(data: dict):
     # Combine correlation and AI findings
     findings_html += "<h3>Correlation Findings</h3>" + make_findings_html(correlation_findings)
 
-    # Normalize AI findings: replace malformed/empty entries
-    replace_ai = False
-    if not ai_findings:
-        replace_ai = True
-    else:
-        for a in ai_findings:
-            if isinstance(a, str) and a.strip().endswith(":"):
-                replace_ai = True
-                break
-
-    if replace_ai:
-        ai_findings = [
-            "Encrypted Traffic Detected",
-            "Multiple Devices on the Network",
-            "IPv6 Traffic Detected"
-        ]
-
+    # Never manufacture observations just because AI data is absent.
     findings_html += "<h3>AI Findings</h3>" + make_findings_html(ai_findings)
 
     ioc_html = make_ioc_html(iocs)
 
     # Threat intel wording
     if not intel or (isinstance(intel, list) and len(intel) == 1 and str(intel[0]).strip().lower() in ["no intel.", "no intel"]):
-        intel_html = "<p>No malicious reputation data was identified for analyzed endpoints.</p>"
+        intel_html = "<p>No reputation records supplied; reputation remains unknown.</p>"
         intel_count = 0
     else:
-        intel_html = "<ul>" + "".join(f"<li>{json.dumps(x)}</li>" for x in intel) + "</ul>"
+        intel_html = "<ul>" + "".join(f"<li>{safe(json.dumps(x))}</li>" for x in intel) + "</ul>"
         intel_count = len(intel)
 
     generated_at = report_display_timestamp()
-    filename = data.get("filename", "Unknown")
-    packet_count = data.get("packet_count", 0)
-    protocol_count = data.get("protocol_count", 0)
+    filename = safe(data.get("filename", "Unknown"))
+    packet_count = safe(data.get("packet_count", "Unknown"))
+    protocol_count = safe(data.get("protocol_count", "Unknown"))
 
     # Generate recommendations from protocols
     recommendations = []
@@ -1826,12 +1816,8 @@ def generate_report(data: dict):
 
             <div class="section">
                 <h2>Executive Summary</h2>
-                <ul>
-                    <li>Protocol distribution observed.</li>
-                    <li>Encrypted traffic detected.</li>
-                    <li>Internal and external communication observed.</li>
-                    <li>Multicast traffic detected.</li>
-                </ul>
+                <p>{summary}</p>
+                <p>Submitted evidence only. Not an independently verified incident verdict.</p>
             </div>
 
       <div class="section">

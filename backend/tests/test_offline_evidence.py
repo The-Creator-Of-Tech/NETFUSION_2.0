@@ -107,3 +107,11 @@ def test_pcapng_decoder_and_truncation(tmp_path,fixture_files):
     assert parsed["observations"]["services"][0]["frame_numbers"]==[1,2,3]
     path.write_bytes(result[:-2])
     with pytest.raises(EvidenceError): analyze(path,path.name)
+
+
+def test_artifact_integrity_is_checked_on_read(api,fixture_files):
+    c,h,data=api
+    j=_upload(c,h,fixture_files).json()
+    storage=next(data.glob("evidence/*/artifacts/"+EXPECTED_SHA[0]+".pcap"))
+    with storage.open("ab") as f:f.write(b"tamper")
+    assert c.get("/evidence/compare/"+j["comparison_id"],headers=h).status_code==409

@@ -43,3 +43,11 @@ This increment addresses the two observed full-stack CI failures caused by a wri
 - Frontend full regression **944 passed** (15 new evidence-workbench tests), production npm audit reported **0 known vulnerabilities** for the revised lock. This does not certify application security; remaining Python/dependency review and actual stack validation are distinct.
 - CI now explicitly exercises the full backend suite and fails on skipped regression cases, golden HTTP workflow, real local-loopback capture, browser report download and durable evidence across collector restart.
 - Real user acceptance, customer network performance, multi-tenant isolation, live IDS effectiveness, disaster recovery and independent security assurance remain unverified. Local file evidence is immutable relative to the API; a storage administrator could alter underlying files. Treat this as a single-owner, controlled analyst product candidate.
+
+
+### Subsequent dependency and evidence-integrity hardening
+- Updated HTTP framework and upload dependencies to compatible audited versions; isolated pip check passed.
+- Backend full suite now **220 passed, 0 skipped, 0 failed**, 14.87 s with genuine TShark 4.4.19. Added tamper detection on read, storage limits, DNS owner-chain validation, no-resolution offline decoding, and report text escaping. Remaining image-library advisory requires upstream resolution; application reports do not perform untrusted image arithmetic.
+- Native Python/Node application launch now has its own real-database CI job in addition to the optional container stack. CI service containers are a disposable database test harness, not a Docker requirement for the native application launcher.
+
+- Independent resolved Python audit: 36 packages, one unresolved CVE-2026-137940 (Pillow 13.0.0, integer ImageMath divide/modulo exception). The source does not invoke ImageMath or accept untrusted images in report rendering; the identified path is not exercised. Track an explicit local-pilot advisory exception; block new advisories and revisit when a fixed version ships. This is not a formal security certification or assertion of zero vulnerabilities. All 36 resolved package versions matched the backend test environment and are constrained in requirements.lock.txt.

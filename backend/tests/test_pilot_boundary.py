@@ -60,3 +60,20 @@ def test_valid_capture_retained_with_mock_parser(client,headers,monkeypatch,tmp_
     assert len(list((tmp_path/"captures"/PROJECT).glob("*.pcapng")))==1
     read=client.get(f"/capture/session/{PROJECT}",headers=headers)
     assert read.status_code==200 and read.json()["packetCount"]==1
+
+
+def test_html_report_escapes_markup_and_never_invents_observations(client,headers):
+    markup='<img src="https://example.invalid/fixture-image">'
+    result=client.post("/report/generate",headers=headers,json={"summary":markup,"filename":markup})
+    assert result.status_code==200
+    html=result.json()["html"]
+    assert "<img src=" not in html and "&lt;img" in html
+    assert "Encrypted Traffic Detected" not in html
+    assert "Multiple Devices on the Network" not in html
+    assert "Multicast traffic detected." not in html
+    assert "reputation remains unknown" in html
+
+def test_pdf_accepts_only_text_not_image_markup(client,headers):
+    marker='<img src="https://example.invalid/fixture-image">'
+    result=client.post("/report/pdf",headers=headers,json={"summary":marker})
+    assert result.status_code==200 and result.content.startswith(b"%PDF")

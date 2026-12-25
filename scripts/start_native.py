@@ -58,7 +58,7 @@ fe={**common,"NETFUSION_OWNER_PASSWORD":cfg["NETFUSION_OWNER_PASSWORD"],"DATABAS
     "AUTH_TRUST_HOST":"true","NEXT_TELEMETRY_DISABLED":"1"}
 venv=RUNTIME/"venv"; py=venv/("Scripts/python.exe" if os.name=="nt" else "bin/python")
 if not py.exists(): run([sys.executable,"-m","venv",venv],ROOT,os.environ.copy())
-run([py,"-m","pip","install","-r","requirements.txt"],BACK,be)
+run([py,"-m","pip","install","-r","requirements.txt","-c","requirements.lock.txt"],BACK,be)
 run([npm,"ci","--no-audit","--no-fund"],BACK,be)
 run([npx,"prisma","generate","--schema","prisma/schema.prisma"],BACK,be)
 run([npx,"prisma","generate","--schema","schema.sqlite.backup.prisma"],BACK,be)

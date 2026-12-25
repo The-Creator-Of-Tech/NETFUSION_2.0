@@ -45,7 +45,7 @@ DNS_QUERY_FIELDS = [
 
 
 def build_tshark_command(*args: str) -> List[str]:
-    return [TSHARK_PATH, *args]
+    return [TSHARK_PATH, "-n", *args]
 
 
 def run_tshark(*args: str, **kwargs) -> subprocess.CompletedProcess:
@@ -73,7 +73,9 @@ def extract_fields(
         args.extend(["-e", field])
     if display_filter:
         args.extend(["-Y", display_filter])
-    return run_tshark(*args)
+    result=run_tshark(*args)
+    validate_tshark_result(result)
+    return result
 
 
 def list_interfaces() -> List[dict]:

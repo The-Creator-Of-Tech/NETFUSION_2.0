@@ -190,8 +190,19 @@ def analyze(path: Path, filename: str):
                     elif dns.qr and transport.sport==53:
                         first=dns_requests.pop((_reverse(key),dns.id,name),None)
                         if first is None: continue
+                        # Include only address records whose owner matches the
+                        # question or a CNAME chain from it, never unrelated
+                        # additional answer-section addresses.
+                        linked={name}
+                        aliases={str(rr.name).lower().rstrip("."):str(rr.cname).lower().rstrip(".")
+                                 for rr in dns.an if rr.type==dpkt.dns.DNS_CNAME}
+                        for _ in range(16):
+                            discovered={aliases[x] for x in linked if x in aliases}
+                            if discovered<=linked: break
+                            linked.update(discovered)
                         answers=[]
                         for rr in dns.an:
+                            if str(rr.name).lower().rstrip(".") not in linked: continue
                             if rr.type==dpkt.dns.DNS_A: answers.append(_addr(rr.ip))
                             elif rr.type==dpkt.dns.DNS_AAAA: answers.append(_addr(rr.ip6))
                         answers=sorted(set(answers))
