@@ -1,0 +1,62 @@
+"""Local regression checks: no external providers, scans or real DB required."""
+import uuid
+from pathlib import Path
+import pytest
+from fastapi.testclient import TestClient
+OWNER = "11111111-1111-4111-8111-111111111111"
+PROJECT = "22222222-2222-4222-8222-222222222222"
+OTHER = "33333333-3333-4333-8333-333333333333"
+TOKEN = "unit-test-placeholder-not-a-real-token-012345"
+@pytest.fixture
+def client(monkeypatch,tmp_path):
+    for name,value in {
+        "NETFUSION_OWNER_ID":OWNER, "NETFUSION_PROJECT_ID":PROJECT,
+        "NETFUSION_SERVICE_TOKEN":TOKEN,"NETFUSION_ALLOW_EXTERNAL_AI":"0",
+        "NETFUSION_ALLOWED_CIDRS":"","NETFUSION_ENABLE_LIVE_CAPTURE":"0",
+        "NETFUSION_DATA_DIR":str(tmp_path),
+    }.items(): monkeypatch.setenv(name,value)
+    import main
+    return TestClient(main.app)
+@pytest.fixture
+def headers():
+    return {"Authorization":f"Bearer {TOKEN}","X-NetFusion-User":OWNER,"X-NetFusion-Project":PROJECT,"X-NetFusion-Role":"OWNER"}
+def test_health_and_auth(client,headers):
+    assert client.get("/health/liveness").status_code==200
+    assert client.get("/").status_code==401
+    assert client.get("/",headers=headers).status_code==200
+def test_cross_project_is_denied(client,headers):
+    assert client.get(f"/capture/session/{OTHER}",headers=headers).status_code==403
+    assert client.post("/report/executive",headers=headers,json={"projectId":OTHER}).status_code==403
+def test_viewer_readonly(client,headers):
+    headers["X-NetFusion-Role"]="VIEWER"
+    assert client.post("/report/executive",headers=headers,json={}).status_code==403
+def test_no_fake_report(client,headers):
+    result=client.post("/report/executive",headers=headers,json={})
+    assert result.status_code==200
+    report=result.json()
+    assert report["verified"] is False and report["risk"]=="undetermined"
+    assert "Unknown" in report["report"] and "1250" not in report["report"] and "192.168.1.14" not in report["report"]
+def test_no_ai_or_automated_execution(client,headers):
+    assert client.post("/ai/detective",headers=headers,json={"question":"test"}).status_code==503
+    assert client.post("/api/v2/workflow/playbooks/test/execute",headers=headers,json={}).status_code==501
+def test_scanning_and_live_capture_disabled(client,headers):
+    assert client.post("/scan",headers=headers,json={"target":"127.0.0.1"}).status_code==403
+    assert client.post("/capture/start?interface_id=test",headers=headers).status_code==403
+def test_invalid_capture_rejected(client,headers):
+    result=client.post("/pcap/analyze",headers=headers,data={"projectId":PROJECT},files={"file":("invalid.pcap",b"not pcap","application/octet-stream")})
+    assert result.status_code==415
+def test_untrusted_session_cannot_be_published(client,headers):
+    result=client.post(f"/capture/session/{PROJECT}",headers=headers,json={"packetCount":10000})
+    assert result.status_code==405
+def test_valid_capture_retained_with_mock_parser(client,headers,monkeypatch,tmp_path):
+    import main
+    # Only the parser is mocked. No real traffic; storage and route are genuine.
+    monkeypatch.setattr(main,"analyze_pcap_file",lambda path:{"total_packets":1,"packets":[],"protocols":{},"evidencePath":Path(path).name})
+    monkeypatch.setattr(main.session_repository,"persist_session_to_prisma",lambda *_:None)
+    monkeypatch.setattr(main.capture_repository,"persist_investigation_to_prisma",lambda *_:None)
+    result=client.post("/pcap/analyze",headers=headers,data={"projectId":PROJECT},files={"file":("fixture.pcap",b"\xd4\xc3\xb2\xa1"+b"\x00"*20,"application/octet-stream")})
+    assert result.status_code==200
+    assert result.json()["persistence"]["archiveDatabaseSaved"] is False
+    assert len(list((tmp_path/"captures"/PROJECT).glob("*.pcapng")))==1
+    read=client.get(f"/capture/session/{PROJECT}",headers=headers)
+    assert read.status_code==200 and read.json()["packetCount"]==1

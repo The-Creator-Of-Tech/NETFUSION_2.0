@@ -1,0 +1,4 @@
+# Use the combined private pilot Compose package supplied with frontend.
+# This backend requires both PostgreSQL and legacy SQLite with dedicated data.
+# See PILOT.md; no public backend port is intended.
+services: {}

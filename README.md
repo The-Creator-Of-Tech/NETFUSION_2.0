@@ -1,3 +1,44 @@
 # NetFusion 2.0
 
-Security-remediation candidate. Sanitized frontend and backend source, launchers and verification notes follow in the release commit. Original NetFusion repositories are unchanged.
+Evidence-first network investigation workspace. This is a separate, security-remediated **private-lab candidate** derived from NetFusion's original public frontend and backend. It is not a certified enterprise SOC platform, a production monitoring service, or an EDR.
+
+The original repositories remain unchanged. This repository is a clean source snapshot without old Git history, credentials, database files, customer captures or stored sessions.
+
+## Local first run — choose either method
+
+### Native installation (no Docker required)
+Install Node.js 24, Python 3.12, MySQL 8.4 and PostgreSQL 16. Start both local database servers. Create two fresh databases, `netfusion2_frontend` and `netfusion2_backend`, with dedicated application users; don't use a root/admin connection or point at an existing NetFusion database. Copy `.env.native.example` to `.env.native` and set the two database connection URLs. Optional TShark/Nmap executable paths go there too.
+
+Windows: double-click `START-NATIVE-WINDOWS.cmd`. Other platforms: `python3.12 scripts/start_native.py`. The launcher generates local owner credentials, installs project dependencies, initializes the fresh dedicated schemas and provisions the owner, then starts the three loopback-only services. First launch takes time. Keep the console open and press Ctrl+C to stop without deleting data. See `runtime/*.log` locally for service startup failures. Native databases are not automatically installed or modified beyond the dedicated application schemas. Backend pilot provisioning uses Prisma db push for a fresh dedicated PostgreSQL schema without destructive flags; the older backend migration history is not certified. Never point it at existing NetFusion databases.
+
+### Optional Docker installation (fewer manual dependencies)
+1. Install and open Docker Desktop (Windows WSL2 backend) or Docker Engine with Compose. Wait for the engine.
+2. Clone this repository or download its ZIP and extract into a fresh folder.
+3. Windows: double-click `START-WINDOWS.cmd`. macOS/Linux: run `./start.sh`.
+4. Wait for service startup. Use `docker compose ps` and locally inspect `docker compose logs frontend gateway backend`. Use `STOP-WINDOWS.cmd` or `docker compose stop` to stop without deleting data.
+
+Both methods generate unique local owner credentials and a service token in an ignored `.env`; keep it private. Login at **http://localhost:3000** with those generated credentials. No example incidents are inserted. Do not use `docker compose down -v` unless you intentionally want to erase this installation's data. The app is loopback-only; raw API/persistence ports are not public. No third-party API key is required for the local pilot. Do not expose to the internet, scan unauthorized targets, or rely on unverified observations.
+
+## Scope
+
+- One configured, authorized investigation project for collector-backed operations; this is not multi-tenant production.
+- Empty workspaces display empty evidence; no simulated attacks, alerts or confidence values presented as measurements.
+- User and project authorization must be verified at UI/API and service boundaries.
+- The original deployment contained separate storage models; this candidate retains isolated local MySQL, PostgreSQL and a legacy SQLite volume to avoid unsafe migration of existing data.
+- Imported artifacts and local lab workflows are the intended first use. Live capture depends on explicit authorization and proper sensor deployment, and container network visibility is limited.
+- Any optional external intelligence/AI provider must be configured independently with consent, privacy controls and a real provider key. It is not included.
+
+## Verification
+
+Run `python scripts/smoke.py` after startup to test local sign-in, unauthorized access rejection and the provisioned project. See the release verification notes for measured unit/build tests and limitations. Do not mistake a successful frontend build or mocked unit suite for a completed real-network investigation.
+
+## Directory layout
+
+- `frontend/` — application UI and authenticated Next.js gateway, own relational metadata.
+- `backend/` — Python API/collection engines, Node persistence gateway and database schemas.
+- `compose.yaml`, `deploy/`, `scripts/` — isolated local pilot setup.
+- `VERIFICATION.md` — observed tests, unresolved issues and production gates.
+
+## Licensing
+
+The original backend includes its MIT license. Frontend licensing must be established by its owner; no blanket new license is granted here. Nmap, Npcap and Wireshark/TShark have separate distribution conditions; this source snapshot does not distribute compiled scanner binaries. Docker build installs distribution packages. Review licenses and terms before commercial deployment or redistribution.

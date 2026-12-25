@@ -1,0 +1,34 @@
+# Release verification
+
+**Status:** Security-remediation candidate for a single authorized local pilot. Not production-certified. Original repositories untouched. The following is a record of actual measurements and limits, not an accuracy, uptime or customer-readiness claim.
+
+## Frontend measurements
+- Remediated frontend snapshot: 6d87baf3e4a548570811d85ef09d1ace66f519b4 (private work commit, source snapshot included). Next 15 production build passed with 11 static pages and all dynamic routes compiled; warnings include JOSE Edge-runtime compression support and deprecated Prisma package configuration.
+- Dependency upgrade to Next.js 15.5.31, NextAuth beta.32, Tiptap 3.35.3 and Prisma 6.19.3. Fresh frozen install completed (678 packages); TypeScript and lint checks passed during the build.
+- Full regression suite: **929 tests passed in eight files, 23.90 seconds**, including eight new security checks.
+- Production dependency audit on regenerated lock: **0 critical, 4 high** package entries (previous audit: 3 critical, 33 high); remaining Prisma-related advisories still require resolution, no claim of a vulnerability-free build.
+- Project evidence fallbacks removed, nested project access guards and read-only role behavior added, collector results obtained through scoped server gateway, reports use actual records. Compiled localhost smoke: startup 398 ms, /, /login, /register and Auth.js session 200; /dashboard redirected to login, unauthenticated projects/health/agent/workflow denied 401, anonymous registration denied 403. Genuine authenticated MySQL/real collector operation still requires local-stack verification.
+
+## Backend measurements
+- Remediated backend snapshot: 6648fa3715a147ff184b9afba43de3a61c5f5bb4 (private work commit, source snapshot included).
+
+- Fresh canonical FastAPI entry point imports successfully without real provider credentials; 552 routes registered at the tested snapshot.
+- 8/8 isolated FastAPI checks passed: liveness, missing token rejection, authorized local scope, wrong-project rejection, disabled AI, evidence-only report, body-scope rejection and unauthorized scan rejection.
+- Node locked installation/generation/build passed; local SQLite HTTP checks 6/6 passed: liveness, missing auth, incorrect scope and unapproved repository/method rejection, scoped empty capture session.
+- Expanded backend offline regression: 72 passed in 3.85s; 420 warnings (largely legacy Pydantic deprecation). Included 9 new boundary/evidence tests, workflow, AI/platform security, Nmap XML and mocked TShark parsing.
+- Synthetic PCAP upload test used a mocked parser; artifact retained and stored counts read back. It does not establish real packet capture or detection accuracy. PostgreSQL and full deployment integration were not verified in that test environment.
+
+- Final full backend suite: **209 passed, 2 skipped, zero failed** (1122 warnings, 8.88s). Skips require the real TShark binary, absent here. Outbound sockets blocked; only harmless Python sleep children allowed for timeout tests. Linux capture paths and true workflow report artifact/timeline behavior corrected; tests no longer rely on private PCAPs.
+
+## Deployment and security defaults
+
+A single configured owner/project is the conservative scope for collector-backed features; no production multi-tenant claim. Gateway and backend are private on loopback or unexposed Compose network. External lookups and AI are opt-in. Active collection is denied unless specifically configured for authorized environments. Workflows that cannot yet demonstrate scope/approval are disabled rather than simulated. Credentials and project UUIDs are generated locally; no historical evidence or raw packet data is included.
+
+## Remaining release gates
+
+- Real database onboarding/migration and actual authorized PCAP parser/collection end-to-end; full-stack deployment validation.
+- Independent role matrix, adversarial file validation, resource and concurrency measurements, backup/restore, dependency and license review.
+- Complete safe workflow execution and verified intelligence provider integration.
+- No measured production detection precision, recall, scale, latency, or customer adoption.
+
+Do not expose beyond the local authorized pilot or sell as proven production security monitoring until those gates are passed.

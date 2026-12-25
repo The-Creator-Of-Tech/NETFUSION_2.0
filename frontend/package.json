@@ -1,0 +1,60 @@
+{
+  "name": "netfusion",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "db:migrate": "prisma migrate dev",
+    "db:seed": "tsx prisma/bootstrap.ts",
+    "db:reset": "prisma migrate reset --force",
+    "test": "vitest run",
+    "test:ai": "vitest run src/api/__tests__/verify_ai_frontend.ts",
+    "test:knowledge": "vitest run src/api/__tests__/verify_knowledge_frontend.ts",
+    "test:workflow": "vitest run src/api/__tests__/verify_workflow_frontend.ts",
+    "check:ts": "tsc --noEmit",
+    "db:bootstrap": "tsx prisma/bootstrap.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/bootstrap.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.100.1",
+    "@prisma/client": "^6.9.0",
+    "@react-pdf/renderer": "^3.4.5",
+    "@tiptap/extension-placeholder": "3.35.3",
+    "@tiptap/react": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.4.2",
+    "groq-sdk": "^1.2.1",
+    "mysql2": "^3.22.4",
+    "next": "15.5.31",
+    "next-auth": "5.0.0-beta.32",
+    "react": "^18",
+    "react-dom": "^18",
+    "react-hot-toast": "^2.4.1",
+    "reactflow": "^11.11.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "eslint": "^8",
+    "eslint-config-next": "15.5.31",
+    "postcss": ">=8.5.23 <9",
+    "prisma": "^6.9.0",
+    "tailwindcss": "^3.4.1",
+    "ts-node": "^10.9.2",
+    "tsx": "^4.22.4",
+    "typescript": "^5",
+    "vitest": "^1.6.0"
+  },
+  "overrides": {
+    "prosemirror-view": ">=1.42.3",
+    "postcss": "$postcss",
+    "source-map-js": ">=1.2.2"
+  }
+}

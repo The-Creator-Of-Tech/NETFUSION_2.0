@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+node_modules
+.next
+dist
+__pycache__
+.venv
+runtime
+runtime-data
+data
+*.db
+*.sqlite
+*.pcap
+*.pcapng

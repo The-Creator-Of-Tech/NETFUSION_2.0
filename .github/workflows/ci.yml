@@ -1,0 +1,73 @@
+name: NetFusion 2.0 Candidate Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      DATABASE_URL: mysql://build:build@localhost:3306/build
+      AUTH_SECRET: ci-only-local-ephemeral-placeholder
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npm run check:ts
+      - run: npm run lint
+      - run: npm run test
+      - run: npm run build
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Offline regression tests (no external scan or provider)
+        run: |
+          python - <<'PYTEST'
+          import os, socket, subprocess, uuid, pytest
+          os.environ["NETFUSION_OWNER_ID"]=str(uuid.uuid4())
+          os.environ["NETFUSION_PROJECT_ID"]=str(uuid.uuid4())
+          os.environ["NETFUSION_SERVICE_TOKEN"]="ci-local-only-test-token-"*2
+          def blocked(*args, **kwargs): raise OSError("Network/process blocked in offline regression")
+          socket.socket.connect=blocked
+          socket.getaddrinfo=blocked
+          subprocess.Popen=blocked
+          raise SystemExit(pytest.main(["-q","-p","no:cacheprovider","tests/test_pilot_boundary.py","tests/workflow","tests/ai","tests/platform/test_security.py","tests/nmap/test_xml_parsing.py","tests/tshark/test_offline_pcap.py"]))
+          PYTEST
+  local-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable config
+        run: python3 scripts/setup.py >/dev/null
+      - name: Validate Compose
+        run: docker compose config --quiet
+      - name: Build and start private pilot
+        run: docker compose up -d --build
+      - name: Verify fresh account, auth denial and project access
+        run: python3 scripts/smoke.py
+      - name: Check status (no sensitive log dumps)
+        if: always()
+        run: docker compose ps
+      - name: Stop disposable stack
+        if: always()
+        run: docker compose down -v

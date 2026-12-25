@@ -1,0 +1,94 @@
+"""Local launcher (no Docker). Requires dedicated MySQL and PostgreSQL databases."""
+import os, shutil, socket, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FRONT, BACK = ROOT / "frontend", ROOT / "backend"
+RUNTIME = ROOT / "runtime"
+RUNTIME.mkdir(exist_ok=True)
+def read_env(path):
+    return dict(x.split("=",1) for x in path.read_text(encoding="utf-8-sig").splitlines() if x.strip() and not x.lstrip().startswith("#") and "=" in x)
+def cmd(name):
+    result = shutil.which(name)
+    if not result:
+        raise SystemExit(f"Required command not found: {name}")
+    return result
+def run(args, cwd, env):
+    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True)
+def port_ready(port):
+    try:
+        with socket.create_connection(("127.0.0.1",port),0.5): return True
+    except OSError: return False
+def wait_port(proc, port, timeout=120):
+    start=time.monotonic()
+    while time.monotonic()-start < timeout:
+        if proc.poll() is not None: raise RuntimeError(f"Service exited: port {port}; inspect runtime logs")
+        if port_ready(port): return
+        time.sleep(0.5)
+    raise RuntimeError(f"Service not ready: port {port}; inspect runtime logs")
+
+if not (ROOT/".env").exists():
+    run([sys.executable,ROOT/"scripts/setup.py"],ROOT,os.environ.copy())
+if not (ROOT/".env.native").exists():
+    raise SystemExit("Copy .env.native.example to .env.native; configure dedicated local MySQL and PostgreSQL DSNs first.")
+cfg = read_env(ROOT/".env")
+native = read_env(ROOT/".env.native")
+for k in ("NF_NATIVE_MYSQL_URL","NF_NATIVE_POSTGRES_URL"):
+    if k not in native or "YOUR_LOCAL_PASSWORD" in native[k]:
+        raise SystemExit(f"Configure {k} in private .env.native")
+npm,npx,node = cmd("npm"),cmd("npx"),cmd("node")
+version = subprocess.check_output([node,"--version"],text=True).strip()
+if not version.startswith("v24."):
+    raise SystemExit("Use Node.js 24 for the validated dependency setup.")
+if sys.version_info[:2] != (3,12):
+    raise SystemExit("Run this script with Python 3.12.")
+port=int(cfg.get("NETFUSION_PORT","3000"))
+for p in (4000,8000,port):
+    if port_ready(p): raise SystemExit(f"Local port {p} is in use. Stop its existing service or choose a free frontend port.")
+common={**os.environ, **{k:cfg[k] for k in ("NETFUSION_OWNER_ID","NETFUSION_OWNER_EMAIL","NETFUSION_PROJECT_ID","NETFUSION_SERVICE_TOKEN")}, "NETFUSION_BIND_HOST":"127.0.0.1", "NETFUSION_BACKEND_URL":"http://127.0.0.1:8000",
+    "PRISMA_API_BASE_URL":"http://127.0.0.1:4000", "NETFUSION_DATA_DIR":str(RUNTIME/"evidence"),
+    "NETFUSION_SQLITE_URL":"file:"+str(RUNTIME/"legacy.db").replace("\\","/"),
+    "NETFUSION_ALLOWED_CIDRS":"", "NETFUSION_ENABLE_LIVE_CAPTURE":"0", "NETFUSION_ALLOW_EXTERNAL_AI":"0", "NETFUSION_ALLOW_EXTERNAL_LOOKUPS":"0"}
+common["NETFUSION_TSHARK_PATH"]=native.get("TSHARK_PATH") or shutil.which("tshark") or ("C:/Program Files/Wireshark/tshark.exe" if os.name=="nt" else "tshark")
+common["NETFUSION_NMAP_PATH"]=native.get("NMAP_COMMAND") or shutil.which("nmap") or "nmap"
+# No user secrets are printed, and only child-process environments receive credentials.
+be={**common,"DATABASE_URL":native["NF_NATIVE_POSTGRES_URL"],"PORT":"4000"}
+fe={**common,"NETFUSION_OWNER_PASSWORD":cfg["NETFUSION_OWNER_PASSWORD"],"DATABASE_URL":native["NF_NATIVE_MYSQL_URL"],"AUTH_SECRET":cfg["NF_AUTH_SECRET"],
+    "NEXTAUTH_SECRET":cfg["NF_AUTH_SECRET"],"AUTH_URL":f"http://localhost:{port}","NEXTAUTH_URL":f"http://localhost:{port}",
+    "AUTH_TRUST_HOST":"true","NEXT_TELEMETRY_DISABLED":"1"}
+venv=RUNTIME/"venv"; py=venv/("Scripts/python.exe" if os.name=="nt" else "bin/python")
+if not py.exists(): run([sys.executable,"-m","venv",venv],ROOT,os.environ.copy())
+run([py,"-m","pip","install","-r","requirements.txt"],BACK,be)
+run([npm,"ci","--no-audit","--no-fund"],BACK,be)
+run([npx,"prisma","generate","--schema","prisma/schema.prisma"],BACK,be)
+run([npx,"prisma","generate","--schema","schema.sqlite.backup.prisma"],BACK,be)
+run([npx,"prisma","db","push","--schema","prisma/schema.prisma","--skip-generate"],BACK,be)
+run([npx,"prisma","db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],BACK,be)
+run([npm,"run","build"],BACK,be)
+run([node,"dist/pilot-provision.js"],BACK,be)
+run([npm,"ci","--no-audit","--no-fund"],FRONT,fe)
+run([npx,"prisma","generate"],FRONT,fe)
+run([npx,"prisma","migrate","deploy"],FRONT,fe)
+run([npm,"run","db:bootstrap"],FRONT,fe)
+run([npm,"run","build"],FRONT,fe)
+procs=[]; handles=[]
+def spawn(name,args,cwd,env):
+    f=(RUNTIME/(name+".log")).open("ab"); handles.append(f)
+    p=subprocess.Popen([str(x) for x in args],cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
+    procs.append(p); return p
+try:
+    gateway=spawn("gateway",[node,"dist/index.js"],BACK,be); wait_port(gateway,4000)
+    backend=spawn("backend",[py,"-m","uvicorn","main:app","--host","127.0.0.1","--port","8000","--workers","1"],BACK,be); wait_port(backend,8000)
+    frontend=spawn("frontend",[node,str(FRONT/"node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",str(port)],FRONT,fe); wait_port(frontend,port)
+    print(f"NetFusion local candidate: http://localhost:{port} — Ctrl+C to stop. Review runtime logs locally.")
+    while all(p.poll() is None for p in procs): time.sleep(1)
+    raise RuntimeError("A service exited. See runtime logs.")
+except KeyboardInterrupt:
+    print("Stopping services; data preserved.")
+finally:
+    for p in reversed(procs):
+        if p.poll() is None: p.terminate()
+    for p in reversed(procs):
+        try: p.wait(timeout=10)
+        except subprocess.TimeoutExpired: p.kill(); p.wait()
+    for f in handles: f.close()

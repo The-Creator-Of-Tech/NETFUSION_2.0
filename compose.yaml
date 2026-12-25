@@ -1,0 +1,118 @@
+name: netfusion2
+services:
+  frontend-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: netfusion2_frontend
+      MYSQL_USER: netfusion2
+      MYSQL_PASSWORD: ${NF_MYSQL_PASSWORD:?run setup first}
+      MYSQL_ROOT_PASSWORD: ${NF_MYSQL_ROOT_PASSWORD:?run setup first}
+    volumes:
+      - frontend_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+    restart: unless-stopped
+  backend-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: netfusion2_backend
+      POSTGRES_USER: netfusion2
+      POSTGRES_PASSWORD: ${NF_POSTGRES_PASSWORD:?run setup first}
+    volumes:
+      - backend_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netfusion2 -d netfusion2_backend"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+    restart: unless-stopped
+  gateway:
+    build:
+      context: ./backend
+      dockerfile: ../deploy/gateway.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://netfusion2:${NF_POSTGRES_PASSWORD}@backend-db:5432/netfusion2_backend?schema=public
+      NETFUSION_SQLITE_URL: file:/data/legacy.db
+      NETFUSION_SERVICE_TOKEN: ${NETFUSION_SERVICE_TOKEN:?run setup first}
+      NETFUSION_PROJECT_ID: ${NETFUSION_PROJECT_ID:?run setup first}
+      NETFUSION_OWNER_ID: ${NETFUSION_OWNER_ID:?run setup first}
+      NETFUSION_OWNER_EMAIL: ${NETFUSION_OWNER_EMAIL:?run setup first}
+      NETFUSION_BIND_HOST: 0.0.0.0
+      PORT: 4000
+    volumes:
+      - legacy_db:/data
+    depends_on:
+      backend-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "const e=process.env;fetch('http://127.0.0.1:4000/health/readiness',{headers:{Authorization:'Bearer '+e.NETFUSION_SERVICE_TOKEN,'X-NetFusion-User':e.NETFUSION_OWNER_ID,'X-NetFusion-Project':e.NETFUSION_PROJECT_ID,'X-NetFusion-Role':'OWNER'},signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    networks: [private]
+    restart: unless-stopped
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../deploy/backend.Dockerfile
+    environment:
+      PRISMA_API_BASE_URL: http://gateway:4000
+      NETFUSION_SERVICE_TOKEN: ${NETFUSION_SERVICE_TOKEN:?run setup first}
+      NETFUSION_PROJECT_ID: ${NETFUSION_PROJECT_ID:?run setup first}
+      NETFUSION_OWNER_ID: ${NETFUSION_OWNER_ID:?run setup first}
+      NETFUSION_DATA_DIR: /data
+      NETFUSION_TSHARK_PATH: /usr/bin/tshark
+      NETFUSION_NMAP_PATH: /usr/bin/nmap
+      NETFUSION_ALLOWED_CIDRS: ""
+      NETFUSION_ENABLE_LIVE_CAPTURE: "0"
+      NETFUSION_ALLOW_EXTERNAL_AI: "0"
+      NETFUSION_ALLOW_EXTERNAL_LOOKUPS: "0"
+    volumes:
+      - evidence:/data
+    depends_on:
+      gateway: {condition: service_healthy}
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request as u; e=os.environ; r=u.Request('http://127.0.0.1:8000/health/readiness',headers={'Authorization':'Bearer '+e['NETFUSION_SERVICE_TOKEN'],'X-NetFusion-User':e['NETFUSION_OWNER_ID'],'X-NetFusion-Project':e['NETFUSION_PROJECT_ID'],'X-NetFusion-Role':'OWNER'}); u.urlopen(r,timeout=3).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../deploy/frontend.Dockerfile
+    ports:
+      - "127.0.0.1:${NETFUSION_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: mysql://netfusion2:${NF_MYSQL_PASSWORD}@frontend-db:3306/netfusion2_frontend
+      AUTH_SECRET: ${NF_AUTH_SECRET:?run setup first}
+      NEXTAUTH_SECRET: ${NF_AUTH_SECRET:?run setup first}
+      AUTH_URL: http://localhost:${NETFUSION_PORT:-3000}
+      NEXTAUTH_URL: http://localhost:${NETFUSION_PORT:-3000}
+      AUTH_TRUST_HOST: "true"
+      NETFUSION_BACKEND_URL: http://backend:8000
+      NETFUSION_SERVICE_TOKEN: ${NETFUSION_SERVICE_TOKEN:?run setup first}
+      NETFUSION_PROJECT_ID: ${NETFUSION_PROJECT_ID:?run setup first}
+      NETFUSION_OWNER_ID: ${NETFUSION_OWNER_ID:?run setup first}
+      NETFUSION_OWNER_EMAIL: ${NETFUSION_OWNER_EMAIL:?run setup first}
+      NETFUSION_OWNER_PASSWORD: ${NETFUSION_OWNER_PASSWORD:?run setup first}
+    depends_on:
+      frontend-db: {condition: service_healthy}
+      backend: {condition: service_healthy}
+    networks: [private, edge]
+    restart: unless-stopped
+networks:
+  private:
+    internal: true
+  edge: {}
+volumes:
+  frontend_db:
+  backend_db:
+  legacy_db:
+  evidence:
