@@ -9,8 +9,14 @@ internal static class Program
     static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--self-test")
-            return OriginPolicy.SelfTest() && WorkspaceInitializer.SelfTest() ? 0 : 1;
+            return OriginPolicy.SelfTest() && WorkspaceInitializer.SelfTest() && ManagedSetup.SelfTest() ? 0 : 1;
 #if DESKTOP_SMOKE
+        if (args.Length == 3 && args[0] == "--frontend-payload-smoke" && Path.IsPathFullyQualified(args[1]) && Path.IsPathFullyQualified(args[2]))
+            return ManagedSetup.PrebuiltFrontendSmokeAsync(args[1],args[2]).GetAwaiter().GetResult() ? 0 : 1;
+        if (args.Length == 2 && args[0] == "--managed-db-smoke" && Path.IsPathFullyQualified(args[1]))
+            return ManagedSetup.ManagedDatabaseVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
+        if (args.Length == 2 && args[0] == "--postgres-profile-smoke" && Path.IsPathFullyQualified(args[1]))
+            return ManagedSetup.PostgresProfileVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
         if (args.Length == 3 && args[0] == "--native-start-smoke" &&
             Path.IsPathFullyQualified(args[1]) && Path.IsPathFullyQualified(args[2]))
             return NativeStartSmokeAsync(args[1], args[2]).GetAwaiter().GetResult();
@@ -45,7 +51,7 @@ internal static class Program
         }
         try
         {
-            using var form = new MainForm(root ?? SuggestedRoot(), openPrerequisites);
+            using var form = new MainForm(root, openPrerequisites);
             Application.Run(form);
             return 0;
         }
@@ -74,18 +80,6 @@ internal static class Program
         }
     }
 #endif
-
-    private static string? SuggestedRoot()
-    {
-        string[] candidates = [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                         "NetFusion2", "Workspace"),
-            Path.Combine(AppContext.BaseDirectory, "workspace"),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "workspace")),
-            Environment.CurrentDirectory
-        ];
-        return candidates.FirstOrDefault(p => File.Exists(Path.Combine(p, "scripts", "start_native.py")));
-    }
 
     internal static string ProfileDirectory(string workspace)
     {

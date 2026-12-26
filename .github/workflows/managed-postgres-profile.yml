@@ -1,0 +1,36 @@
+name: NetFusion managed PostgreSQL vendor profile
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  managed-postgres-profile:
+    # Independent from desktop artifact packaging; real official vendor bytes,
+    # no Npcap installation/capture, no external DB or user data.
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.405'
+      - name: Build test-only executable with production archive extraction
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-pg-profile-publish'
+          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -p:NuGetAudit=true '-warnaserror:NU1901,NU1902,NU1903,NU1904' -o $smoke
+          if ($LASTEXITCODE -ne 0) { throw "Smoke build failed: $LASTEXITCODE" }
+      - name: Real verified EDB archive, server and CLI extraction, SQL, backup restore and restart
+        run: |
+          ./desktop/tests/postgres-profile-smoke.ps1 -SmokeExe (Join-Path $env:RUNNER_TEMP 'netfusion-pg-profile-publish\NetFusion.Desktop.exe')

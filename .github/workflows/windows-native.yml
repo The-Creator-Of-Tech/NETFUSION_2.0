@@ -24,11 +24,44 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.22.3'
       - name: Install signed pinned Wireshark for offline PCAP decoding
         shell: pwsh
         run: ./desktop/tests/install-ci-tshark.ps1
       - name: Existing standalone Windows CLI offline services, authenticated evidence tests (not desktop or capture)
+        shell: pwsh
+        run: ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline
+  windows-service-profile-path:
+    # Exercise the same real prepared receipt and native services from a path
+    # at least as long as the managed per-user Windows AppData workspace.
+    # This catches generated route/file names crossing the Win32 260 boundary.
+    runs-on: windows-2025
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: 'Analyst Profile/NetFusion2/Managed/Workspaces/1234567890abcdef12345678'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          path: 'Analyst Profile/NetFusion2/Managed/Workspaces/1234567890abcdef12345678'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Verify realistic nested per-user path
+        shell: pwsh
+        run: |
+          $length = (Get-Location).Path.Length
+          if ($length -lt 88) { throw "Profile-path CI fixture is too short: $length" }
+          Write-Host "Managed profile path length: $length characters"
+      - name: Install signed pinned Wireshark for authorized offline PCAP decoding
+        shell: pwsh
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Real managed source build, strict receipt, authenticated APIs and offline repeat start
         shell: pwsh
         run: ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline
   windows-native:
@@ -44,7 +77,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.22.3'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.405"

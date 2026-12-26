@@ -1,0 +1,13 @@
+{
+  "name": "netfusion-local-hsl",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NetFusion internal compatibility adapter implementing CSS HSL color conversion",
+  "main": "index.js",
+  "license": "MIT",
+  "files": [
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ]
+}

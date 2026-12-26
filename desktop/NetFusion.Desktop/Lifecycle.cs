@@ -28,6 +28,7 @@ public sealed class Lifecycle : IAsyncDisposable
     private Task? outputDrain, errorDrain;
     private volatile bool ownsProcess, isRunning, tsharkFailed, npcapFailed;
     private string? projectRoot;
+    private volatile string startupPhase = "checking prerequisites";
 
     public event Action<string>? StatusChanged;
     public event Action? SessionLost;
@@ -60,6 +61,7 @@ public sealed class Lifecycle : IAsyncDisposable
             linked.Token.ThrowIfCancellationRequested();
             tsharkFailed = false;
             npcapFailed = false;
+            startupPhase = "checking prerequisites";
             root = ValidateRoot(root);
             Status("Checking trusted workspace and local prerequisites…");
             ValidateConfig(root);
@@ -86,6 +88,7 @@ public sealed class Lifecycle : IAsyncDisposable
                 RedirectStandardError = true,
             };
             psi.ArgumentList.Add("-I");
+            psi.ArgumentList.Add("-B");
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(Path.Combine(root, "scripts", "start_desktop_native.py"));
             process = Process.Start(psi) ?? throw new InvalidOperationException("Python could not start.");
@@ -161,6 +164,44 @@ public sealed class Lifecycle : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
     }
 
+#if DESKTOP_SMOKE
+    internal static async Task<bool> HostedManagedDbSmokeAsync(string python, string script, string root,
+        string mysql, string pg, string phase, CancellationToken token)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" || !OperatingSystem.IsWindows() ||
+            (phase != "cold" && phase != "repeat")) return false;
+        // Exact production kill-on-close Job and private START handshake. No
+        // database child starts before ownership. This entry is absent from
+        // the released desktop build and only used by the fixed hosted fixture.
+        using var smokeJob = Native.NewJob();
+        var info = new ProcessStartInfo { FileName = python, WorkingDirectory = root, UseShellExecute = false,
+            CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
+            RedirectStandardError = true, StandardInputEncoding = new UTF8Encoding(false) };
+        foreach (string value in new[] { "-I", "-B", script, root, phase }) info.ArgumentList.Add(value);
+        info.Environment["NF_MANAGED_MYSQL"] = mysql;
+        info.Environment["NF_MANAGED_POSTGRES"] = pg;
+        info.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        info.Environment["NO_PROXY"] = "localhost,127.0.0.1";
+        info.Environment["PATH"] = string.Join(Path.PathSeparator, new[] { mysql, pg,
+            Environment.GetFolderPath(Environment.SpecialFolder.System), Environment.GetFolderPath(Environment.SpecialFolder.Windows) });
+        using var child = Process.Start(info) ?? throw new InvalidOperationException("Hosted fixture process could not start.");
+        if (!Native.AssignProcessToJobObject(smokeJob, child.Handle))
+        {
+            if (!child.HasExited) child.Kill(); // handshake was never sent
+            return false;
+        }
+        var stdout = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
+        var stderr = child.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
+        await child.StandardInput.WriteLineAsync("START").ConfigureAwait(false);
+        await child.StandardInput.FlushAsync().ConfigureAwait(false);
+        child.StandardInput.Close();
+        await child.WaitForExitAsync(token).ConfigureAwait(false);
+        await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        return child.ExitCode == 0;
+    }
+#endif
+
     private async Task CleanupAsync()
     {
         isRunning = false;
@@ -186,7 +227,7 @@ public sealed class Lifecycle : IAsyncDisposable
             catch (Exception) { /* Job close below is the bounded fallback. */ }
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
                 await child.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
             }
             catch (Exception) { /* Job close below still terminates descendants. */ }
@@ -215,6 +256,12 @@ public sealed class Lifecycle : IAsyncDisposable
         if (owned) Status("Desktop session stopped. Local data preserved.");
     }
 
+    private void Phase(string value)
+    {
+        startupPhase = value;
+        Status("NetFusion setup: " + value + "…");
+    }
+
     private async Task DrainAsync(StreamReader reader, bool acceptMarkers)
     {
         // Existing dependency tools can emit credentials in errors. Never
@@ -236,7 +283,18 @@ public sealed class Lifecycle : IAsyncDisposable
                     {
                         if (!overflow)
                         {
-                            switch (line.ToString().TrimEnd('\r'))
+                            string marker = line.ToString().TrimEnd('\r');
+                            if ((startupPhase == "verifying locally prepared dependencies" || startupPhase == "recording verified prepared dependencies") &&
+                                marker.StartsWith("NF_DESKTOP:HASH_PROGRESS:", StringComparison.Ordinal))
+                            {
+                                string[] values = marker.Split(':');
+                                if (values.Length == 4 &&
+                                    int.TryParse(values[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int files) &&
+                                    int.TryParse(values[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int elapsed) &&
+                                    files >= 0 && elapsed >= 0)
+                                    Status($"NetFusion setup: {startupPhase} ({files:N0} files, {elapsed:N0}s) …");
+                            }
+                            switch (marker)
                             {
                                 case "NF_DESKTOP:HANDSHAKE_OK":
                                     Status("Private startup handshake acknowledged; checking installed TShark…"); break;
@@ -250,8 +308,30 @@ public sealed class Lifecycle : IAsyncDisposable
                                 case "NF_DESKTOP:TSHARK_REQUIRED":
                                     tsharkFailed = true;
                                     Status("TShark required: installed decoder missing or version probe failed."); break;
+                                case "NF_DESKTOP:MANAGED_DB":
+                                    Phase("preparing dedicated local databases"); break;
                                 case "NF_DESKTOP:RUN_NATIVE":
-                                    Status("Installing/verifying local dependencies and starting services. First launch may take several minutes…"); break;
+                                    Phase("preparing native dependency setup"); break;
+                                case "NF_DESKTOP:PHASE_MYSQL":
+                                    Phase("provisioning private MySQL"); break;
+                                case "NF_DESKTOP:PHASE_POSTGRES":
+                                    Phase("provisioning private PostgreSQL"); break;
+                                case "NF_DESKTOP:PHASE_VERIFY_DEPS":
+                                    Phase("verifying locally prepared dependencies"); break;
+                                case "NF_DESKTOP:PHASE_PYTHON":
+                                    Phase("installing Python packages"); break;
+                                case "NF_DESKTOP:PHASE_BACKEND":
+                                    Phase("installing and building backend packages"); break;
+                                case "NF_DESKTOP:PHASE_FRONTEND":
+                                    Phase("installing and building frontend packages"); break;
+                                case "NF_DESKTOP:PHASE_PREBUILT_FRONTEND":
+                                    Phase("using verified bundled standalone frontend"); break;
+                                case "NF_DESKTOP:PHASE_RECEIPT":
+                                    Phase("recording verified prepared dependencies"); break;
+                                case "NF_DESKTOP:PHASE_SCHEMAS":
+                                    Phase("initializing local database schemas"); break;
+                                case "NF_DESKTOP:PHASE_SERVICES":
+                                    Phase("starting private application services"); break;
                             }
                         }
                         line.Clear();
@@ -335,9 +415,19 @@ public sealed class Lifecycle : IAsyncDisposable
             if (File.Exists(path))
             {
                 var env = ReadConfig(path);
+                var required = new List<string> { "NETFUSION_PROJECT_ID", "NETFUSION_OWNER_ID", "NETFUSION_OWNER_EMAIL",
+                    "NETFUSION_OWNER_PASSWORD", "NF_AUTH_SECRET", "NETFUSION_SERVICE_TOKEN" };
+                if (string.Equals(root, Environment.GetEnvironmentVariable("NF_MANAGED_WORKSPACE"), StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(Path.Combine(root, ".managed-workspace")))
+                    required.AddRange(["NF_MYSQL_ROOT_PASSWORD", "NF_POSTGRES_PASSWORD"]);
+                if (required.Any(key => !env.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value)))
+                    throw new InvalidOperationException("Private .env is incomplete. Existing configuration and data are preserved. Recover the original configuration from backup; do not generate replacement credentials for existing data.");
                 if (env.TryGetValue("NETFUSION_PORT", out var port) && port != "3000")
                     throw new InvalidOperationException("Desktop mode requires NETFUSION_PORT=3000. Existing private configuration was not changed.");
             }
+            else if (new[] { "private-databases", "runtime/evidence", "runtime/legacy.db", "runtime-data" }
+                .Select(relative => Path.Combine(root, relative)).Any(state => Directory.Exists(state) || File.Exists(state)))
+                throw new InvalidOperationException("Private .env is missing but existing local data was found. Restore the original configuration from backup; no data or credentials were changed.");
         }
         catch (IOException) { throw new InvalidOperationException("The private configuration could not be read. No changes were made."); }
         catch (UnauthorizedAccessException) { throw new InvalidOperationException("The private configuration is inaccessible. No changes were made."); }
@@ -396,6 +486,7 @@ public sealed class Lifecycle : IAsyncDisposable
                 };
                 if (Path.GetFileName(candidate).Equals("py.exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add("-3.12");
                 info.ArgumentList.Add("-I");
+                info.ArgumentList.Add("-B");
                 info.ArgumentList.Add("-c");
                 info.ArgumentList.Add("import sys; assert sys.version_info[:2] == (3,12); print(sys.executable)");
                 using var child = Process.Start(info);
@@ -426,7 +517,11 @@ public sealed class Lifecycle : IAsyncDisposable
     private async Task WaitForOwnFrontendAsync(CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(20));
+        // The initial managed dependency builds may take longer on modest
+        // machines. Keep a bounded deadline and keep startup cancellable.
+        bool managed = !string.IsNullOrEmpty(projectRoot) &&
+            string.Equals(Path.GetFullPath(projectRoot), Environment.GetEnvironmentVariable("NF_MANAGED_WORKSPACE"), StringComparison.OrdinalIgnoreCase);
+        timeout.CancelAfter(TimeSpan.FromMinutes(managed ? 45 : 20));
         using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
         try
@@ -449,7 +544,8 @@ public sealed class Lifecycle : IAsyncDisposable
                         throw new InvalidOperationException("Npcap 1.90+ is required on Windows. Install or review the official licensed driver at npcap.com; its running service, API and a native TShark interface must be available to the current account. NetFusion does not elevate, change driver policy or start capture.");
                     if (tsharkFailed)
                         throw new InvalidOperationException("TShark is required for offline evidence decoding. Install a supported patched stable decoder (4.6.11+ in the 4.6 series, or 5.0.1+ in the 5.0 series) from wireshark.org and configure TSHARK_PATH in .env.native.");
-                    throw new InvalidOperationException("Native startup stopped. Check Node.js 24, Python 3.12, dedicated databases, internet access for first-time dependencies and the workspace runtime logs.");
+                    throw new InvalidOperationException("Native startup stopped while " + startupPhase +
+                        ". If setup was interrupted or the laptop slept, click Start NetFusion to retry. Keep the device awake and online for first-time packages. Existing local data is preserved. Review any available workspace runtime logs.");
                 }
                 var current = Listeners().Where(x => Ports.Contains(x.Port)).ToArray();
                 if (current.Any(x => !x.LoopbackV4 || !Native.Owns(job!, x.Pid)))
@@ -506,7 +602,7 @@ public sealed class Lifecycle : IAsyncDisposable
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InvalidOperationException("Native startup timed out. Desktop-owned services will stop; local data is preserved.");
+            throw new InvalidOperationException("Native startup timed out while " + startupPhase + ". Desktop-owned services will stop; local data is preserved. Click Start NetFusion to retry while the laptop is awake.");
         }
     }
 

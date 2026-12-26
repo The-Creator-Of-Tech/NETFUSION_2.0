@@ -15,7 +15,9 @@
 param(
     # Tests ONLY the previously supported CLI service entrypoint, never
     # desktop startup or native-capture readiness. This is a separate CI job.
-    [switch]$ServiceOnlyOffline
+    [switch]$ServiceOnlyOffline,
+    [string]$PrebuiltResources,
+    [string]$PrebuiltSmokeExe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +25,10 @@ Set-StrictMode -Version Latest
 if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
     $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
     throw 'This acceptance script is confined to disposable GitHub-hosted Windows runners.'
+}
+
+if ([bool]$PrebuiltResources -ne [bool]$PrebuiltSmokeExe -or ($PrebuiltResources -and -not $ServiceOnlyOffline)) {
+    throw 'Prebuilt resources and smoke executable must both be supplied in service-only mode.'
 }
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -285,6 +291,7 @@ $appChild = $null
 $serviceChild = $null
 $readyMarker = Join-Path $fixture 'desktop-native.ready'
 $loopbackProof = Join-Path $fixture 'actual-loopback-proof.json'
+$restoredProof = Join-Path $fixture 'restored-capabilities-proof.json'
 $pgStarted = $false
 $mysqlRootSet = $false
 
@@ -345,15 +352,82 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     [IO.File]::WriteAllLines((Join-Path $repo '.env.native'), $native, [Text.Encoding]::ASCII)
 
     if ($ServiceOnlyOffline) {
-        Write-Host 'SERVICE-ONLY OFFLINE acceptance: existing scripts/start_native.py CLI; not the desktop executable, not Npcap or desktop lifecycle validation.'
+        Write-Host 'SERVICE-ONLY OFFLINE acceptance: actual native CLI services and real managed dependency receipt; not desktop or Npcap.'
+        # This checked-out workspace is a fresh disposable runner fixture.
+        # Exercise the same production receipt writer/reader with real Node,
+        # Next, Python and database services, without claiming the separate
+        # desktop-owned driver gate or managed private DB initialization.
+        $headRevision = (& git -C $repo rev-parse HEAD).Trim()
+        $workspaceIdentity = $headRevision
+        if ($PrebuiltResources) {
+            if ((Get-Content -LiteralPath (Join-Path $PrebuiltResources 'Source-Revision.txt') -Raw).Trim() -ne $headRevision) {
+                throw 'Portable release source revision does not match the tested checkout.'
+            }
+            $workspaceIdentity = ((Get-Content -LiteralPath (Join-Path $PrebuiltResources 'Workspace-SHA256.txt') -Raw).Trim() -split '\s+')[0]
+            if ($workspaceIdentity -notmatch '^[a-f0-9]{64}$') { throw 'Invalid workspace SHA256' }
+        }
+        [IO.File]::WriteAllText((Join-Path $repo '.managed-workspace'), $workspaceIdentity, [Text.Encoding]::ASCII)
+        if ($PrebuiltResources) {
+            $stage = Start-Process -FilePath $PrebuiltSmokeExe -ArgumentList @('--frontend-payload-smoke', ('"'+$PrebuiltResources+'"'), ('"'+$repo+'"')) -PassThru
+            if (-not $stage.WaitForExit(900000)) { $stage.Kill(); throw 'Actual release frontend staging timed out.' }
+            if ($stage.ExitCode -ne 0) { throw "Actual release frontend staging failed: $($stage.ExitCode)." }
+            $env:NF_PREBUILT_FRONTEND_READY = $repo
+        }
+        $env:NF_MANAGED_WORKSPACE = $repo
+        $receipt = Join-Path $repo 'runtime/prepared-dependencies.json'
         $serviceChild = Spawn-ServiceOnly $python $repo $fixture
         Wait-ServiceOnlyReady $serviceChild
+        if ($PrebuiltResources) {
+            if (-not (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'Verified bundled standalone frontend; no frontend npm install or build needed.' -Quiet) -or
+                (Test-Path -LiteralPath (Join-Path $repo 'frontend/node_modules')) -or
+                (Test-Path -LiteralPath (Join-Path $repo 'frontend/.next'))) {
+                throw 'Actual bundled frontend was not used without local compilation.'
+            }
+            Write-Host 'PASS exact portable artifact frontend staged and used without local frontend npm install or build.'
+        } else {
+            if (-not (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'NF_DESKTOP:PHASE_FRONTEND' -Quiet) -or
+                -not (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'Verified source-bound NetFusion HSL archive:' -Quiet) -or
+                (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'Verified bundled standalone frontend; no frontend npm install or build needed.' -Quiet)) {
+                throw 'Source-bootstrap launch did not verify and build pinned local frontend.'
+            }
+            foreach ($required in @('runtime/frontend-prepared/app/server.js','runtime/frontend-prepared/migrations/node_modules/prisma/build/index.js','runtime/frontend-prepared/third-party-notices.zip')) {
+                if (-not (Test-Path -LiteralPath (Join-Path $repo $required) -PathType Leaf)) { throw 'Source-bootstrap prepared deployment incomplete.' }
+            }
+            Write-Host 'PASS actual source-bootstrap launch created verified compact local frontend and notices.'
+        }
         Invoke-Checked $python @('scripts/smoke.py')
         Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')
         Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof)
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--pdf-only')
         Stop-ServiceOnlyAndAssert $serviceChild
         Stop-Owned $serviceChild
         $serviceChild = $null
+        # The initial actual HTTP/health/evidence requests must not change any
+        # immutable Next build artifact. In particular the previous bug
+        # materialized .next/server/route-cache on first request. Verify the
+        # complete real receipt, then require a cache-hit startup and verify
+        # the same receipt again after further authenticated requests.
+        Invoke-Checked $python @('-B','desktop/tests/verify-real-prepared-receipt.py')
+        $receiptHash = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash
+        $env:NF_PREBUILT_FRONTEND_READY = $null
+        $serviceChild = Spawn-ServiceOnly $python $repo $fixture
+        Wait-ServiceOnlyReady $serviceChild
+        if (-not (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'Verified prepared application dependencies; offline restart without rebuilding.' -Quiet)) {
+            throw 'Real Windows restart did not use the verified prepared dependency receipt.'
+        }
+        Invoke-Checked $python @('scripts/smoke.py')
+        Invoke-Checked $python @('scripts/analyst_smoke.py','--disposable-pilot','--verify-cli-persisted')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--verify-persisted')
+        Stop-ServiceOnlyAndAssert $serviceChild
+        Stop-Owned $serviceChild
+        $serviceChild = $null
+        Invoke-Checked $python @('-B','desktop/tests/verify-real-prepared-receipt.py')
+        if ((Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash -ne $receiptHash -or
+            @(Get-ChildItem -LiteralPath (Join-Path $repo 'runtime') -Directory -Filter 'venv-rejected-*').Count -ne 0) {
+            throw 'A real service restart unexpectedly rebuilt or replaced prepared dependencies.'
+        }
+        Write-Host 'PASS real prepared receipt survives actual Next HTTP/API requests, stop/restart, and evidence persistence.'
         Wait-Loopback $mysqlPort 'Independent MySQL fixture' $mysqlChild
         Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
         Write-Host 'PASS SERVICE-ONLY OFFLINE acceptance: authenticated CLI services, golden PCAP analysis, evidence pivots and isolated databases. Desktop/Npcap gate remains separate and mandatory.'
@@ -387,6 +461,8 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     Invoke-Checked $python @('scripts/smoke.py')
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--actual-loopback', '--loopback-proof', $loopbackProof)
     Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
+    Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--actual-bounded-loopback')
+    Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--pdf-only')
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
@@ -397,6 +473,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
     Wait-DesktopReady $appChild $readyMarker
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--verify-loopback-proof', $loopbackProof)
+    Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--verify-persisted')
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
@@ -450,7 +527,8 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # Every path was fresh and generated by this script on the disposable
     # runner. Avoid recursive deletion if a DB lock survives; CI itself is
     # ephemeral. Do not upload private configs/logs/fixture databases.
-    foreach ($path in @($pgPwFile,$mysqlClient,$loopbackProof,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'))) {
+    if ($ServiceOnlyOffline) { $env:NF_MANAGED_WORKSPACE = $null; $env:NF_PREBUILT_FRONTEND_READY = $null }
+    foreach ($path in @($pgPwFile,$mysqlClient,$loopbackProof,$restoredProof,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'),(Join-Path $repo '.managed-workspace'))) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
     }
 }

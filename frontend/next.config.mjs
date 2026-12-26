@@ -1,6 +1,24 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  ...(process.env.NETFUSION_BUILD_STANDALONE === "1" ? {
+    output: "standalone",
+    // Desktop has no next/image usage; native image optimization is unnecessary.
+    // Next's supported flag makes /_next/image unavailable and preserves
+    // normal static images. Keep the optional sharp/libvips binaries out of
+    // this redistributable deployment rather than shipping those dependencies.
+    images: { unoptimized: true },
+    outputFileTracingExcludes: { "/*": ["./node_modules/sharp/**", "./node_modules/@img/sharp-*/**"] },
+  } : {}),
+  // Next 15.5.31 promotes immutable prerender seeds into scoped
+  // .next/server/route-cache files when disk flushing is enabled. That
+  // mutates the verified desktop deployment during ordinary /login and
+  // favicon requests. Keep the framework's bounded in-memory ISR cache,
+  // but do not write generated route responses into the immutable build.
+  // The pinned framework passes this setting to FileSystemCache.flushToDisk;
+  // both writes and seed promotion honor it. Never exclude .next/server
+  // or trust unexpected cache bytes in the desktop integrity receipt.
+  experimental: { isrFlushToDisk: false },
   async headers() {
     return [
       { source: "/:path*", headers: [
@@ -30,7 +48,7 @@ const nextConfig = {
     return config;
   },
 
-  serverExternalPackages: ["@react-pdf/renderer"],
+  serverExternalPackages: ["@react-pdf/renderer", "netfusion-report-runtime"],
 };
 
 export default nextConfig;

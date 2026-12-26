@@ -201,7 +201,7 @@ def bounded_tool(candidate, arguments, env, timeout, limit=8192):
 def validate_windows_npcap(candidate, banner, env):
     # Probe the actual local system driver/API in a child so an
     # unresponsive driver cannot hang desktop startup.
-    check = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--npcap-api-check"],
+    check = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--npcap-api-check"],
                            cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=10, check=False)
@@ -241,7 +241,7 @@ def initialize_private_config():
     # an inherited synchronous pipe with a concurrent read can hang a child
     # during interpreter startup. Never pass the control handle to helpers.
     if not (ROOT / ".env").exists():
-        subprocess.run([sys.executable, str(ROOT / "scripts/setup.py")],
+        subprocess.run([sys.executable, "-B", str(ROOT / "scripts/setup.py")],
                        cwd=ROOT, check=True, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=30)
@@ -276,7 +276,13 @@ def main():
     os.chdir(ROOT)
     # Same process, so its services inherit the desktop-owned Windows Job.
     print("NF_DESKTOP:RUN_NATIVE", flush=True)
-    runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__")
+    if os.path.normcase(os.environ.get("NF_MANAGED_WORKSPACE", "")) == os.path.normcase(str(ROOT)) and (ROOT / ".managed-workspace").is_file():
+        print("NF_DESKTOP:MANAGED_DB", flush=True)
+        manager = runpy.run_path(str(ROOT / "scripts/managed_databases.py"))["managed_databases"]
+        with manager(ROOT):
+            runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__")
+    else:
+        runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__")
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--npcap-api-check"]:

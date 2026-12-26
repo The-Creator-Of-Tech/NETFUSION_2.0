@@ -8,3 +8,9 @@ export function allowLoginAttempt(email:string, now=Date.now()) {
  current.n++;attempts.set(key,current);
  return current.n<=10;
 }
+
+// Call only after a password is verified. Successful sessions must not exhaust
+// the failed-credential budget; unresolved or invalid attempts remain bounded.
+export function recordSuccessfulLogin(email:string) {
+ attempts.delete(email.trim().toLowerCase());
+}

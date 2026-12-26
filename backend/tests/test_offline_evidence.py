@@ -276,7 +276,7 @@ def test_npcap_null_ipv4_metadata_and_raw_hash(tmp_path, endian, container):
     assert parsed["observations"]["services"][0]["frame_numbers"]==[1,2,3]
     assert parsed["observations"]["services"][0]["capture_scope"]=={"section":0,"interface":0,"vlan_ids":[],"link_type":0}
     assert parsed["observations"]["dns"][0]["frame_numbers"]==[4,5]
-    assert compare_results(parsed,parsed)["engine_version"]=="netfusion-offline-evidence-v3"
+    assert compare_results(parsed,parsed)["engine_version"]=="netfusion-offline-evidence-v4"
 
 
 def test_null_scope_does_not_merge_ethernet_and_null(tmp_path):
@@ -289,13 +289,13 @@ def test_null_scope_does_not_merge_ethernet_and_null(tmp_path):
     eth.write_bytes(_classic_link_frames(ep,1));null.write_bytes(_classic_link_frames([_null_frame(x) for x in ep],0))
     before=analyze(eth,eth.name);after=analyze(null,null.name)
     comparison=compare_results(before,after)
-    assert comparison["engine_version"]=="netfusion-offline-evidence-v3"
+    assert comparison["engine_version"]=="netfusion-offline-evidence-v4"
     assert [x["kind"] for x in comparison["findings"]]==["new_service"]
     assert comparison["findings"][0]["details"]["capture_scope"]["link_type"]==0
     v2=compare_results(before,before)
     sha=before["artifact"]["sha256"]
-    assert v2["engine_version"]=="netfusion-offline-evidence-v2"
-    assert v2["comparison_id"]==hashlib.sha256(f"netfusion-offline-evidence-v2:{sha}:{sha}".encode()).hexdigest()
+    assert v2["engine_version"]=="netfusion-offline-evidence-v4"
+    assert v2["comparison_id"]==hashlib.sha256(f"netfusion-offline-evidence-v4:{sha}:{sha}".encode()).hexdigest()
     assert v2["findings"]==[]
 
 
@@ -338,7 +338,7 @@ def test_null_api_upload_idempotence_and_review(api,tmp_path):
     (out/"baseline.pcap").write_bytes(one);(out/"current.pcap").write_bytes(two)
     result=_upload(c,h,out)
     assert result.status_code==200
-    body=result.json();assert body["engine_version"]=="netfusion-offline-evidence-v3"
+    body=result.json();assert body["engine_version"]=="netfusion-offline-evidence-v4"
     assert body["integrity"]["scheme"]=="HMAC-SHA256-v1"
     assert body["current"]["sha256"]==hashlib.sha256(two).hexdigest()
     assert _upload(c,h,out).json()==body
@@ -346,3 +346,80 @@ def test_null_api_upload_idempotence_and_review(api,tmp_path):
     assert c.put(f"/evidence/compare/{cid}/dispositions/{fid}",headers=h,json={"status":"needs_investigation","note":"Review Npcap fixture"}).status_code==200
     assert c.get(f"/evidence/compare/{cid}/dispositions",headers=h).json()["dispositions"][0]["status"]=="needs_investigation"
     assert c.get(f"/evidence/compare/{cid}",headers=h).json()==body
+
+
+def test_historical_signed_comparison_retains_exact_id_and_content(api,fixture_files):
+    from api.evidence.compare_router import _seal
+    from services.offline_evidence import VERSION
+    c,h,data=api
+    fresh=_upload(c,h,fixture_files,"baseline.pcap","baseline.pcap").json()
+    assert fresh["engine_version"]==VERSION and not fresh["findings"]
+    sha=fresh["baseline"]["sha256"]
+    old_rows=[]
+    for version in ("netfusion-offline-evidence-v2","netfusion-offline-evidence-v3"):
+        old_id=hashlib.sha256(f"{version}:{sha}:{sha}".encode()).hexdigest()
+        old={k:v for k,v in fresh.items() if k!="integrity"}
+        old.update(comparison_id=old_id,engine_version=version)
+        old=_seal("comparison:"+old_id,old)
+        directory=next(data.glob("evidence/*/comparisons"))
+        file=directory/(old_id+".json")
+        file.write_text(json.dumps(old,ensure_ascii=False),encoding="utf-8")
+        prior=file.read_bytes()
+        assert c.get("/evidence/compare/"+old_id,headers=h).json()==old
+        old_rows.append((old_id,version,file,prior))
+    assert _upload(c,h,fixture_files,"baseline.pcap","baseline.pcap").json()==fresh
+    history={row["comparison_id"]:row["engine_version"] for row in c.get("/evidence/comparisons",headers=h).json()["comparisons"]}
+    assert history[fresh["comparison_id"]]==VERSION
+    for old_id,version,path,prior in old_rows:
+        assert history[old_id]==version and path.read_bytes()==prior
+
+
+def test_v4_does_not_promote_invalid_lengths_to_comparison_findings(tmp_path):
+    from tests.test_capture_workbench_api import malformed_fixture
+    from tests.golden_pcap import frames,pcap_bytes,BASE_TIME
+    # Same valid baseline, followed by deliberately malformed synthetic TCP
+    # offsets and UDP lengths. The new decoder must not promote those bytes.
+    baseline=tmp_path/"base.pcap";baseline.write_bytes(pcap_bytes(frames(False),BASE_TIME))
+    for kind in ("tcp-offset","udp-short","udp-long","ipv4-total"):
+        current=tmp_path/"bad.pcap";current.write_bytes(malformed_fixture(kind)[0])
+        result=compare_results(analyze(baseline,baseline.name),analyze(current,current.name))
+        assert result["engine_version"]=="netfusion-offline-evidence-v4"
+        assert not result["findings"]
+        assert not any(result["observations"]["current"].values())
+
+
+def test_unsupported_dns_cannot_skip_observation_budget(tmp_path,monkeypatch):
+    from unittest.mock import patch
+    from tests import golden_pcap as golden
+    from services import offline_evidence as evidence
+    monkeypatch.setattr(evidence,"MAX_OBSERVATIONS",2)
+    packets=[]
+    for index in range(3):
+        target=f"10.10.0.{100+index}"
+        with patch.dict(golden.MAC,{target:b"\x02\x00\x00\x00\x00\x64"}):
+            payload=bytearray(golden.dns_payload(index+1,"example.test"))
+            # qtype MX is outside reviewed A/AAAA DNS scope.
+            struct.pack_into("!H",payload,len(payload)-4,15)
+            packets.append(golden.udp(golden.CLIENT,target,53001,53,bytes(payload),index+1))
+    path=tmp_path/"distinct-unsupported-dns.pcap"
+    path.write_bytes(golden.pcap_bytes(packets,golden.BASE_TIME))
+    with pytest.raises(EvidenceError,match="too many distinct observations"):
+        analyze(path,path.name)
+
+
+def test_pcapng_metadata_and_unreviewed_jumbo_budget(tmp_path):
+    from services import offline_evidence as evidence
+    from tests.golden_pcap import frames,pcap_bytes,BASE_TIME
+    path=tmp_path/"many-interfaces.pcapng"
+    path.write_bytes(_link_pcapng([frames()[0]],[0],[1]*(evidence.MAX_PCAPNG_INTERFACES+1)))
+    with pytest.raises(EvidenceError,match="interface budget"):
+        analyze(path,path.name)
+    # Oversized frame never enters the IP extension/header decoder.
+    packet=frames()[0].ljust(evidence.MAX_REVIEWED_FRAME_BYTES+1,b"\0")
+    path=tmp_path/"jumbo.pcap"
+    raw=bytearray(pcap_bytes([packet],BASE_TIME))
+    struct.pack_into("<I",raw,16,len(packet)) # declared capture snaplen
+    path.write_bytes(raw)
+    data=analyze(path,path.name)
+    assert data["artifact"]["coverage"]["unsupported"]==1
+    assert not any(data["observations"].values())

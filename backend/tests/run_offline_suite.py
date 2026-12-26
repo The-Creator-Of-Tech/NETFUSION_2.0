@@ -1,5 +1,6 @@
 """All root backend tests, with outbound network and live collectors blocked."""
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -33,6 +34,18 @@ def safe_popen(args,*a,**kw):
         arguments=list(args)
         if arguments==[sys.executable,"-c","import time; time.sleep(10)"]:
             return real_popen(arguments,*a,**kw)
+        if (arguments[:3]==[sys.executable,"-m","tests.review_workflow_reopen_probe"]
+            and ((len(arguments)==4 and
+                  (arguments[3]=="/review-workflow/playbooks" or
+                   re.fullmatch(r"/review-workflow/executions/[a-f0-9]{32}",arguments[3])))
+                 or (len(arguments)==5 and arguments[3]=="--first-write" and arguments[4] in {"0","1","2"}))
+            and not a and set(kw)=={"cwd","stdout","stderr","text"}
+            and Path(kw["cwd"]).resolve()==Path(__file__).resolve().parents[1]
+            and kw["stdout"]==subprocess.PIPE and kw["stderr"]==subprocess.PIPE
+            and kw["text"] is True):
+            # Only fixed, disposable workflow probe modes. The child blocks
+            # sockets/subprocesses itself and verifies synthetic scope/path.
+            return real_popen(arguments,*a,**kw)
         if tshark and arguments and Path(arguments[0]).resolve()==Path(tshark).resolve() and "-r" in arguments and "-i" not in arguments and "-w" not in arguments:
             idx=arguments.index("-r")
             local=Path(arguments[idx+1]).resolve()
@@ -49,5 +62,8 @@ class FailSkip:
             session.exitstatus=1
 
 # Invocation: python -m tests.run_offline_suite
-code=pytest.main(["-q","-p","no:cacheprovider","--strict-markers","tests"],plugins=[FailSkip()])
+# The only intentional deselection is the real licensed/authorized loopback
+# capture. The outbound-blocked offline suite cannot create live traffic;
+# the real native Windows gate exercises it through the authenticated API.
+code=pytest.main(["-q","-p","no:cacheprovider","--strict-markers","--deselect=tests/test_capture_workbench_api.py::test_actual_local_loopback_capture","tests"],plugins=[FailSkip()])
 raise SystemExit(code)

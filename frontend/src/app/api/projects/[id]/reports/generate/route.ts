@@ -3,9 +3,8 @@ import { guardProject } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { renderToBuffer } from "@react-pdf/renderer";
-import React from "react";
-import { ReportDocument, type ReportData, type AiContent } from "@/lib/pdf/reportTemplate";
+import { renderReport } from "netfusion-report-runtime";
+import type { ReportData, AiContent } from "@/lib/pdf/reportTemplate";
 import { track } from "@/lib/analytics";
 
 
@@ -134,10 +133,9 @@ export async function POST(
     };
 
     // ── Render PDF ─────────────────────────────────────────────────────────────
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pdfBuffer = await renderToBuffer(
-      React.createElement(ReportDocument, { data: reportData }) as any
-    );
+    // Cross the framework boundary with plain report data only. The external
+    // runtime creates every React element using React-PDF's locked React peer.
+    const pdfBuffer = await renderReport(reportData);
 
     // ── Save report record ─────────────────────────────────────────────────────
     await prisma.report.create({

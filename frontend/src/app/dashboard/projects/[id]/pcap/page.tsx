@@ -1,3 +1,10 @@
-import UnavailableCapability from "@/components/project/UnavailableCapability";
+import CaptureWorkbenchClient from "@/components/capture/CaptureWorkbenchClient";
 import { requireProjectPage } from "@/lib/project-page-access";
-export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Legacy PCAP Analysis" description="The mutable single-capture workflow cannot guarantee consistent packet and enrichment provenance. Use the immutable Evidence Workbench for capture comparison. Legacy PDF export has been retired."/>;}
+
+export const dynamic = "force-dynamic";
+export default async function Page({params, searchParams}:{params:Promise<{id:string}>;searchParams:Promise<{capture?:string}>}){
+ const {id}=await params;
+ const {role}=await requireProjectPage(id);
+ const requested=(await searchParams).capture;
+ return <CaptureWorkbenchClient projectId={id} role={role} configured={process.env.NETFUSION_PROJECT_ID===id} mode="pcap" initialCapture={typeof requested==="string"&&/^[a-f0-9]{64}$/.test(requested)?requested:undefined}/>;
+}

@@ -180,7 +180,7 @@ def list_comparisons():
             legacy_count+=1
             continue
         _verify("comparison:"+path.stem,data)
-        result.append({k:data[k] for k in ("comparison_id","created_at","baseline","current")}|{"findings_count":len(data["findings"])})
+        result.append({k:data[k] for k in ("comparison_id","created_at","baseline","current","engine_version")}|{"findings_count":len(data["findings"])})
     return {"comparisons":sorted(result,key=lambda r:r["created_at"],reverse=True),"unsigned_legacy_count":legacy_count}
 
 @router.get("/compare/{comparison_id}")

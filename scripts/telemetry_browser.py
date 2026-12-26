@@ -10,7 +10,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 from analyst_smoke import env_config
 
 def run():
@@ -40,9 +40,18 @@ def run():
             base=f"/dashboard/projects/{project}"
             page.locator(f'a[href="{base}"]:visible').first.click()
             page.wait_for_url("**"+base,timeout=20000)
-            link=page.locator(f'a[href="{base}/telemetry"]:visible').first
+            # Wait for the overview's hydrated data, then use the exact project
+            # navigation link. A fast SSR-visible link can receive a click while
+            # the route is still hydrating; retry the same observed link once,
+            # only if we are still on the known overview, never bypass navigation.
+            expect(page.get_by_role("region",name="Project stored record counts")).to_be_visible(timeout=20000)
+            link=page.get_by_role("navigation",name="Project navigation").locator(f'a[href="{base}/telemetry"]')
             expect(link).to_be_visible(timeout=20000)
             link.click()
+            try:page.wait_for_url("**"+base+"/telemetry",timeout=8000)
+            except PlaywrightTimeout:
+                if not page.url.endswith(base):raise
+                link.click();page.wait_for_url("**"+base+"/telemetry",timeout=20000)
             expect(page.get_by_role("heading",name="Alert triage")).to_be_visible(timeout=20000)
             page.get_by_label("Site",exact=True).fill(tag)
             page.get_by_label("Sensor",exact=True).fill("sensor-a")

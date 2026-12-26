@@ -1,0 +1,88 @@
+name: NetFusion actual managed database lifecycle
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-managed-db:
+    # Exact production pinned MySQL and EDB archives; separate from the
+    # Npcap-dependent Windows desktop gate and service-only fixture databases.
+    runs-on: windows-2022
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build test-only executable with production vendor and Job code
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-managed-db-publish'
+          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -p:NuGetAudit=true '-warnaserror:NU1901,NU1902,NU1903,NU1904' -o $smoke
+          if ($LASTEXITCODE -ne 0) { throw "Smoke build failed: $LASTEXITCODE" }
+      - name: Real verified managed MySQL and EDB cold start, authenticated SQL, repeat and preservation
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required.' }
+          # Real per-user profile parent, isolated from the production NetFusion2 Home.
+          $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          $root = Join-Path $profile ('NetFusion2-Managed-DB-QA-' + [Guid]::NewGuid().ToString('N'))
+          $exe = Join-Path $env:RUNNER_TEMP 'netfusion-managed-db-publish\NetFusion.Desktop.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList @('--managed-db-smoke', ('"' + $root + '"')) -PassThru -WindowStyle Hidden
+          if (-not $process.WaitForExit(2700000)) { $process.Kill(); throw 'Hosted managed database acceptance timed out.' }
+          # Never print raw vendor logs, generated passwords, proof state or
+          # arbitrary error text. Only fixed result markers and timing values.
+          if ($process.ExitCode -ne 0) {
+            foreach ($phase in @('cold','repeat')) {
+              $path = Join-Path $root ($phase + '.json')
+              if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                if ($proof.status -eq 'FAIL' -and $proof.step -in @('token-setup','preflight','new-configuration','retained-configuration','database-startup','fixture-preflight','mysql-startup','postgres-startup','mysql-initialize','postgres-initdb','mysql-listener','postgres-listener','mysql-admin-provision','postgres-provision','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness','mysql-version','postgres-version','mysql-binding','postgres-binding','mysql-identity','postgres-identity','postgres-role','mysql-grants','mysql-insert','postgres-insert','mysql-row','postgres-row','database-stop','shutdown','integrity')) {
+                  $origin = if ($proof.origin -in @('fixture','managed_databases','establish_mysql','establish_pg','wait_owned','wait_authenticated','listener_pids','descendants','quiet','launch','publish_initial_mysql_auth','_move_new_file','mysql_admin','mysql_app_ready','pg_admin','pg_admin_ready','pg_app_ready','stop_mysql','stop_pg','app_password','validated_password','config')) { $proof.origin } else { 'other' }
+                  $component = if ($proof.component -in @('managed_databases','establish_mysql','establish_pg','stop_mysql','stop_pg')) { $proof.component } else { 'fixture' }
+                  $operation = if ($proof.operation -in @('mysql-initialize','postgres-initdb','postgres-provision','mysql-admin','listener-inspection')) { $proof.operation } else { 'other' }
+                  $exitClass = if ($proof.exit_class -in @('exit-1','exit-2','exit-3','dll-missing','dll-init','access-violation')) { $proof.exit_class } else { 'other' }
+                  $pgInitClasses = @($proof.pg_init_categories | Where-Object { $_ -in @('privileged-token','permission-denied','path-too-long','missing-file','child-postgres-failed','directory-create','directory-not-empty','password-file','locale','shared-memory','bootstrap-failed','dll-load') }) -join ','
+                  if (-not $pgInitClasses) { $pgInitClasses = 'none' }
+                  $pgPermissionDetail = @($proof.pg_permission_detail | Where-Object { $_ -cmatch '^(open-file|open-read|open-write|access-file|read-file|write-file|create-directory|access-directory|change-permissions|execute-child|remove-path|restricted-reexec|bare-permission):(password-file|data-path|staging-parent|vendor-bin|vendor-share|vendor-lib|vendor-root|database-parent|workspace|fixture-root|fixture-parent|unknown-path)$' }) -join ','
+                  if (-not $pgPermissionDetail) { $pgPermissionDetail = 'none' }
+                  $pgProgress = if ($proof.pg_progress -cin @('before-owner-check','owner-check','data-directory','data-subdirectories','dynamic-shared-memory','max-connections','shared-buffers','time-zone','configuration-files','bootstrap','post-bootstrap','sync')) { $proof.pg_progress } else { 'unknown' }
+                  $pgServerClasses = @($proof.pg_server_categories | Where-Object { $_ -in @('admin-token-refused','permission-denied','bind-failed','data-lock','data-invalid','dll-load','shared-memory','locale') }) -join ','
+                  if (-not $pgServerClasses) { $pgServerClasses = 'none' }
+                  $tokenFailure = if ($proof.token_failure -in @('host-guard','job-inheritance','token-group','token-open','token-restrict','token-user','handle-list','process-create','child-token','child-resume','child-handshake','child-timeout','child-exit','child-events','child-start-timeout','child-ack-timeout','child-wait','checkpoint-invalid','native-probe-create','native-probe-token','native-probe-resume','native-probe-timeout','native-probe-wait','native-probe-exit','python-probe-create','python-probe-token','python-probe-resume','python-probe-timeout','python-probe-wait','python-probe-exit','python-probe-marker','token-dacl-read','token-dacl-write','token-dacl-verify')) { $proof.token_failure } else { 'none' }
+                  $checkpoint = if ($proof.checkpoint_stage -cin @('native-probe-start','native-probe-passed','python-probe-start','python-probe-passed','python-bootstrap','python-runpy','child-python-entry','child-start-received','child-token-verified','fixture-preflight','new-configuration','retained-configuration','database-startup','mysql-startup','postgres-startup','mysql-initialize','postgres-initdb','mysql-listener','postgres-listener','mysql-admin-provision','postgres-provision','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness','mysql-version','postgres-version','mysql-binding','postgres-binding','mysql-identity','postgres-identity','postgres-role','mysql-grants','mysql-insert','postgres-insert','mysql-row','postgres-row','database-stop','shutdown','integrity','proof-written')) { $proof.checkpoint_stage } else { 'none' }
+                  # Only a bounded unsigned OS exit status, never process argv/output.
+                  $launcherExit = if (($proof.launcher_exit_status -is [int] -or $proof.launcher_exit_status -is [long]) -and $proof.launcher_exit_status -ge 0 -and $proof.launcher_exit_status -le 4294967295) { '{0:x8}' -f [uint32]$proof.launcher_exit_status } else { 'none' }
+                  $tokenDacl = if ($proof.token_dacl -cin @('existing','repaired')) { $proof.token_dacl } else { 'none' }
+                  $kind = if ($proof.error_type -in @('RuntimeError','CalledProcessError','TimeoutExpired','OSError','FileNotFoundError','PermissionError','UnicodeDecodeError','ValueError','KeyError','TypeError')) { $proof.error_type } else { 'other' }
+                  $reason = if ($proof.reason -in @('startup-exited','startup-timeout','listener-owner-refused','listener-owner-changed','mysql-admin-init','mysql-provision','mysql-init-incomplete','mysql-init-credential','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness')) { $proof.reason } else { 'unspecified' }
+                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $operation / $kind / $reason / $exitClass / $pgInitClasses / $pgPermissionDetail / $pgProgress / $pgServerClasses / $tokenFailure / checkpoint=$checkpoint / launcher-exit=$launcherExit / token-dacl=$tokenDacl."
+                }
+              }
+            }
+            throw "Managed database vendor lifecycle verification failed: $($process.ExitCode)."
+          }
+          foreach ($phase in @('cold','repeat')) {
+            $path = Join-Path $root ($phase + '.json')
+            $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            if ($proof.status -ne 'PASS' -or $proof.phase -ne $phase -or $proof.app_queries_verified -ne $true -or $proof.ports_closed -ne $true -or $proof.nonadmin_job_owned -ne $true -or
+                $proof.ready_seconds -isnot [ValueType] -or $proof.stop_seconds -isnot [ValueType]) { throw 'Invalid managed database acceptance proof.' }
+            $tokenDacl = if ($proof.token_dacl -cin @('existing','repaired')) { $proof.token_dacl } else { 'not-required' }
+            Write-Host "PASS: restricted token default DACL $tokenDacl (hosted fixture only)."
+            Write-Host "PASS: actual managed $phase nonadmin Job-owned authenticated app SQL and graceful shutdown. Ready: $($proof.ready_seconds)s, stop: $($proof.stop_seconds)s (hosted fixture only)."
+          }
+          Write-Host 'PASS: exact vendor archive/tree verification before cold, repeat and after stop; same private database rows and configuration preserved across separate owned processes.'

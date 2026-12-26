@@ -1,15 +1,24 @@
 # Install NetFusion 2.0 on Windows
 
-**[Download the Windows x64 installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+## Managed source-bootstrap pilot (planned v2.0.1)
 
-[All release assets](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.0-windows-pilot) · [Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/SHA256SUMS.txt)
+The planned `v2.0.1-windows-source-bootstrap-pilot` release is not public yet. Once its exact artifact is verified and published, find it on the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases). It will contain `NetFusion-2.0-Desktop-Setup-x64.exe`, `NetFusion-2.0-Desktop-Portable-x64.zip` and `SHA256SUMS.txt`. Do not substitute the earlier installer or **Code → Download ZIP**, which is only source.
 
-This is the verified Windows desktop pilot. The repository's **Code → Download ZIP** is source code, not the installer. Download the EXE from Releases instead.
+### Guided installation for the new source-bootstrap pilot
 
-1. Download the installer and the checksum file. From PowerShell in the download folder, run `Get-FileHash .\NetFusion-2.0-Desktop-Setup-x64.exe -Algorithm SHA256` and compare the complete digest with the checksum.
-2. Run the installer only after verifying its origin and hash. It is unsigned; do not disable Windows protections.
-3. Launch NetFusion 2.0 Desktop from the Start menu and initialize a fresh workspace.
-4. Follow the [desktop installation and database configuration guide](docs/DESKTOP.md). Node.js 24, Python 3.12, dedicated local MySQL/PostgreSQL, WebView2, TShark and separately installed Npcap are required. Nmap is optional. No Docker is required in native mode.
-5. Start the configured workspace. Do not reuse or overwrite existing evidence or databases.
+1. Download the Setup EXE and checksum file from the same new release. In PowerShell in your download folder, run `Get-FileHash .\NetFusion-2.0-Desktop-Setup-x64.exe -Algorithm SHA256` and compare the full hash with its line in `SHA256SUMS.txt`. The installer is unsigned; do not disable SmartScreen or other Windows protections.
+2. Run Setup as a normal Windows x64 user. Leave **Launch NetFusion** selected or open **NetFusion 2.0 Desktop** from Start.
+3. Follow the guided setup. Approve app-private runtime downloads and review official vendor prompts and license terms. WebView2 (and Visual C++ Redistributable if missing), Wireshark/TShark, and separately licensed Npcap are required; Nmap is optional. Npcap is never bundled or silently installed. Follow official elevation and restart prompts; do not elevate NetFusion itself.
+4. Use the current-version managed workspace. NetFusion prepares private Node.js, Python, MySQL and PostgreSQL runtimes and dedicated local databases. No Docker, manual database configuration or global PATH changes are required in managed mode. First setup downloads and verifies dependencies and locally builds the production application. Keep the PC awake and connected until login appears. No prebuilt third-party npm frontend is shipped, and no fixed initial setup time is guaranteed.
+5. Open **Help → Show local sign-in credentials** and sign in. Keep generated credentials private.
+6. Closing the desktop stops its owned services and preserves data. A normal unchanged restart validates complete prepared contents and avoids repeating downloads and builds; a damaged or changed runtime may need verified repair. Keep prior workspaces and evidence intact. Upgrades do not silently migrate databases or overwrite evidence.
 
-Exact tested binary source: `9dcff75a746b8de91c8f8b299bdd1d440eb31a0b`. Local Windows capture/evidence/restart QA passed; hosted CI passed 6 of 7 gates, with the native Npcap gate blocked on the hosted runner. Controlled pilot only; not enterprise certification. No Npcap installer or third-party driver is bundled.
+See the [guided managed Windows guide](docs/MANAGED_WINDOWS_INSTALL.md), [desktop guide](docs/DESKTOP.md) for advanced/manual mode, and [Desktop security boundaries](docs/DESKTOP_SECURITY.md). The new source-bootstrap profile is a controlled single-owner local investigation pilot, not an enterprise SOC or formal production/security certification. Use only authorized network evidence. No capture starts automatically.
+
+## Previous verified pilot (different installation workflow)
+
+**[Download previous Windows x64 installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+
+[Previous release assets](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.0-windows-pilot) · [Previous portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [Previous SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/SHA256SUMS.txt)
+
+This is the earlier verified pilot from source `9dcff75a746b8de91c8f8b299bdd1d440eb31a0b`, not the managed source-bootstrap release. Local Windows capture/evidence/restart QA passed; hosted CI passed 6 of 7 gates, with the native Npcap gate blocked on the hosted runner. Follow the [advanced manually configured native workspace instructions](docs/DESKTOP.md#advanced-manually-configured-native-workspace) for that installer. Do not expect the newer managed setup or restored workflows from the earlier build.

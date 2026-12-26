@@ -61,7 +61,11 @@ internal static class Program
             "raise RuntimeError('Existing fixture configuration must be preserved')\n");
         File.WriteAllText(Path.Combine(root, "frontend", "package.json"), "{}\n");
         File.WriteAllText(Path.Combine(root, "backend", "package.json"), "{}\n");
-        File.WriteAllText(Path.Combine(root, ".env"), $"NETFUSION_PORT={envPort}\nTEST_MARKER=fictional\n");
+        File.WriteAllText(Path.Combine(root, ".env"), $"NETFUSION_PORT={envPort}\nTEST_MARKER=fictional\n" +
+            "NETFUSION_PROJECT_ID=11111111-1111-4111-8111-111111111111\n" +
+            "NETFUSION_OWNER_ID=22222222-2222-4222-8222-222222222222\n" +
+            "NETFUSION_OWNER_EMAIL=owner@example.test\nNETFUSION_OWNER_PASSWORD=fictional\n" +
+            "NF_AUTH_SECRET=fictional\nNETFUSION_SERVICE_TOKEN=fictional\n");
         string installedTshark = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wireshark", "tshark.exe");
         Check(File.Exists(installedTshark), "Install the official required TShark decoder before launching lifecycle tests (no capture driver needed).");
         File.WriteAllText(Path.Combine(root, ".env.native"), (native ?? TestNative) + "TSHARK_PATH=" + installedTshark + "\n");
@@ -223,6 +227,24 @@ internal static class Program
                 native: TestNative.Replace("127.0.0.1:3306", "192.0.2.1:3306"));
             await ExpectRejected(badPort);
             await ExpectRejected(badDsn);
+            string incomplete = MakeFixture(parent, "interrupted private config", repository);
+            File.WriteAllText(Path.Combine(incomplete, ".env"), "NETFUSION_PORT=3000\n");
+            bool incompleteRejected = false;
+            try { Lifecycle.ValidateConfig(incomplete); }
+            catch (InvalidOperationException ex) { incompleteRejected = ex.Message.Contains("incomplete") && ex.Message.Contains("preserved"); }
+            Check(incompleteRejected, "Incomplete private config lacked safe recovery guidance.");
+            await ExpectRejected(incomplete);
+            string missing = MakeFixture(parent, "missing keys but retained data", repository);
+            File.Delete(Path.Combine(missing, ".env")); // disposable fixture only
+            string retained = Path.Combine(missing, "runtime", "evidence");
+            Directory.CreateDirectory(retained);
+            string kept = Path.Combine(retained, "synthetic.fixture");
+            File.WriteAllText(kept, "retain fictional evidence");
+            bool missingRejected = false;
+            try { Lifecycle.ValidateConfig(missing); }
+            catch (InvalidOperationException ex) { missingRejected = ex.Message.Contains("missing") && ex.Message.Contains("existing local data"); }
+            Check(missingRejected && !File.Exists(Path.Combine(missing, ".env")) && File.ReadAllText(kept) == "retain fictional evidence",
+                "Missing config with retained data was not safely refused.");
             string badTshark = MakeFixture(parent, "invalid analyzer", repository);
             string analyzerConfig = Path.Combine(badTshark, ".env.native");
             File.WriteAllText(analyzerConfig, TestNative + "TSHARK_PATH=" + Path.Combine(badTshark, "absent", "tshark.exe") + "\n");

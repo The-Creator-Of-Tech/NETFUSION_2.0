@@ -28,8 +28,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build actual per-user setup executable and portable ZIP
-        run: ./desktop/build-release.ps1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Build actual source-bootstrap setup executable and portable ZIP
+        run: |
+          ./desktop/build-release.ps1
+          $resources = Join-Path $PWD 'desktop/dist/publish/resources'
+          foreach ($name in @('NetFusion-Frontend-win-x64.zip','Frontend-Prebuilt-Manifest.json')) {
+            if (Test-Path -LiteralPath (Join-Path $resources $name)) { throw 'Unexpected bundled npm frontend in source-bootstrap profile.' }
+          }
+          Write-Host 'PASS source-bootstrap artifact contains no prebuilt npm frontend; pinned packages prepare locally.'
       - name: Build separate test-only desktop smoke executable
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish'
@@ -87,6 +96,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Npcap parser regression failed" }
           python ./desktop/tests/test_prerequisite_gate.py
           if ($LASTEXITCODE -ne 0) { throw "Prerequisite gate regression failed" }
+          python ./desktop/tests/test_managed_databases.py
+          if ($LASTEXITCODE -ne 0) { throw "Managed database ownership regression failed" }
+          python ./desktop/tests/test_prepared_dependencies.py
+          if ($LASTEXITCODE -ne 0) { throw "Prepared dependency cache regression failed" }
+          python ./desktop/tests/test_frontend_deployment.py
+          if ($LASTEXITCODE -ne 0) { throw "Frontend dependency closure regression failed" }
+          python -B ./desktop/tests/test_publish_source_bootstrap.py
+          if ($LASTEXITCODE -ne 0) { throw "One-time publication verifier regression failed" }
+      - name: Informational exact-content hash performance benchmark (Windows synthetic fixture)
+        run: |
+          python -B ./desktop/tests/hash-verification-benchmark.py
+          if ($LASTEXITCODE -ne 0) { throw "Full-content verification digest regression failed" }
       - name: Independent synthetic lifecycle and actual driver prerequisite fail-closed tests
         run: |
           $repo = "$PWD"
@@ -100,10 +121,53 @@ jobs:
       - name: Preserve packaging-tested candidate (not production release certification)
         uses: actions/upload-artifact@v4
         with:
-          name: netfusion2-desktop-windows-x64
+          name: netfusion2-desktop-source-bootstrap-windows-x64
+          retention-days: 5
           path: |
             desktop/dist/NetFusion-2.0-Desktop-Setup-x64.exe
             desktop/dist/NetFusion-2.0-Desktop-Portable-x64.zip
             desktop/dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
+
+  windows-bundled-frontend:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Build prebuilt frontend only for ephemeral runner acceptance (no uploaded binary)
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'netfusion-release'
+          ./desktop/build-release.ps1 -PrebuiltFrontend -NoInstaller -OutputFolder $root
+      - name: Verify extracted portable artifact and build test-only staging entrypoint
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'netfusion-release'
+          $name = 'NetFusion-2.0-Desktop-Portable-x64.zip'
+          $expected = ((Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS.txt') | Where-Object { $_ -match [Regex]::Escape($name) }) -split '\s+')[0]
+          if ($expected -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -Algorithm SHA256 (Join-Path $root $name)).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Portable release artifact checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath (Join-Path $root $name) -DestinationPath (Join-Path $root 'portable')
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-bundled-smoke'
+          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -o $smoke
+          if ($LASTEXITCODE -ne 0) { throw "Smoke publish failed: $LASTEXITCODE" }
+      - name: Install verified TShark for isolated offline evidence
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Real bundled service acceptance with authenticated evidence and offline receipt restart
+        run: |
+          ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline -PrebuiltResources (Join-Path $env:RUNNER_TEMP 'netfusion-release/portable/resources') -PrebuiltSmokeExe (Join-Path $env:RUNNER_TEMP 'netfusion-bundled-smoke/NetFusion.Desktop.exe')

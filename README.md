@@ -1,12 +1,18 @@
 # NetFusion 2.0
 
+> **Windows source-bootstrap pilot candidate:** The planned `v2.0.1-windows-source-bootstrap-pilot` uses the guided managed installation described in [Managed Windows installation](docs/MANAGED_WINDOWS_INSTALL.md). The new installer is not public yet; the previous verified pilot remains available separately.
+
 ## Download for Windows
 
-**[⬇ Download NetFusion 2.0 Desktop Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+The planned source-bootstrap pilot will appear on the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases) only after its exact artifact passes verification and is published. Do not mistake the previous installer below or a source ZIP for the newer build.
+
+### Previous verified Windows pilot
+
+**[⬇ Download previous Windows Desktop Pilot Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
 
 [Portable ZIP and checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.0-windows-pilot) · [Quick installation instructions](INSTALL-WINDOWS.md)
 
-The Windows x64 pilot installer is a separate GitHub Release asset. **Code → Download ZIP** is source code only. Verify the checksum before installing and follow the prerequisite/database setup guide; the build is unsigned and not enterprise-certified.
+The Windows x64 installer is a separate GitHub Release asset. **Code → Download ZIP** is source code only. Verify the SHA-256 against the checksum file from the same release. The builds are unsigned; do not disable Windows protections. Follow the instructions matching the release version. NetFusion is a controlled local pilot, not enterprise-certified.
 
 Evidence-first network investigation workspace. This is a separate, security-remediated **private-lab candidate** derived from NetFusion's original public frontend and backend. It is not a certified enterprise SOC platform, a production monitoring service, or an EDR.
 
@@ -16,7 +22,9 @@ The original repositories remain unchanged. This repository is a clean source sn
 
 NetFusion 2.0 now includes a Windows x64 desktop client that embeds the existing investigation workspace in a dedicated, origin-restricted WebView2 window. The optional per-user installer and portable package are built by the Windows desktop CI workflow. See [Desktop installation and operating instructions](docs/DESKTOP.md) and [Desktop security boundaries](docs/DESKTOP_SECURITY.md).
 
-The desktop client does not require a regular browser tab or Docker. It supervises a dedicated local native stack and requires Node.js 24, Python 3.12, approved local MySQL and PostgreSQL databases, the Microsoft WebView2 Evergreen Runtime, and TShark for offline packet evidence. The setup assistant checks prerequisite availability and offers official package downloads for missing components. Installing/configuring database services, accepting third-party licenses and enabling optional live-capture drivers remain explicit operator steps; it does not migrate existing Docker data or replace the existing authorization and evidence engines. Keep the original local workspace and its evidence intact. The existing native and Docker workflows below remain available.
+The managed source-bootstrap desktop needs neither a regular browser tab nor Docker. After your approval, it obtains verified publisher runtime packages and locally prepares private Node.js 24, Python 3.12, MySQL 8.4 and PostgreSQL 17 runtimes and dedicated databases, without requiring global database services, manual .env.native configuration or global PATH changes. The installer does not contain a prebuilt third-party npm frontend; it prepares locked dependencies and the compact production build locally on the first launch. Keep Windows awake and connected and allow time for initial preparation. Ordinary unchanged restarts verify prepared contents and can restart offline without repeating package installation or production builds.
+
+WebView2, a compatible TShark decoder and a working, separately licensed **Npcap** driver are required. Complete official vendor installers, license terms and any elevation or restart prompts yourself. Nmap is optional. Capture never starts automatically: each bounded session requires explicit authorization, and nonloopback capture also requires an operator allowlist. Preserve older workspaces and evidence when selecting the current-version workspace; do not overwrite or silently migrate prior data. See [Guided managed installation](docs/MANAGED_WINDOWS_INSTALL.md). The advanced manual native and Docker workflows below remain available.
 
 ## Local first run — choose either method
 
@@ -31,7 +39,7 @@ Windows: double-click `START-NATIVE-WINDOWS.cmd`. Other platforms: `python3.12 s
 3. Windows: double-click `START-WINDOWS.cmd`. macOS/Linux: run `./start.sh`.
 4. Wait for service startup. Use `docker compose ps` and locally inspect `docker compose logs frontend gateway backend`. Use `STOP-WINDOWS.cmd` or `docker compose stop` to stop without deleting data.
 
-Both methods generate unique local owner credentials, a service token and (on fresh installs) a separate evidence integrity key in an ignored `.env`; keep it private. Login at **http://localhost:3000** with those generated credentials. No example incidents are inserted. Do not use `docker compose down -v` unless you intentionally want to erase this installation's data. The app is loopback-only; raw API/persistence ports are not public. No third-party API key is required for the local pilot. Do not expose to the internet, scan unauthorized targets, or rely on unverified observations.
+The manual native and Compose methods generate unique local owner credentials, a service token and (on fresh installs) a separate evidence integrity key in an ignored `.env`; keep it private. Login at **http://localhost:3000** with those generated credentials. No example incidents are inserted. Do not use `docker compose down -v` unless you intentionally want to erase this installation's data. The app is loopback-only; raw API/persistence ports are not public. No third-party API key is required for the local pilot. Do not expose to the internet, scan unauthorized targets, or rely on unverified observations.
 
 ## Scope
 
@@ -54,6 +62,16 @@ See [Analyst validation](docs/ANALYST_VALIDATION.md) for reproducible golden/loo
 
 Choose **Telemetry triage** to import authorized Zeek connection/DNS and Suricata EVE JSON Lines exports. Retain source bytes, show data coverage, correlate observed alert/connection records using site, sensor, identity, tuple and time constraints, inspect exact source lines, save human dispositions and export a signed investigation bundle. Missing and ambiguous evidence remain unknown; no unsupported active-threat claims or automated remediation. [Workflow, boundaries and operating limits](docs/TELEMETRY.md).
 
+## Restored source-backed investigation capabilities (development candidate)
+
+The current development candidate replaces the previously paused surfaces with new authenticated, scoped workflows; it does not unlock unverified legacy APIs.
+
+- **Capture & traffic:** import and inspect one immutable PCAP/PCAPNG, download original verified bytes, inspect deterministic flows/DNS/transport observations, or start a time/port/scope-bounded authorized live capture. Native loopback collection requires a supported local driver; other interfaces require an explicit operator allowlist. See [Capture workbench](docs/CAPTURE_WORKBENCH.md).
+- **Threat intelligence:** review and import preserved, versioned official NVD / MITRE ATT&CK / ThreatFox export bytes, then use CVE and IOC explorers, actors/campaigns, techniques, sourced relationship graph and typed search. An empty or stale archive never establishes absence of a threat. See [Reviewed catalog](docs/REVIEWED_CATALOG.md).
+- **Reviewed workflows:** save and approve an exact playbook revision, preview deterministic evidence-based rules, configure idempotent internal review tasks, and track human task completion and audit events. No automatic external action execution. See [Reviewed workflows](docs/REVIEW_WORKFLOW.md).
+
+These capabilities are in the newer source-bootstrap candidate, not promised by the earlier public pilot installer. The new installer remains a controlled local pilot; exact artifact installation, licensed native capture and authenticated acceptance require verification before publication. No production detection accuracy, enterprise readiness or universal Windows compatibility is claimed.
+
 Unsupported legacy AI, correlation, mutable packet inspection and inferred-intelligence workflows are intentionally unavailable rather than displaying invented findings. Existing unsigned v1 comparisons are preserved but must be re-imported from original captures for v2 verification. See [Evidence integrity](docs/EVIDENCE_INTEGRITY.md).
 
 ## Verification
@@ -69,4 +87,4 @@ Run `python scripts/smoke.py` after startup to test local sign-in, unauthorized 
 
 ## Licensing
 
-The original backend includes its MIT license. Frontend licensing must be established by its owner; no blanket new license is granted here. Nmap, Npcap and Wireshark/TShark have separate distribution conditions; this source snapshot does not distribute compiled scanner binaries. Docker build installs distribution packages. Review licenses and terms before commercial deployment or redistribution.
+The original backend includes its MIT license. Frontend licensing must be established by its owner; no blanket new license is granted here. The public source-bootstrap profile contains project source, its own source-bound local packages, and desktop runtime components with their included notices. It does not distribute the optional prebuilt npm frontend, Npcap driver/installer, or compiled scanner binaries. Pinned third-party dependencies and private runtimes are obtained on the user's machine. Nmap, Npcap and Wireshark/TShark have separate distribution conditions. Docker builds install distribution packages. Review applicable licenses and terms before commercial deployment or redistribution.
