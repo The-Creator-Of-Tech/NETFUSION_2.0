@@ -14,7 +14,7 @@ def cmd(name):
         raise SystemExit(f"Required command not found: {name}")
     return result
 def run(args, cwd, env):
-    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True)
+    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True, stdin=subprocess.DEVNULL)
 def port_ready(port):
     try:
         with socket.create_connection(("127.0.0.1",port),0.5): return True
@@ -37,7 +37,7 @@ for k in ("NF_NATIVE_MYSQL_URL","NF_NATIVE_POSTGRES_URL"):
     if k not in native or "YOUR_LOCAL_PASSWORD" in native[k]:
         raise SystemExit(f"Configure {k} in private .env.native")
 npm,npx,node = cmd("npm"),cmd("npx"),cmd("node")
-version = subprocess.check_output([node,"--version"],text=True).strip()
+version = subprocess.check_output([node,"--version"],text=True,stdin=subprocess.DEVNULL).strip()
 if not version.startswith("v24."):
     raise SystemExit("Use Node.js 24 for the validated dependency setup.")
 if sys.version_info[:2] != (3,12):
@@ -74,7 +74,7 @@ run([npm,"run","build"],FRONT,fe)
 procs=[]; handles=[]
 def spawn(name,args,cwd,env):
     f=(RUNTIME/(name+".log")).open("ab"); handles.append(f)
-    p=subprocess.Popen([str(x) for x in args],cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
+    p=subprocess.Popen([str(x) for x in args],cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT)
     procs.append(p); return p
 try:
     gateway=spawn("gateway",[node,"dist/index.js"],BACK,be); wait_port(gateway,4000)

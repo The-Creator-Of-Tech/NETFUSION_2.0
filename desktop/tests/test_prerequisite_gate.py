@@ -1,5 +1,6 @@
 """Policy and negative startup tests; no live capture, driver install or real Npcap positive."""
 from __future__ import annotations
+import ast
 import contextlib
 import importlib.util
 import io
@@ -90,6 +91,53 @@ class PrerequisitePolicyTests(unittest.TestCase):
                     args = api.call_args.args[0]
                     self.assertEqual(args[-1], "--npcap-api-check")
                     self.assertEqual(api.call_args.kwargs["timeout"], 10)
+
+    def test_native_subprocesses_never_inherit_desktop_control_stdin(self):
+        native = SOURCE.with_name("start_native.py")
+        for path in (SOURCE, native):
+            calls = [node for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                     and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                     and node.func.attr in ("run", "Popen", "check_output")]
+            self.assertGreater(len(calls), 0)
+            for call in calls:
+                with self.subTest(file=path.name, line=call.lineno):
+                    self.assertTrue(any(kw.arg == "stdin" and isinstance(kw.value, ast.Attribute)
+                                        and isinstance(kw.value.value, ast.Name)
+                                        and kw.value.value.id == "subprocess" and kw.value.attr == "DEVNULL"
+                                        for kw in call.keywords))
+
+    @unittest.skipUnless(os.name == "nt", "Windows synchronous control pipe regression")
+    def test_first_run_setup_with_blocked_private_control_pipe(self):
+        # Keep the private pipe open and blocked in a reader thread. The exact
+        # production configuration helper must still execute its child with EOF
+        # stdin. No real database or capture and no credentials are produced.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            shutil.copyfile(SOURCE, scripts / SOURCE.name)
+            (scripts / "setup.py").write_text(
+                "import sys, pathlib\nassert sys.stdin.read() == ''\n"
+                "pathlib.Path('.env').write_text('synthetic-test-only')\n", encoding="utf-8")
+            code = (
+                "import os, sys, runpy, threading, msvcrt, time\n"
+                "msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)\n"
+                "threading.Thread(target=lambda: os.read(sys.stdin.fileno(),4096), daemon=True).start()\n"
+                "time.sleep(0.1)\n"
+                "mod = runpy.run_path(sys.argv[1])\n"
+                "mod['initialize_private_config']()\n"
+            )
+            with subprocess.Popen([sys.executable, "-I", "-c", code, str(scripts / SOURCE.name)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  cwd=root) as child:
+                try:
+                    self.assertEqual(child.wait(timeout=40), 0)
+                    self.assertEqual((root / ".env").read_text(encoding="utf-8"), "synthetic-test-only")
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
 
     def test_missing_decoder_refuses_native_start_without_state_changes(self):
         with tempfile.TemporaryDirectory() as temp:

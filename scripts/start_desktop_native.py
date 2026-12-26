@@ -236,6 +236,16 @@ def validate_tshark(native_file):
                 raise SystemExit("Npcap 1.90+ is required for Windows desktop startup. Install/review the official licensed driver at https://npcap.com/; ensure the service and capture interface are available to this account. NetFusion never changes driver policy, elevates or captures during this check.")
             print("NF_DESKTOP:NPCAP_OK", flush=True)
 
+def initialize_private_config():
+    # The desktop owns stdin as a private, blocking control pipe. On Windows
+    # an inherited synchronous pipe with a concurrent read can hang a child
+    # during interpreter startup. Never pass the control handle to helpers.
+    if not (ROOT / ".env").exists():
+        subprocess.run([sys.executable, str(ROOT / "scripts/setup.py")],
+                       cwd=ROOT, check=True, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=30)
+
 def main():
     if sys.version_info[:2] != (3, 12):
         raise SystemExit("Desktop startup requires Python 3.12.")
@@ -262,9 +272,7 @@ def main():
     # Preserve existing configuration. The upstream setup helper displays the
     # generated password; suppress it in desktop startup output. The operator
     # reads their private credentials locally in .env when required.
-    if not (ROOT / ".env").exists():
-        subprocess.run([sys.executable, str(ROOT / "scripts/setup.py")],
-                       cwd=ROOT, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    initialize_private_config()
     os.chdir(ROOT)
     # Same process, so its services inherit the desktop-owned Windows Job.
     print("NF_DESKTOP:RUN_NATIVE", flush=True)
