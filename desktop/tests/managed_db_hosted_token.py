@@ -78,8 +78,27 @@ def checkpoint_budget(stage):
             "postgres-provision": 150, "database-stop": 120, "shutdown": 60}.get(stage, 90)
 
 
+def token_dacl_status(root, phase):
+    need(phase in {"cold", "repeat"}, "host-guard")
+    found = [value for value in ("existing", "repaired") if (root / (phase + "-token-dacl-" + value + ".flag")).is_file()]
+    need(len(found) <= 1, "token-dacl-verify")
+    return found[0] if found else "none"
+
+
 class SidAttributes(ctypes.Structure):
     _fields_ = [("sid", ctypes.c_void_p), ("attributes", w.DWORD)]
+
+
+class TokenDefaultDacl(ctypes.Structure):
+    _fields_ = [("acl", ctypes.c_void_p)]
+
+
+class AclSizeInfo(ctypes.Structure):
+    _fields_ = [("ace_count", ctypes.c_uint32), ("in_use", ctypes.c_uint32), ("free", ctypes.c_uint32)]
+
+
+class AceHeader(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("size", ctypes.c_uint16)]
 
 
 class StartupInfo(ctypes.Structure):
@@ -116,6 +135,14 @@ class WindowsToken:
         self.in_job = api(self.k, "IsProcessInJob", w.BOOL, w.HANDLE, w.HANDLE, ctypes.POINTER(w.BOOL))
         self.open_token = api(self.a, "OpenProcessToken", w.BOOL, w.HANDLE, w.DWORD, ph)
         self.info = api(self.a, "GetTokenInformation", w.BOOL, w.HANDLE, w.DWORD, ptr, w.DWORD, pd)
+        self.set_info = api(self.a, "SetTokenInformation", w.BOOL, w.HANDLE, w.DWORD, ptr, w.DWORD)
+        self.acl_info = api(self.a, "GetAclInformation", w.BOOL, ptr, ptr, w.DWORD, w.DWORD)
+        self.get_ace = api(self.a, "GetAce", w.BOOL, ptr, w.DWORD, ctypes.POINTER(ptr))
+        self.init_acl = api(self.a, "InitializeAcl", w.BOOL, ptr, w.DWORD, w.DWORD)
+        self.add_ace = api(self.a, "AddAce", w.BOOL, ptr, w.DWORD, w.DWORD, ptr, w.DWORD)
+        self.add_allow = api(self.a, "AddAccessAllowedAceEx", w.BOOL, ptr, w.DWORD, w.DWORD, w.DWORD, ptr)
+        self.valid_sid = api(self.a, "IsValidSid", w.BOOL, ptr)
+        self.sid_length = api(self.a, "GetLengthSid", w.DWORD, ptr)
         self.equal_sid = api(self.a, "EqualSid", w.BOOL, ptr, ptr)
         self.well_known = api(self.a, "CreateWellKnownSid", w.BOOL, ctypes.c_int, ptr, ptr, pd)
         self.restrict = api(self.a, "CreateRestrictedToken", w.BOOL, w.HANDLE, w.DWORD,
@@ -177,6 +204,88 @@ class WindowsToken:
     def same_user(self, one, two):
         first, second = self.user(one), self.user(two)
         need(self.equal_sid(SidAttributes.from_buffer(first).sid, SidAttributes.from_buffer(second).sid), "token-user")
+
+    def token_blob(self, token, kind, category):
+        size = w.DWORD()
+        self.info(token, kind, None, 0, ctypes.byref(size))
+        need(0 < size.value <= 65536, category)
+        data = ctypes.create_string_buffer(size.value)
+        need(self.info(token, kind, data, size, ctypes.byref(size)), category)
+        return data
+
+    def default_dacl(self, token, user_sid):
+        # Return the existing ACL revision, byte-exact ACE list in original
+        # order, and whether the exact same user already has a sufficient
+        # explicit full-access ACE. Never output SID, ACL or ACE bytes.
+        data = self.token_blob(token, 6, "token-dacl-read")  # TokenDefaultDacl
+        need(len(data) >= ctypes.sizeof(TokenDefaultDacl), "token-dacl-read")
+        acl = TokenDefaultDacl.from_buffer(data).acl
+        need(bool(acl), "token-dacl-read")  # A NULL DACL is never accepted.
+        info = AclSizeInfo()
+        need(self.acl_info(acl, ctypes.byref(info), ctypes.sizeof(info), 2), "token-dacl-read")
+        revision = ctypes.c_ubyte.from_address(acl).value
+        need(revision in {2, 4} and 8 <= info.in_use <= 65535 and info.ace_count <= 1024, "token-dacl-read")
+        entries, granted, total = [], False, 8
+        for i in range(info.ace_count):
+            addr = ctypes.c_void_p()
+            need(self.get_ace(acl, i, ctypes.byref(addr)) and addr.value, "token-dacl-read")
+            header = AceHeader.from_address(addr.value)
+            need(4 <= header.size <= info.in_use - total, "token-dacl-read")
+            raw = ctypes.string_at(addr.value, header.size)
+            entries.append(raw)
+            total += header.size
+            if header.kind == 0 and header.size >= 16 and not (header.flags & 0x08):
+                # ACCESS_ALLOWED_ACE: header (4), access mask (4), SID.
+                sid = addr.value + 8
+                subauthorities = raw[9]
+                sid_size = 8 + 4 * subauthorities
+                if (sid_size <= header.size - 8 and self.valid_sid(sid) and
+                        self.sid_length(sid) == sid_size and self.equal_sid(sid, user_sid) and
+                        int.from_bytes(raw[4:8], "little") & 0x10000000):
+                    granted = True
+        need(total == info.in_use, "token-dacl-read")
+        return revision, entries, granted
+
+    def repair_restricted_default_dacl(self, token, original, groups):
+        # PostgreSQL REL_17_12 src/common/exec.c AddUserToTokenDacl documents
+        # why elevated Windows default DACLs may contain Admins+SYSTEM only.
+        # Removing Admins then prevents the restricted child from creating
+        # private objects/processes. Mirror the same-user-only repair on the
+        # NEW restricted token, retaining all original ACEs and privileges.
+        # No original token, filesystem, windowstation or machine ACL changes.
+        self.same_user(original, token)
+        need(not self.privileged(groups, token), "token-group")
+        before_privileges = bytes(self.token_blob(token, 3, "token-dacl-verify"))  # TokenPrivileges
+        user = self.user(token)
+        sid = SidAttributes.from_buffer(user).sid
+        need(self.valid_sid(sid), "token-dacl-read")
+        sid_size = self.sid_length(sid)
+        need(8 <= sid_size <= 68, "token-dacl-read")
+        revision, entries, granted = self.default_dacl(token, sid)
+        result = "existing"
+        if not granted:
+            size = 8 + sum(len(entry) for entry in entries) + 8 + sid_size
+            need(size <= 65535, "token-dacl-write")
+            acl = ctypes.create_string_buffer(size)
+            need(self.init_acl(acl, size, revision), "token-dacl-write")
+            for raw in entries:
+                ace = ctypes.create_string_buffer(raw)
+                need(self.add_ace(acl, revision, 0xffffffff, ace, len(raw)), "token-dacl-write")
+            # OBJECT_INHERIT_ACE + GENERIC_ALL for only this same user SID,
+            # consistent with PostgreSQL's own restricted-process launcher.
+            need(self.add_allow(acl, revision, 0x01, 0x10000000, sid), "token-dacl-write")
+            updated = TokenDefaultDacl(ctypes.addressof(acl))
+            need(self.set_info(token, 6, ctypes.byref(updated), ctypes.sizeof(updated)), "token-dacl-write")
+            after_revision, after_entries, after_granted = self.default_dacl(token, sid)
+            need(after_revision == revision and after_entries[:-1] == entries and
+                 len(after_entries) == len(entries) + 1 and after_granted, "token-dacl-verify")
+            result = "repaired"
+        # Exact process privileges must remain identical across this change,
+        # as must user identity and disabled Admin/Power Users membership.
+        need(bytes(self.token_blob(token, 3, "token-dacl-verify")) == before_privileges, "token-dacl-verify")
+        self.same_user(original, token)
+        need(not self.privileged(groups, token), "token-group")
+        return result
 
 
 def current_is_privileged():
@@ -272,11 +381,17 @@ def run_restricted_fixture(root, phase, script):
     try:
         # Restrict the existing current-user primary token. Never request or
         # enable additional operating-system privileges.
-        need(api.open_token(api.current(), 0x000B, ctypes.byref(original)), "token-open")
+        # TOKEN_ADJUST_DEFAULT handle right is required for the new
+        # restricted token's default ACL; this does not enable privileges.
+        need(api.open_token(api.current(), 0x008B, ctypes.byref(original)), "token-open")
         disabled = (SidAttributes * len(groups))(*[SidAttributes(ctypes.addressof(g), 0) for g in groups])
         need(api.restrict(original, 0x1, len(groups), disabled, 0, None, 0, None, ctypes.byref(restricted)), "token-restrict")
         api.same_user(original, restricted)
         need(not api.privileged(groups, restricted), "token-group")
+        dacl_status = api.repair_restricted_default_dacl(restricted, original, groups)
+        need(dacl_status in {"existing", "repaired"}, "token-dacl-verify")
+        with (root / (phase + "-token-dacl-" + dacl_status + ".flag")).open("xb"):
+            pass
 
         # Unnamed START/ACK events are a private bounded native handshake,
         # independent of Python CRT stdin/pipe initialization under a reduced

@@ -217,7 +217,7 @@ TOKEN_FAILURES = {"host-guard", "job-inheritance", "token-group", "token-open", 
                   "child-ack-timeout", "child-wait", "checkpoint-invalid", "native-probe-create",
                   "native-probe-token", "native-probe-resume", "native-probe-timeout", "native-probe-wait", "native-probe-exit",
                   "python-probe-create", "python-probe-token", "python-probe-resume", "python-probe-timeout", "python-probe-wait",
-                  "python-probe-exit", "python-probe-marker"}
+                  "python-probe-exit", "python-probe-marker", "token-dacl-read", "token-dacl-write", "token-dacl-verify"}
 
 
 def token_failure(root, phase, exc, token=None):
@@ -230,7 +230,8 @@ def token_failure(root, phase, exc, token=None):
             json.dump({"status":"FAIL", "phase":phase, "step":last if last in PHASES else "token-setup",
                        "checkpoint_stage":last, "error_type":"RuntimeError",
                        "token_failure":category if category in TOKEN_FAILURES else "other",
-                       "launcher_exit_status":status if type(status) is int and 0 <= status <= 0xffffffff else None}, output)
+                       "launcher_exit_status":status if type(status) is int and 0 <= status <= 0xffffffff else None,
+                       "token_dacl":token["token_dacl_status"](root, phase) if token else "none"}, output)
     return 1
 
 
@@ -505,13 +506,15 @@ def exercise(root, phase, token):
             require(after == before, "Repeat startup changed private credentials or initialized new database data")
         with proof.open("x", encoding="utf-8") as output:
             json.dump({"status":"PASS", "phase":phase, "ready_seconds":ready_seconds, "stop_seconds":stop_seconds,
-                       "app_queries_verified":True, "ports_closed":True, "nonadmin_job_owned":True, "state":after}, output)
+                       "app_queries_verified":True, "ports_closed":True, "nonadmin_job_owned":True,
+                       "token_dacl":token["token_dacl_status"](root, phase), "state":after}, output)
         mark("proof-written")
     except Exception as exc:
         # Never print exception text or vendor logs; only fixed phase and type.
         if step in PHASES and not proof.exists():
             with proof.open("x", encoding="utf-8") as output:
-                json.dump({"status":"FAIL", "phase":phase, "step":step, "checkpoint_stage":token["last_checkpoint"](root, phase)[1], **failure_diagnostic(exc)}, output)
+                json.dump({"status":"FAIL", "phase":phase, "step":step, "checkpoint_stage":token["last_checkpoint"](root, phase)[1],
+                           "token_dacl":token["token_dacl_status"](root, phase), **failure_diagnostic(exc)}, output)
         return 1
     return 0
 
