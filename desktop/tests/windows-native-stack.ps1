@@ -384,6 +384,16 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
                 throw 'Actual bundled frontend was not used without local compilation.'
             }
             Write-Host 'PASS exact portable artifact frontend staged and used without local frontend npm install or build.'
+        } else {
+            if (-not (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'NF_DESKTOP:PHASE_FRONTEND' -Quiet) -or
+                -not (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'Verified source-bound NetFusion HSL archive:' -Quiet) -or
+                (Select-String -LiteralPath $serviceChild.OutFile -SimpleMatch 'Verified bundled standalone frontend; no frontend npm install or build needed.' -Quiet)) {
+                throw 'Source-bootstrap launch did not verify and build pinned local frontend.'
+            }
+            foreach ($required in @('runtime/frontend-prepared/app/server.js','runtime/frontend-prepared/migrations/node_modules/prisma/build/index.js','runtime/frontend-prepared/third-party-notices.zip')) {
+                if (-not (Test-Path -LiteralPath (Join-Path $repo $required) -PathType Leaf)) { throw 'Source-bootstrap prepared deployment incomplete.' }
+            }
+            Write-Host 'PASS actual source-bootstrap launch created verified compact local frontend and notices.'
         }
         Invoke-Checked $python @('scripts/smoke.py')
         Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')

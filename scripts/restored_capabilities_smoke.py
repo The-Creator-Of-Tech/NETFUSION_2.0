@@ -53,8 +53,10 @@ class Pilot:
         request=urllib.request.Request(self.base+route, data=body, headers=headers, method=method)
         try:
             with opener.open(request,timeout=120) as response:
+                self.last_content_type=response.headers.get("Content-Type","")
                 return response.status,response.read()
         except urllib.error.HTTPError as err:
+            self.last_content_type=err.headers.get("Content-Type","")
             return err.code,err.read()
 
     def json(self,path,method="GET",value=None,*,body=None,ctype=None,expected=(200,201),absolute=False):
@@ -270,6 +272,19 @@ def verify_workflow(pilot,execution_id,note):
     require(isinstance(pilot.json(root+"/dashboard"),dict),"Workflow dashboard missing")
 
 
+def verify_real_pdf(pilot):
+    # Real authenticated local ReportDocument/renderToBuffer HTTP path. Only
+    # fixture project data, no model or external requests.
+    payload=json.dumps({"title":"Synthetic reviewed report","sections":["executiveSummary","assetInventory","findingsBySeverity","recommendations","timeline"]}).encode()
+    path="/reports/generate"
+    require(pilot.call(path,"POST",payload,"application/json",public=True)[0]==401,"Anonymous PDF generation accepted")
+    wrong=f"/api/projects/{uuid.uuid4()}/reports/generate"
+    require(pilot.call(wrong,"POST",payload,"application/json",absolute=True)[0] in (403,404),"Wrong-project PDF generation accepted")
+    status,raw=pilot.call(path,"POST",payload,"application/json")
+    require(status==200 and pilot.last_content_type.split(";")[0]=="application/pdf" and raw.startswith(b"%PDF-") and raw.rstrip().endswith(b"%%EOF"),"Actual PDF renderer or source-bound color adapter failed")
+    print("PASS actual authenticated PDF report generation with exact local color adapter")
+
+
 def run():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disposable-pilot",action="store_true",required=True)
@@ -289,6 +304,7 @@ def run():
     with tempfile.TemporaryDirectory(prefix="netfusion-restored-fixture-") as td:
         folder=Path(td);generate(folder)
         proof={"version":1,"project":pilot.project,"capture_sha":capture_fixture(pilot,folder),"catalog":catalog_fixture(pilot),"workflow":workflow_fixture(pilot,folder)}
+    verify_real_pdf(pilot)
     if args.actual_bounded_loopback:proof["live"]=actual_bounded_loopback(pilot)
     args.proof.parent.mkdir(parents=True,exist_ok=True)
     with args.proof.open("x",encoding="utf-8") as out:json.dump(proof,out,sort_keys=True)

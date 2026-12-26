@@ -219,3 +219,20 @@ notice files, plus exact source-version license records where verified. The
 notice inventory flags packages without a conventional upstream notice; a
 candidate used for private testing is not a claim of complete redistribution
 clearance. Resolve remaining notice review before public binary distribution.
+
+
+### Source-bootstrap distribution profile
+
+The standard public installer profile packages the exact source and the desktop
+host, not the optional prebuilt npm frontend archive. On first preparation it
+installs the user-local locked npm/Python dependencies and prepares the same
+compact frontend and immutable receipt. Subsequent launches must verify and
+reuse that receipt without reinstalling or rebuilding. The first preparation
+requires network access for pinned packages and vendor prerequisites; its time
+must be measured independently from normal restart. The optional prebuilt
+artifact is a separate controlled QA profile, not automatically cleared for
+public redistribution. Its notice inventory retains known upstream material
+and explicitly identifies any missing conventional notices. Windows CI packages and verifies the public source-bootstrap independently.
+The optional prebuilt frontend is built and tested only on an ephemeral runner
+without upload or public release. The actual source-only service gate verifies
+a real managed restart and persisted data.

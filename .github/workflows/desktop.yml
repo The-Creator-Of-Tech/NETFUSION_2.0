@@ -31,8 +31,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - name: Build actual per-user setup executable and portable ZIP with verified prebuilt frontend
-        run: ./desktop/build-release.ps1 -PrebuiltFrontend
+      - name: Build actual source-bootstrap setup executable and portable ZIP
+        run: |
+          ./desktop/build-release.ps1
+          $resources = Join-Path $PWD 'desktop/dist/publish/resources'
+          foreach ($name in @('NetFusion-Frontend-win-x64.zip','Frontend-Prebuilt-Manifest.json')) {
+            if (Test-Path -LiteralPath (Join-Path $resources $name)) { throw 'Unexpected bundled npm frontend in source-bootstrap profile.' }
+          }
+          Write-Host 'PASS source-bootstrap artifact contains no prebuilt npm frontend; pinned packages prepare locally.'
       - name: Build separate test-only desktop smoke executable
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish'
@@ -113,7 +119,8 @@ jobs:
       - name: Preserve packaging-tested candidate (not production release certification)
         uses: actions/upload-artifact@v4
         with:
-          name: netfusion2-desktop-windows-x64
+          name: netfusion2-desktop-source-bootstrap-windows-x64
+          retention-days: 5
           path: |
             desktop/dist/NetFusion-2.0-Desktop-Setup-x64.exe
             desktop/dist/NetFusion-2.0-Desktop-Portable-x64.zip
@@ -122,7 +129,6 @@ jobs:
           compression-level: 0
 
   windows-bundled-frontend:
-    needs: desktop-windows
     runs-on: windows-2025
     timeout-minutes: 55
     defaults:
@@ -142,10 +148,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
-      - uses: actions/download-artifact@v4
-        with:
-          name: netfusion2-desktop-windows-x64
-          path: ${{ runner.temp }}/netfusion-release
+      - name: Build prebuilt frontend only for ephemeral runner acceptance (no uploaded binary)
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'netfusion-release'
+          ./desktop/build-release.ps1 -PrebuiltFrontend -NoInstaller -OutputFolder $root
       - name: Verify extracted portable artifact and build test-only staging entrypoint
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'netfusion-release'

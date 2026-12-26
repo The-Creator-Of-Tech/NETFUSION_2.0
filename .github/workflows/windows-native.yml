@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.22.3'
       - name: Install signed pinned Wireshark for offline PCAP decoding
         shell: pwsh
         run: ./desktop/tests/install-ci-tshark.ps1
@@ -44,7 +44,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.22.3'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.405"
