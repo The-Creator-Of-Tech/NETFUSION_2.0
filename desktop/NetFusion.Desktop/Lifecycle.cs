@@ -28,6 +28,7 @@ public sealed class Lifecycle : IAsyncDisposable
     private Task? outputDrain, errorDrain;
     private volatile bool ownsProcess, isRunning, tsharkFailed, npcapFailed;
     private string? projectRoot;
+    private volatile string startupPhase = "checking prerequisites";
 
     public event Action<string>? StatusChanged;
     public event Action? SessionLost;
@@ -60,6 +61,7 @@ public sealed class Lifecycle : IAsyncDisposable
             linked.Token.ThrowIfCancellationRequested();
             tsharkFailed = false;
             npcapFailed = false;
+            startupPhase = "checking prerequisites";
             root = ValidateRoot(root);
             Status("Checking trusted workspace and local prerequisites…");
             ValidateConfig(root);
@@ -216,6 +218,12 @@ public sealed class Lifecycle : IAsyncDisposable
         if (owned) Status("Desktop session stopped. Local data preserved.");
     }
 
+    private void Phase(string value)
+    {
+        startupPhase = value;
+        Status("NetFusion setup: " + value + "…");
+    }
+
     private async Task DrainAsync(StreamReader reader, bool acceptMarkers)
     {
         // Existing dependency tools can emit credentials in errors. Never
@@ -252,9 +260,27 @@ public sealed class Lifecycle : IAsyncDisposable
                                     tsharkFailed = true;
                                     Status("TShark required: installed decoder missing or version probe failed."); break;
                                 case "NF_DESKTOP:MANAGED_DB":
-                                    Status("Preparing dedicated local database storage…"); break;
+                                    Phase("preparing dedicated local databases"); break;
                                 case "NF_DESKTOP:RUN_NATIVE":
-                                    Status("Installing/verifying local dependencies and starting services. First launch may take several minutes…"); break;
+                                    Phase("preparing native dependency setup"); break;
+                                case "NF_DESKTOP:PHASE_MYSQL":
+                                    Phase("provisioning private MySQL"); break;
+                                case "NF_DESKTOP:PHASE_POSTGRES":
+                                    Phase("provisioning private PostgreSQL"); break;
+                                case "NF_DESKTOP:PHASE_VERIFY_DEPS":
+                                    Phase("verifying locally prepared dependencies"); break;
+                                case "NF_DESKTOP:PHASE_PYTHON":
+                                    Phase("installing Python packages"); break;
+                                case "NF_DESKTOP:PHASE_BACKEND":
+                                    Phase("installing and building backend packages"); break;
+                                case "NF_DESKTOP:PHASE_FRONTEND":
+                                    Phase("installing and building frontend packages"); break;
+                                case "NF_DESKTOP:PHASE_RECEIPT":
+                                    Phase("recording verified prepared dependencies"); break;
+                                case "NF_DESKTOP:PHASE_SCHEMAS":
+                                    Phase("initializing local database schemas"); break;
+                                case "NF_DESKTOP:PHASE_SERVICES":
+                                    Phase("starting private application services"); break;
                             }
                         }
                         line.Clear();
@@ -430,7 +456,11 @@ public sealed class Lifecycle : IAsyncDisposable
     private async Task WaitForOwnFrontendAsync(CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(20));
+        // The initial managed dependency builds may take longer on modest
+        // machines. Keep a bounded deadline and keep startup cancellable.
+        bool managed = !string.IsNullOrEmpty(projectRoot) &&
+            string.Equals(Path.GetFullPath(projectRoot), Environment.GetEnvironmentVariable("NF_MANAGED_WORKSPACE"), StringComparison.OrdinalIgnoreCase);
+        timeout.CancelAfter(TimeSpan.FromMinutes(managed ? 45 : 20));
         using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
         try
@@ -453,7 +483,8 @@ public sealed class Lifecycle : IAsyncDisposable
                         throw new InvalidOperationException("Npcap 1.90+ is required on Windows. Install or review the official licensed driver at npcap.com; its running service, API and a native TShark interface must be available to the current account. NetFusion does not elevate, change driver policy or start capture.");
                     if (tsharkFailed)
                         throw new InvalidOperationException("TShark is required for offline evidence decoding. Install a supported patched stable decoder (4.6.11+ in the 4.6 series, or 5.0.1+ in the 5.0 series) from wireshark.org and configure TSHARK_PATH in .env.native.");
-                    throw new InvalidOperationException("Native startup stopped. Check Node.js 24, Python 3.12, dedicated databases, internet access for first-time dependencies and the workspace runtime logs.");
+                    throw new InvalidOperationException("Native startup stopped while " + startupPhase +
+                        ". If setup was interrupted or the laptop slept, click Start NetFusion to retry. Keep the device awake and online for first-time packages. Existing local data is preserved. Review any available workspace runtime logs.");
                 }
                 var current = Listeners().Where(x => Ports.Contains(x.Port)).ToArray();
                 if (current.Any(x => !x.LoopbackV4 || !Native.Owns(job!, x.Pid)))
@@ -510,7 +541,7 @@ public sealed class Lifecycle : IAsyncDisposable
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InvalidOperationException("Native startup timed out. Desktop-owned services will stop; local data is preserved.");
+            throw new InvalidOperationException("Native startup timed out while " + startupPhase + ". Desktop-owned services will stop; local data is preserved. Click Start NetFusion to retry while the laptop is awake.");
         }
     }
 

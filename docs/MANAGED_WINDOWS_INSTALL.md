@@ -99,3 +99,24 @@ collision, app shutdown with no lingering owned listeners, uninstall and
 reinstall preservation, and isolated authorized Npcap capture/analysis regression.
 Cross-target compilation and unit tests do not prove that all Windows vendors'
 runtime dependencies, database initialization or GUI behavior work end to end.
+
+### Interrupted first launch and runtime integrity repair
+
+Keep the laptop awake and connected for the initial package preparation and
+application build. Downloaded vendor archives are verified on every launch. If
+an app-private extracted runtime tree changed, NetFusion verifies the cached
+archive, stages a complete newly verified extraction, and quarantines the old
+tree before using the replacement. This is a full repair, not an exception to
+integrity checking; a redirected directory or unsafe archive is refused.
+Workspace configuration, databases and evidence are never part of runtime
+quarantine. A correct cached archive is not downloaded again. Older managed
+workspaces run their original bundled engine: if that engine writes bytecode
+into the private runtime, a later start may need to repair the runtime again.
+Select **No** at the upgrade choice to start the new engine in its own separate
+workspace; the previous workspace remains preserved and is not migrated.
+
+The startup status shows the current fixed stage (database preparation, Python
+packages, backend/frontend package builds, receipt, schemas or services).
+If the first launch is interrupted, click **Start NetFusion** to retry. The
+managed startup deadline is 45 minutes; you can cancel at any time. No raw
+installer output, secrets or connection strings are copied into status messages.

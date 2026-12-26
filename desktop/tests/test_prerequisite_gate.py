@@ -93,6 +93,22 @@ class PrerequisitePolicyTests(unittest.TestCase):
                     self.assertEqual(args[1:3], ["-I", "-B"], "Isolated Python ignores PYTHONDONTWRITEBYTECODE; -B is required")
                     self.assertEqual(api.call_args.kwargs["timeout"], 10)
 
+    def test_isolated_python_bytecode_is_disabled(self):
+        # An actual isolated interpreter ignores the environment variable.
+        # Confirm the production flag combination prevents writes into a
+        # private runtime-like library tree (no native driver is invoked).
+        with tempfile.TemporaryDirectory(prefix="netfusion-bytecode-fixture-") as tmp:
+            base = Path(tmp)
+            (base / "nf_runtime_fixture.py").write_text("VALUE = 42\n", encoding="ascii")
+            command = [sys.executable, "-I", "-B", "-c",
+                       "import sys; sys.path.insert(0, sys.argv[1]); import nf_runtime_fixture; assert nf_runtime_fixture.VALUE == 42",
+                       str(base)]
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="0")
+            result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((base / "__pycache__").exists())
+
     def test_native_subprocesses_never_inherit_desktop_control_stdin(self):
         native = SOURCE.with_name("start_native.py")
         for path in (SOURCE, native):

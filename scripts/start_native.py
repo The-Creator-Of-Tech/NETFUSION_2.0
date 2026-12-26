@@ -6,6 +6,10 @@ ROOT = Path(__file__).resolve().parent.parent
 FRONT, BACK = ROOT / "frontend", ROOT / "backend"
 RUNTIME = ROOT / "runtime"
 RUNTIME.mkdir(exist_ok=True)
+def phase(name):
+    # The desktop consumes a fixed allowlist of phase markers, never arbitrary
+    # installer output, connection strings, package commands or credentials.
+    print("NF_DESKTOP:PHASE_" + name, flush=True)
 def read_env(path):
     return dict(x.split("=",1) for x in path.read_text(encoding="utf-8-sig").splitlines() if x.strip() and not x.lstrip().startswith("#") and "=" in x)
 def cmd(name):
@@ -76,27 +80,33 @@ def prisma(workspace, schema_args, env):
         raise RuntimeError("Prepared Prisma CLI missing. Reopen NetFusion to repair dependencies.")
     run([node, executable, *schema_args], workspace, env)
 
+phase("VERIFY_DEPS")
 prepared = managed and helper["valid_receipt"](ROOT, receipt, runtime_version)
 if not prepared:
     receipt.unlink(missing_ok=True)
     print("Preparing verified local application dependencies and builds.", flush=True)
     if managed and venv.exists():
         venv.rename(RUNTIME / ("venv-rejected-" + uuid.uuid4().hex))
+    phase("PYTHON")
     if not py.exists(): run([sys.executable, "-B", "-m", "venv", venv], ROOT, build_be)
     run([py, "-B", "-m", "pip", "install", "-r", "requirements.txt", "-c", "requirements.lock.txt"], BACK, build_be)
+    phase("BACKEND")
     run([npm,"ci","--no-audit","--no-fund"],BACK,build_be)
     prisma(BACK, ["generate","--schema","prisma/schema.prisma"],build_be)
     prisma(BACK, ["generate","--schema","schema.sqlite.backup.prisma"],build_be)
     run([npm,"run","build"],BACK,build_be)
+    phase("FRONTEND")
     run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
     prisma(FRONT, ["generate"],build_fe)
     run([npm,"run","build"],FRONT,build_fe)
     if managed:
+        phase("RECEIPT")
         helper["write_receipt"](ROOT, receipt, runtime_version)
 else:
     print("Verified prepared application dependencies; offline restart without rebuilding.", flush=True)
 
 # Only prepared local schema/provisioning CLIs receive actual app credentials.
+phase("SCHEMAS")
 prisma(BACK, ["db","push","--schema","prisma/schema.prisma","--skip-generate"],be)
 prisma(BACK, ["db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],be)
 run([node,"dist/pilot-provision.js"],BACK,be)
@@ -110,6 +120,7 @@ def spawn(name,args,cwd,env):
     p=subprocess.Popen([str(x) for x in args],cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT)
     procs.append(p); return p
 try:
+    phase("SERVICES")
     gateway=spawn("gateway",[node,"dist/index.js"],BACK,be); wait_port(gateway,4000)
     backend=spawn("backend",[py,"-B","-m","uvicorn","main:app","--host","127.0.0.1","--port","8000","--workers","1"],BACK,be); wait_port(backend,8000)
     frontend=spawn("frontend",[node,str(FRONT/"node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",str(port)],FRONT,fe); wait_port(frontend,port)

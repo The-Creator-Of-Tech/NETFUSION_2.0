@@ -301,7 +301,9 @@ def managed_databases(root):
     base.mkdir(exist_ok=True)
     mysql_proc = pg_proc = None
     try:
+        print("NF_DESKTOP:PHASE_MYSQL", flush=True)
         mysql_proc = establish_mysql(mysql, base, myapp, myroot)
+        print("NF_DESKTOP:PHASE_POSTGRES", flush=True)
         pg_proc = establish_pg(pg, base, pgapp, pgadmin)
         yield
     finally:
