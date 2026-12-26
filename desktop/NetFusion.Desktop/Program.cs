@@ -13,6 +13,8 @@ internal static class Program
 #if DESKTOP_SMOKE
         if (args.Length == 3 && args[0] == "--frontend-payload-smoke" && Path.IsPathFullyQualified(args[1]) && Path.IsPathFullyQualified(args[2]))
             return ManagedSetup.PrebuiltFrontendSmokeAsync(args[1],args[2]).GetAwaiter().GetResult() ? 0 : 1;
+        if (args.Length == 2 && args[0] == "--managed-db-smoke" && Path.IsPathFullyQualified(args[1]))
+            return ManagedSetup.ManagedDatabaseVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
         if (args.Length == 2 && args[0] == "--postgres-profile-smoke" && Path.IsPathFullyQualified(args[1]))
             return ManagedSetup.PostgresProfileVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
         if (args.Length == 3 && args[0] == "--native-start-smoke" &&

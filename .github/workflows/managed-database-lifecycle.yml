@@ -1,0 +1,66 @@
+name: NetFusion actual managed database lifecycle
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-managed-db:
+    # Exact production pinned MySQL and EDB archives; separate from the
+    # Npcap-dependent Windows desktop gate and service-only fixture databases.
+    runs-on: windows-2022
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build test-only executable with production vendor and Job code
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-managed-db-publish'
+          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -p:NuGetAudit=true '-warnaserror:NU1901,NU1902,NU1903,NU1904' -o $smoke
+          if ($LASTEXITCODE -ne 0) { throw "Smoke build failed: $LASTEXITCODE" }
+      - name: Real verified managed MySQL and EDB cold start, authenticated SQL, repeat and preservation
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required.' }
+          $root = Join-Path $env:RUNNER_TEMP ('netfusion-managed-db-' + [Guid]::NewGuid().ToString('N'))
+          $exe = Join-Path $env:RUNNER_TEMP 'netfusion-managed-db-publish\NetFusion.Desktop.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList @('--managed-db-smoke', ('"' + $root + '"')) -PassThru -WindowStyle Hidden
+          if (-not $process.WaitForExit(2700000)) { $process.Kill(); throw 'Hosted managed database acceptance timed out.' }
+          # Never print raw vendor logs, generated passwords, proof state or
+          # arbitrary error text. Only fixed result markers and timing values.
+          if ($process.ExitCode -ne 0) {
+            foreach ($phase in @('cold','repeat')) {
+              $path = Join-Path $root ($phase + '.json')
+              if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                if ($proof.status -eq 'FAIL' -and $proof.step -in @('preflight','new-configuration','retained-configuration','cold-sql','repeat-sql','shutdown','integrity')) {
+                  Write-Host "Managed database fixture halted at $phase / $($proof.step)."
+                }
+              }
+            }
+            throw "Managed database vendor lifecycle verification failed: $($process.ExitCode)."
+          }
+          foreach ($phase in @('cold','repeat')) {
+            $path = Join-Path $root ($phase + '.json')
+            $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            if ($proof.status -ne 'PASS' -or $proof.phase -ne $phase -or $proof.app_queries_verified -ne $true -or $proof.ports_closed -ne $true -or
+                $proof.ready_seconds -isnot [ValueType] -or $proof.stop_seconds -isnot [ValueType]) { throw 'Invalid managed database acceptance proof.' }
+            Write-Host "PASS: actual managed $phase authenticated app SQL and graceful shutdown. Ready: $($proof.ready_seconds)s, stop: $($proof.stop_seconds)s (hosted fixture only)."
+          }
+          Write-Host 'PASS: exact vendor archive/tree verification before cold, repeat and after stop; same private database rows and configuration preserved across separate owned processes.'

@@ -442,6 +442,59 @@ internal static class ManagedSetup
 #if DESKTOP_SMOKE
     // Test-only entry point in the separately compiled CI executable; the
     // shipping desktop does not expose a runtime download/extraction override.
+    private static async Task<(string Target, string Bin)> PrepareVerifiedVendorSmokePackageAsync(string root, Package p, CancellationToken token)
+    {
+        string archive = Path.Combine(root, p.Key + ".zip");
+        string target = Path.Combine(root, RuntimeDirectoryName(p));
+        var progress = new QuietProgress();
+        await Download(archive, p, progress, token);
+        await PrepareVerifiedTreeAsync(archive, p, target, progress, token);
+        if (!PrivateTreeMatches(target, p, token))
+            throw new InvalidDataException("Verified vendor runtime integrity mismatch.");
+        await VerifyArchive(archive, p, token);
+        return (target, Path.GetDirectoryName(Path.Combine(target, p.RelativeExecutable))!);
+    }
+
+    internal static async Task<bool> ManagedDatabaseVendorSmokeAsync(string root)
+    {
+        // Test binary only, disposable hosted Windows runner only. Never use
+        // the desktop's production Home, a user workspace or an existing DB.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" || !OperatingSystem.IsWindows()) return false;
+        string? runner = Environment.GetEnvironmentVariable("RUNNER_TEMP");
+        string? checkout = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE");
+        string? pythonDir = Environment.GetEnvironmentVariable("pythonLocation");
+        if (runner is null || checkout is null || pythonDir is null || !Path.IsPathFullyQualified(runner) ||
+            !Path.IsPathFullyQualified(checkout) || !Path.IsPathFullyQualified(pythonDir)) return false;
+        root = Path.GetFullPath(root);
+        if (!string.Equals(Path.GetDirectoryName(root), Path.TrimEndingDirectorySeparator(Path.GetFullPath(runner)), StringComparison.OrdinalIgnoreCase) ||
+            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(root), @"^netfusion-managed-db-[a-f0-9]{32}$") ||
+            Directory.Exists(root) || File.Exists(root)) return false;
+        string python = Path.Combine(pythonDir, "python.exe");
+        string script = Path.Combine(checkout, "desktop", "tests", "managed-db-vendor-smoke.py");
+        if (!File.Exists(python) || !File.Exists(script)) return false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(40));
+        var token = timeout.Token;
+        PrivateDirectory(root);
+        Package mysql = Packages.Single(p => p.Key.StartsWith("mysql-", StringComparison.Ordinal));
+        Package pg = Packages.Single(p => p.Profile == PostgresProfile);
+        var my = await PrepareVerifiedVendorSmokePackageAsync(root, mysql, token);
+        var post = await PrepareVerifiedVendorSmokePackageAsync(root, pg, token);
+        // Use separate job-owned Python processes at cold start and restart.
+        // Reverify the exact same archives and extracted runtime trees in
+        // between, like ordinary native restart. No driver or capture needed.
+        foreach (string phase in new[] { "cold", "repeat" })
+        {
+            if (!await Lifecycle.HostedManagedDbSmokeAsync(python, script, root, my.Bin, post.Bin, phase, token)) return false;
+            foreach (var pair in new[] {(Package:mysql, Target:my.Target), (Package:pg, Target:post.Target)})
+            {
+                if (!PrivateTreeMatches(pair.Target, pair.Package, token)) return false;
+                await VerifyArchive(Path.Combine(root, pair.Package.Key + ".zip"), pair.Package, token);
+            }
+        }
+        return !Directory.GetDirectories(root, "*.rejected-*").Any();
+    }
+
     internal static async Task<bool> PostgresProfileVendorSmokeAsync(string root)
     {
         root = Path.GetFullPath(root);
@@ -451,15 +504,9 @@ internal static class ManagedSetup
         var token = timeout.Token;
         PrivateDirectory(root);
         Package p = Packages.Single(x => x.Profile == PostgresProfile);
-        string archive = Path.Combine(root, p.Key + ".zip");
-        string target = Path.Combine(root, RuntimeDirectoryName(p));
-        var progress = new QuietProgress();
-        await Download(archive, p, progress, token);
-        await PrepareVerifiedTreeAsync(archive, p, target, progress, token);
-        // Test the complete vendor package—not just a synthetic ZIP—and verify
-        // the same prepared extracted runtime tree again before running SQL.
-        if (!PrivateTreeMatches(target, p, token)) return false;
-        await VerifyArchive(archive, p, token);
+        // Reuse the same pinned download/extraction/verification path as the
+        // separate managed MySQL/PostgreSQL lifecycle acceptance.
+        await PrepareVerifiedVendorSmokePackageAsync(root, p, token);
         return !Directory.GetDirectories(root, "*.rejected-*").Any();
     }
 #endif

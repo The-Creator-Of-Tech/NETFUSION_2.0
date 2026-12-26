@@ -164,6 +164,44 @@ public sealed class Lifecycle : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
     }
 
+#if DESKTOP_SMOKE
+    internal static async Task<bool> HostedManagedDbSmokeAsync(string python, string script, string root,
+        string mysql, string pg, string phase, CancellationToken token)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" || !OperatingSystem.IsWindows() ||
+            (phase != "cold" && phase != "repeat")) return false;
+        // Exact production kill-on-close Job and private START handshake. No
+        // database child starts before ownership. This entry is absent from
+        // the released desktop build and only used by the fixed hosted fixture.
+        using var smokeJob = Native.NewJob();
+        var info = new ProcessStartInfo { FileName = python, WorkingDirectory = root, UseShellExecute = false,
+            CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
+            RedirectStandardError = true, StandardInputEncoding = new UTF8Encoding(false) };
+        foreach (string value in new[] { "-I", "-B", script, root, phase }) info.ArgumentList.Add(value);
+        info.Environment["NF_MANAGED_MYSQL"] = mysql;
+        info.Environment["NF_MANAGED_POSTGRES"] = pg;
+        info.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        info.Environment["NO_PROXY"] = "localhost,127.0.0.1";
+        info.Environment["PATH"] = string.Join(Path.PathSeparator, new[] { mysql, pg,
+            Environment.GetFolderPath(Environment.SpecialFolder.System), Environment.GetFolderPath(Environment.SpecialFolder.Windows) });
+        using var child = Process.Start(info) ?? throw new InvalidOperationException("Hosted fixture process could not start.");
+        if (!Native.AssignProcessToJobObject(smokeJob, child.Handle))
+        {
+            if (!child.HasExited) child.Kill(); // handshake was never sent
+            return false;
+        }
+        var stdout = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
+        var stderr = child.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
+        await child.StandardInput.WriteLineAsync("START").ConfigureAwait(false);
+        await child.StandardInput.FlushAsync().ConfigureAwait(false);
+        child.StandardInput.Close();
+        await child.WaitForExitAsync(token).ConfigureAwait(false);
+        await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        return child.ExitCode == 0;
+    }
+#endif
+
     private async Task CleanupAsync()
     {
         isRunning = false;
