@@ -365,7 +365,16 @@ def persisted_state(workspace):
 def checkpoint_db_operations(db, mark):
     # Wrap only fixture invocation boundaries; each real production helper
     # still receives exactly the same arguments and runs normally.
-    helper = db["managed_databases"].__globals__
+    # @contextmanager returns a contextlib wrapper; its own globals are
+    # contextlib's, not the runpy-loaded production helper. Unwrap once,
+    # then require the exact callable identities before instrumenting them.
+    managed = db.get("managed_databases")
+    helper = getattr(getattr(managed, "__wrapped__", None), "__globals__", None)
+    names = ("managed_databases", "establish_mysql", "establish_pg", "quiet",
+             "wait_owned", "wait_authenticated", "mysql_admin", "pg_admin")
+    require(isinstance(helper, dict) and
+            all(callable(db.get(name)) and helper.get(name) is db.get(name) for name in names),
+            "Managed database checkpoint helper identity refused")
     def wrapped(name, stage):
         original = helper[name]
         def call(*args, **kwargs):
