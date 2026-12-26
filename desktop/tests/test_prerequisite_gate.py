@@ -90,6 +90,7 @@ class PrerequisitePolicyTests(unittest.TestCase):
                             tshark.assert_not_called()
                     args = api.call_args.args[0]
                     self.assertEqual(args[-1], "--npcap-api-check")
+                    self.assertEqual(args[1:3], ["-I", "-B"], "Isolated Python ignores PYTHONDONTWRITEBYTECODE; -B is required")
                     self.assertEqual(api.call_args.kwargs["timeout"], 10)
 
     def test_native_subprocesses_never_inherit_desktop_control_stdin(self):

@@ -201,29 +201,9 @@ internal static class ManagedSetup
             string archive = Path.Combine(cache, p.Key + (p.Tar ? ".tar.gz" : ".zip"));
             string target = Path.Combine(runtimes, p.Key + "-" + p.Sha256[..12]);
             await Download(archive, p, progress, token);
-            // Every launch verifies cached archive. Do not execute unpacked code from a prior cache until verified.
-            // A preexisting extracted tree is checked against its immutable archive by SHA256 manifest below.
-            if (!Directory.Exists(target))
-            {
-                progress.Report("Verifying and unpacking " + p.Name + "…");
-                string stage = Path.Combine(runtimes, ".stage-" + Guid.NewGuid().ToString("N"));
-                PrivateDirectory(stage);
-                try
-                {
-                    await Task.Run(() => Extract(archive, stage, p.Tar, token), token);
-                    if (!File.Exists(Path.Combine(stage, p.RelativeExecutable)))
-                        throw new InvalidDataException("Runtime archive is incomplete.");
-                    await Task.Run(() => File.WriteAllText(Path.Combine(stage, ".runtime-integrity"), TreeDigest(stage, token)), token);
-                    token.ThrowIfCancellationRequested();
-                    Directory.Move(stage, target);
-                }
-                finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
-            }
-            if (!File.Exists(Path.Combine(target, ".runtime-integrity")) || (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidOperationException("Private runtime integrity marker missing. No executable was launched.");
-            var installed = await Task.Run(() => TreeDigest(target, token), token);
-            if (!string.Equals(File.ReadAllText(Path.Combine(target, ".runtime-integrity")), installed, StringComparison.Ordinal))
-                throw new InvalidOperationException("Private runtime files changed. Repair the managed runtime before continuing.");
+            // Repair only the app-owned, versioned runtime tree. Download has
+            // verified the vendor archive (cached unless actually corrupt).
+            await PrepareVerifiedTreeAsync(archive, p, target, progress, token);
             string exe = Path.Combine(target, p.RelativeExecutable);
             if (!File.Exists(exe)) throw new InvalidOperationException("Private runtime executable missing.");
             string folder = Path.GetDirectoryName(exe)!;
@@ -238,6 +218,98 @@ internal static class ManagedSetup
         Environment.SetEnvironmentVariable("PYTHONDONTWRITEBYTECODE", "1");
     }
 
+    private static bool PrivateTreeMatches(string target, Package p, CancellationToken token)
+    {
+        var info = new DirectoryInfo(target);
+        if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+        string marker = Path.Combine(target, ".runtime-integrity");
+        var markerInfo = new FileInfo(marker);
+        if (!markerInfo.Exists || markerInfo.Length != 64 ||
+            (markerInfo.Attributes & FileAttributes.ReparsePoint) != 0 ||
+            !File.Exists(Path.Combine(target, p.RelativeExecutable))) return false;
+        string expected = File.ReadAllText(marker);
+        return ValidHash(expected) && string.Equals(expected, TreeDigest(target, token), StringComparison.Ordinal);
+    }
+
+    // Never repair by deleting unexpected individual files or blessing a changed
+    // digest. Extract every byte from the verified immutable vendor archive and
+    // quarantine an existing ordinary directory only after staging succeeds.
+    private static async Task PrepareVerifiedTreeAsync(string archive, Package p, string target, IProgress<string> progress, CancellationToken token)
+    {
+        bool existing = Directory.Exists(target);
+        // Do not rename or traverse redirects. In particular a workspace or
+        // another package might sit behind a reparse point.
+        if (existing && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Private runtime directory is redirected; no files were changed.");
+        if (existing && await Task.Run(() => PrivateTreeMatches(target, p, token), token))
+            return;
+        progress.Report(existing ? "Repairing " + p.Name + " from its verified archive…" : "Verifying and unpacking " + p.Name + "…");
+        // Keep an explicit integrity check here too, so this routine cannot be
+        // accidentally called directly on an unverified cached archive.
+        await VerifyArchive(archive, p, token);
+        string stage = Path.Combine(Path.GetDirectoryName(target)!, ".stage-" + Guid.NewGuid().ToString("N"));
+        PrivateDirectory(stage);
+        try
+        {
+            await Task.Run(() => Extract(archive, stage, p.Tar, token), token);
+            if (!File.Exists(Path.Combine(stage, p.RelativeExecutable)))
+                throw new InvalidDataException("Runtime archive is incomplete.");
+            await Task.Run(() => File.WriteAllText(Path.Combine(stage, ".runtime-integrity"), TreeDigest(stage, token)), token);
+            if (!await Task.Run(() => PrivateTreeMatches(stage, p, token), token))
+                throw new InvalidDataException("Staged runtime failed integrity verification.");
+            token.ThrowIfCancellationRequested();
+            if (existing)
+            {
+                if ((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("Private runtime directory became redirected; no executable was launched.");
+                Directory.Move(target, target + ".rejected-" + Guid.NewGuid().ToString("N"));
+            }
+            Directory.Move(stage, target);
+        }
+        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    private sealed class QuietProgress : IProgress<string> { public void Report(string _) { } }
+    private static bool SelfTestRuntimeRepair()
+    {
+        string parent = Path.Combine(Path.GetTempPath(), "netfusion-runtime-test-" + Guid.NewGuid().ToString("N"));
+        PrivateDirectory(parent);
+        try
+        {
+            string archive = Path.Combine(parent, "fixture.zip"), target = Path.Combine(parent, "runtime");
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            using (var writer = new StreamWriter(zip.CreateEntry("vendor/tool.exe").Open()))
+                writer.Write("synthetic fixture");
+            var package = new Package("fixture", "synthetic runtime", "https://nodejs.org/fixture.zip",
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive))), @"vendor\tool.exe");
+            var progress = new QuietProgress();
+            void prepare() => PrepareVerifiedTreeAsync(archive, package, target, progress, CancellationToken.None).GetAwaiter().GetResult();
+            prepare();
+            string tool = Path.Combine(target, package.RelativeExecutable);
+            if (File.ReadAllText(tool) != "synthetic fixture" || !PrivateTreeMatches(target, package, CancellationToken.None)) return false;
+            // Real first-run regression: a newly created Python bytecode file is
+            // unexpected even if all original package bytes are unchanged.
+            string bytecode = Path.Combine(target, "vendor", "Lib", "__pycache__", "fixture.pyc");
+            Directory.CreateDirectory(Path.GetDirectoryName(bytecode)!);
+            File.WriteAllText(bytecode, "unexpected");
+            prepare();
+            var quarantines = Directory.GetDirectories(parent, "runtime.rejected-*");
+            if (File.Exists(bytecode) || quarantines.Length != 1 ||
+                !File.Exists(Path.Combine(quarantines[0], "vendor", "Lib", "__pycache__", "fixture.pyc")) ||
+                File.ReadAllText(tool) != "synthetic fixture") return false;
+            // Subsequent unchanged launches have nothing to repair.
+            prepare();
+            if (Directory.GetDirectories(parent, "runtime.rejected-*").Length != 1) return false;
+            File.WriteAllText(tool, "tampered fixture");
+            File.AppendAllText(archive, "tampered archive");
+            try { prepare(); return false; } catch (InvalidOperationException) { }
+            // An invalid archive was refused before any quarantine/replacement.
+            return File.ReadAllText(tool) == "tampered fixture" &&
+                   Directory.GetDirectories(parent, "runtime.rejected-*").Length == 1;
+        }
+        finally { Directory.Delete(parent, true); }
+    }
+
     internal static bool SelfTest()
     {
         try
@@ -250,7 +322,7 @@ internal static class ManagedSetup
                 try { EntryPath(stage, bad); return false; } catch (InvalidDataException) { }
             }
             if (!Packages.All(p => ValidHash(p.Sha256) && ApprovedRedirect(new Uri(p.Url)))) return false;
-            return !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
+            return SelfTestRuntimeRepair() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
                    !ApprovedRedirect(new Uri("https://nodejs.org.example.org/file")) &&
                    !ApprovedRedirect(new Uri("https://other.example.org/file"));
         }

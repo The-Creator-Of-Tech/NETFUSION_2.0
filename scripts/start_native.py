@@ -28,7 +28,7 @@ def wait_port(proc, port, timeout=120):
     raise RuntimeError(f"Service not ready: port {port}; inspect runtime logs")
 
 if not (ROOT/".env").exists():
-    run([sys.executable,ROOT/"scripts/setup.py"],ROOT,os.environ.copy())
+    run([sys.executable,"-B",ROOT/"scripts/setup.py"],ROOT,os.environ.copy())
 if not (ROOT/".env.native").exists():
     raise SystemExit("Copy .env.native.example to .env.native; configure dedicated local MySQL and PostgreSQL DSNs first.")
 cfg = read_env(ROOT/".env")
