@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../NetFusion.Desktop/Lifecycle.cs" Link="ProductionLifecycle.cs" />
+    <Compile Include="../../NetFusion.Desktop/WorkspaceInitializer.cs" Link="ProductionWorkspaceInitializer.cs" />
+  </ItemGroup>
+</Project>

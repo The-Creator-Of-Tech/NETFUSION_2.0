@@ -1,0 +1,58 @@
+# NetFusion 2.0 Desktop for Windows
+
+This is the dedicated Windows x64 desktop application for the **NetFusion 2.0** private investigation workspace. It uses a native WinForms window and the Microsoft WebView2 Evergreen runtime to display the existing local investigation interface. The desktop shell does not replace the collector, databases, authentication, evidence verification or analysis tools. It does not host a public website or create a cloud service.
+
+## Download and install
+
+1. Open a successful **NetFusion Windows desktop release gate** run in this repository's [Actions](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/actions/workflows/desktop.yml). Download the `netfusion2-desktop-windows-x64` artifact ZIP. Extract that outer ZIP.
+2. Verify the distributed executable against `SHA256SUMS.txt`:
+
+   ```powershell
+   Get-FileHash .\NetFusion-2.0-Desktop-Setup-x64.exe -Algorithm SHA256
+   ```
+
+   Compare its full 64-character hash with the corresponding line. This verifies the file against the CI artifact's recorded digest, not an independent publisher signature.
+3. Close any previous NetFusion desktop window, then run `NetFusion-2.0-Desktop-Setup-x64.exe`. It is a per-user installer, creating a Start menu shortcut and optionally a desktop shortcut; administrator privileges are not requested. The build is **unsigned**. Windows may display an unknown-publisher warning. Do not disable SmartScreen or run an untrusted copy.
+4. Open **NetFusion 2.0 Desktop** from Start. Windows 11 normally ships the required WebView2 runtime. If it is unavailable, install the Evergreen runtime directly from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/#download-section). The self-contained application includes its .NET 10 runtime, not Microsoft's shared WebView2 runtime.
+
+Alternative: extract `NetFusion-2.0-Desktop-Portable-x64.zip` into a new folder and start `NetFusion.Desktop.exe`. Keep all DLLs and resources beside it; this is not a single-file executable.
+
+## Choose a workspace and service setup
+
+**No Docker is required** for the native mode. The desktop shell still needs the existing NetFusion local services. Only one private authorized workspace is supported at a time. Neither the setup executable nor portable archive installs database servers or modifies user databases.
+
+### Fresh native workspace
+
+1. The install directory is for the program only; default `%LOCALAPPDATA%\Programs\NetFusion 2.0 Desktop`. It contains `resources\NetFusion-2.0-Workspace.zip`, a clean archive of tracked source at `resources\Source-Revision.txt`. Start menu also includes **NetFusion 2.0 clean workspace archive**. Check its hash against `resources\Workspace-SHA256.txt`.
+2. In the desktop application, use **Initialize clean workspace** to create a new writable workspace from the bundled archive and verify its recorded checksum. Alternatively, manually extract into a **new** writable folder, for example `%USERPROFILE%\Documents\NetFusion-2.0-pilot`. The archive has a single outer `NetFusion-2.0` folder. Select the nested folder containing `frontend`, `backend`, and `scripts`. Do not extract over your existing project or inside the program install folder.
+3. Install Node.js 24, Python 3.12 (install the Python launcher or add the interpreter to PATH), MySQL 8.4 and PostgreSQL 16 using their official sources. Start both databases on loopback. Create separate fresh databases, `netfusion2_frontend` and `netfusion2_backend`, and give dedicated non-administrator application accounts the permissions needed for their own schema. Do not reuse existing NetFusion databases.
+4. Copy `.env.native.example` to `.env.native` within the chosen workspace. Fill the two local connection URLs, URL-encoding special characters in credentials. Keep `.env.native` and the generated `.env` private; never paste or commit them. Optional packet features need Wireshark/TShark and Nmap installed separately under their applicable licenses.
+5. Use the desktop window to start the configured workspace. Startup prepares/builds the existing Node and Python services, so allow time and internet access for package installation or checks, especially on a fresh workspace. Once services are running, retained-evidence analysis needs no external AI provider; optional cloud providers are not part of the desktop pilot. On success the app opens the local login inside its own window. For generated owner credentials open the local ignored `.env` yourself; do not share them.
+
+### Existing configured workspace
+
+Select a trusted, writable NetFusion 2.0 desktop-compatible source checkout containing the same desktop startup script and its private `.env.native`. Update an existing checkout only after backing up its local environment, evidence and databases. Never copy the program archive over an existing checkout.
+
+The desktop app deliberately does **not adopt or attach to any already-running loopback service**: it cannot independently prove that the listener is the intended workspace. If a port collision is reported, identify and stop your own existing NetFusion service through its usual launcher first, or continue using it separately in the existing browser. The desktop application never intentionally stops someone else's database, Docker stack or unrelated process.
+
+## Data, safety and removal
+
+- Local authentication remains required. Findings and source references are still evidence-backed observations, not proof of compromise. Use only your authorized captures and telemetry.
+- The dedicated window restricts navigation to the configured loopback application origin. Network scanning/capture prerequisites and the existing project's operational limitations remain.
+- Closing the desktop window stops only services started and owned by that desktop instance; it does not delete databases, captures or evidence. A separate already-running stack must be managed with its own launcher.
+- Uninstall **NetFusion 2.0 Desktop** using Windows Settings → Apps. The installer tracks and removes only its own installed program files and shortcuts. Your selected workspace, `.env`, database services/data, evidence, and per-user WebView2 profile are not intentionally deleted. Do not store case data in the app install folder. Back up the workspace before updates.
+- Do not expose local services publicly, disable browser/Windows protections, scan unauthorized targets, or supply production database credentials. Native Windows deployment remains a private pilot, not an enterprise SOC or Windows ACL/compliance certification.
+
+## Rebuild the installer from source
+
+A clean committed checkout on Windows x64 with the .NET 10 SDK, PowerShell 7, Git, and [Inno Setup 6](https://jrsoftware.org/isinfo.php) is required. Run:
+
+```powershell
+pwsh -File .\desktop\build-release.ps1 -OutputFolder .\desktop\dist
+```
+
+The output folder must be empty or nonexistent; the script deliberately never erases existing output. For a portable ZIP without Inno Setup, add `-NoInstaller`. The installer and portable ZIP contain the self-contained app, a clean tracked workspace archive, source revision, setup guide and checksum. Node/Python dependencies and databases are separate prerequisites, not bundled binaries.
+
+The Windows CI verifies a real WebView2 window against a fictional loopback fixture, production self-test, silent per-user installation and uninstallation, and digest checks; the test-only smoke executable is never distributed. The distinct Windows native-stack integration workflow verifies the real local NetFusion services. A successful suite is measured evidence for those controlled scenarios, not actual customer adoption, field detection efficacy, or a guarantee for every Windows machine.
+
+Reference documentation: [Microsoft WebView2 distribution](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core), [Windows Server 2022 runner tools](https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md), and [Inno Setup least-privilege mode](https://jrsoftware.org/inno-setup/documentation/topic_setup_privilegesrequired.htm).

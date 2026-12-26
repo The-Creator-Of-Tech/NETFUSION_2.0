@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>NetFusion.Desktop</AssemblyName>
+    <RootNamespace>NetFusion.Desktop</RootNamespace>
+    <Version>2.0.0</Version>
+    <Product>NetFusion 2.0 Desktop</Product>
+    <Company>NetFusion</Company>
+    <PublishTrimmed>false</PublishTrimmed>
+    <ApplicationIcon Condition="Exists('NetFusion.ico')">NetFusion.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DesktopSmoke)' == 'true'">
+    <DefineConstants>$(DefineConstants);DESKTOP_SMOKE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Official Microsoft stable SDK; Evergreen runtime remains OS-serviced. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+  </ItemGroup>
+</Project>

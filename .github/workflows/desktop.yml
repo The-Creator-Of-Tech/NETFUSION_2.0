@@ -1,0 +1,85 @@
+name: NetFusion Windows desktop release gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop-windows:
+    # Official Windows Server 2022 runner image includes Inno Setup 6 and x64 GUI.
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build actual per-user setup executable and portable ZIP
+        run: ./desktop/build-release.ps1
+      - name: Build separate test-only desktop smoke executable
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish'
+          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -p:NuGetAudit=true '-warnaserror:NU1901,NU1902,NU1903,NU1904' -o $smoke
+          if ($LASTEXITCODE -ne 0) { throw "Smoke publish failed: $LASTEXITCODE" }
+      - name: Ensure official Microsoft WebView2 Evergreen runtime on runner
+        run: |
+          $roots = @("${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application")
+          $runtime = @($roots | ForEach-Object {
+            Get-ChildItem -Path (Join-Path $_ '*\msedgewebview2.exe') -File -ErrorAction SilentlyContinue
+          })
+          if ($runtime.Count -eq 0) {
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrap
+            $signature = Get-AuthenticodeSignature -FilePath $bootstrap
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+              throw 'Official WebView2 bootstrapper signature verification failed.'
+            }
+            $p = Start-Process $bootstrap -ArgumentList '/silent /install' -PassThru
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'WebView2 installation timed out' }
+            if ($p.ExitCode -ne 0) { throw "WebView2 installer failed: $($p.ExitCode)" }
+          }
+      - name: Actual native app window against controlled fictional loopback fixture
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish\NetFusion.Desktop.exe'
+          $prod = Join-Path $PWD 'desktop\dist\publish\NetFusion.Desktop.exe'
+          ./desktop/tests/desktop-smoke.ps1 -ExePath $smoke -ProductionExePath $prod
+      - name: Independent native lifecycle ownership and fail-closed tests
+        run: |
+          dotnet run --project desktop/tests/LifecycleSmoke/LifecycleSmoke.csproj -- "$PWD" "$PWD/desktop/dist/publish/resources"
+          if ($LASTEXITCODE -ne 0) { throw "Lifecycle smoke failed: $LASTEXITCODE" }
+      - name: Actual silent installation, installed application test, uninstall and data preservation
+        run: ./desktop/verify-installer.ps1 -InstallerPath desktop/dist/NetFusion-2.0-Desktop-Setup-x64.exe
+      - name: Verify deliverable checksums
+        run: |
+          $root = Join-Path $PWD 'desktop\dist'
+          $lines = Get-Content (Join-Path $root 'SHA256SUMS.txt')
+          if ($lines.Length -ne 2) { throw 'Unexpected deliverable count' }
+          foreach ($line in $lines) {
+            $hash, $name = $line -split '\s+', 2
+            if ($name -notin @('NetFusion-2.0-Desktop-Setup-x64.exe','NetFusion-2.0-Desktop-Portable-x64.zip')) { throw 'Unexpected artifact name' }
+            if ((Get-FileHash -Algorithm SHA256 (Join-Path $root $name)).Hash.ToLowerInvariant() -ne $hash) { throw "Checksum mismatch: $name" }
+          }
+      - name: Preserve verified release candidate binaries and hashes
+        uses: actions/upload-artifact@v4
+        with:
+          name: netfusion2-desktop-windows-x64
+          path: |
+            desktop/dist/NetFusion-2.0-Desktop-Setup-x64.exe
+            desktop/dist/NetFusion-2.0-Desktop-Portable-x64.zip
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0

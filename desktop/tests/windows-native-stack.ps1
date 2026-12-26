@@ -1,0 +1,317 @@
+<#
+.SYNOPSIS
+  Exercise the actual isolated Windows Python/Node stack on a GitHub-hosted runner.
+.DESCRIPTION
+  This script creates NEW temporary MySQL and PostgreSQL clusters, using the
+  runner's installed binaries. It never starts, stops, or modifies the runner's
+  installed database services, never uses Docker, and never attaches to a
+  process already listening on one of the selected ports. It runs the real
+  local account/authorization smoke test and the independent raw telemetry
+  pivot oracle. All evidence and credentials are synthetic/disposable.
+  See https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md
+  and the MySQL 8.4 "Initializing the Data Directory" documentation.
+#>
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
+    $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+    throw 'This destructive-fixture-free acceptance script is confined to disposable GitHub-hosted Windows runners.'
+}
+
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$null = Set-Location -LiteralPath $repo
+foreach ($state in @('.env', '.env.native', 'runtime')) {
+    if (Test-Path -LiteralPath (Join-Path $repo $state)) {
+        throw "Refusing to use a non-fresh workspace ($state already exists)."
+    }
+}
+# Match the real launcher, keeping the database ports independent from the
+# runner's installed DB services (which we never touch).
+$mysqlPort = 33306
+$pgPort = 35432
+foreach ($port in @($mysqlPort, $pgPort, 3000, 4000, 8000)) {
+    if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
+        throw "Refusing to start test: required port $port already has a listener."
+    }
+}
+
+function Find-Binary([string]$name, [string[]]$candidates) {
+    $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
+    }
+    throw "Required runner binary missing: $name (consult the Windows2025 runner image manifest)."
+}
+function Invoke-Checked([string]$command, [string[]]$arguments) {
+    & $command @arguments
+    if ($LASTEXITCODE -ne 0) { throw "Required command failed: $([IO.Path]::GetFileName($command)), exit $LASTEXITCODE" }
+}
+function New-Password {
+    $value = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant()
+    Write-Host "::add-mask::$value"
+    return $value
+}
+function Spawn-Process([string]$exe, [string[]]$arguments, [string]$cwd) {
+    # ProcessStartInfo.ArgumentList preserves individual arguments without shell
+    # interpolation, including paths containing spaces. Read both streams
+    # asynchronously to avoid deadlocking a child during a long first build.
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $exe
+    $start.WorkingDirectory = $cwd
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($arg in $arguments) { $start.ArgumentList.Add($arg) }
+    $child = [Diagnostics.Process]::Start($start)
+    if ($null -eq $child) { throw 'Could not create owned subprocess.' }
+    return @{ Process = $child; Out = $child.StandardOutput.ReadToEndAsync(); Err = $child.StandardError.ReadToEndAsync() }
+}
+function Stop-Owned($child) {
+    if ($null -eq $child) { return }
+    try {
+        if (-not $child.Process.HasExited) {
+            # Only the process tree created by this script, never another
+            # instance of node/python/mysql nor a pre-existing service.
+            $child.Process.Kill($true)
+            if (-not $child.Process.WaitForExit(20000)) { throw 'Owned process did not exit.' }
+        }
+    } finally {
+        $child.Process.Dispose()
+    }
+}
+function Show-Redacted([string]$value) {
+    foreach ($secret in $script:allSecrets) { $value = $value.Replace($secret, '[REDACTED]') }
+    $value = $value -replace '(?i)(postgres(?:ql)?|mysql)://[^\s]+', '[DATABASE_URL REDACTED]'
+    $value = $value -replace '(?i)Bearer\s+[^\s,;"]+', 'Bearer [REDACTED]'
+    ($value -split '\r?\n' | Select-Object -Last 50) | Write-Host
+}
+function Show-FailureLogs {
+    foreach ($path in @('runtime/gateway.log', 'runtime/backend.log', 'runtime/frontend.log')) {
+        $full = Join-Path $repo $path
+        if (Test-Path -LiteralPath $full -PathType Leaf) {
+            Write-Host "Redacted diagnostics: $path"
+            Show-Redacted ((Get-Content -LiteralPath $full -Tail 80) -join "`n")
+        }
+    }
+}
+function Wait-Loopback([int]$port, [string]$label, $child = $null) {
+    $until = [DateTime]::UtcNow.AddSeconds(60)
+    while ([DateTime]::UtcNow -lt $until) {
+        if ($null -ne $child -and $child.Process.HasExited) { throw "$label exited before readiness." }
+        $tcp = [Net.Sockets.TcpClient]::new()
+        try {
+            $pending = $tcp.ConnectAsync([Net.IPAddress]::Loopback, $port)
+            if ($pending.Wait(500) -and $tcp.Connected) { return }
+        } catch { } finally { $tcp.Dispose() }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "$label did not accept loopback connections."
+}
+function Assert-LocalListeners([int]$port) {
+    $rows = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+    if ($rows.Count -eq 0 -or @($rows | Where-Object LocalAddress -NotIn @('127.0.0.1','::1')).Count -gt 0) {
+        throw "Port $port is not confined to loopback."
+    }
+}
+
+$mysqlD = Find-Binary 'mysqld.exe' @(
+    "$env:ProgramFiles\MySQL\MySQL Server 8.4\bin\mysqld.exe",
+    "C:\tools\mysql\bin\mysqld.exe"
+)
+$mysqlBin = Split-Path -Parent $mysqlD
+$mysql = Join-Path $mysqlBin 'mysql.exe'
+$mysqlAdmin = Join-Path $mysqlBin 'mysqladmin.exe'
+$pgBin = "$env:ProgramFiles\PostgreSQL\17\bin"
+if ($env:PGBIN) { $pgBin = $env:PGBIN }
+$initDb = Find-Binary 'initdb.exe' @((Join-Path $pgBin 'initdb.exe'))
+$pgCtl = Join-Path (Split-Path -Parent $initDb) 'pg_ctl.exe'
+$psql = Join-Path (Split-Path -Parent $initDb) 'psql.exe'
+$python = (Get-Command python.exe -CommandType Application).Source
+foreach ($tool in @($mysql, $mysqlAdmin, $psql, $pgCtl)) {
+    if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "DB utility missing: $([IO.Path]::GetFileName($tool))" }
+}
+Invoke-Checked $mysqlD @('--version')
+Invoke-Checked $psql @('--version')
+Invoke-Checked $python @('--version')
+Invoke-Checked 'node' @('--version')
+
+$tag = [Guid]::NewGuid().ToString('N').Substring(0,12)
+$fixture = Join-Path $env:RUNNER_TEMP "netfusion-native-$tag"
+if (Test-Path -LiteralPath $fixture) { throw 'Unexpected fixture collision.' }
+New-Item -ItemType Directory -Path $fixture | Out-Null
+# The PostgreSQL Windows utilities start a restricted token. Explicitly grant
+# this runner's own user SID access to ONLY this new disposable fixture.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+Invoke-Checked 'icacls.exe' @($fixture, '/grant', "*${identity}:(OI)(CI)F")
+$mysqlData = Join-Path $fixture 'mysql'
+$pgData = Join-Path $fixture 'postgres'
+$mysqlLog = Join-Path $fixture 'mysql.log'
+$pgLog = Join-Path $fixture 'postgres.log'
+$pgPwFile = Join-Path $fixture 'pg-initial-password.txt'
+$mysqlClient = Join-Path $fixture 'mysql-client.cnf'
+$mysqlPassword = New-Password
+$pgPassword = New-Password
+$mysqlRoot = New-Password
+$pgRoot = New-Password
+$script:allSecrets = @($mysqlPassword, $pgPassword, $mysqlRoot, $pgRoot)
+$mysqlChild = $null
+$appChild = $null
+$readyMarker = Join-Path $fixture 'desktop-native.ready'
+$pgStarted = $false
+$mysqlRootSet = $false
+
+try {
+    # New MySQL data directory only. No option files or installed instance
+    # defaults are read. Disable the separate X-protocol listener.
+    Invoke-Checked $mysqlD @('--no-defaults', '--initialize-insecure', "--basedir=$(Split-Path -Parent $mysqlBin)", "--datadir=$mysqlData", "--log-error=$mysqlLog")
+    $mysqlChild = Spawn-Process $mysqlD @('--no-defaults', "--basedir=$(Split-Path -Parent $mysqlBin)", "--datadir=$mysqlData", "--port=$mysqlPort", '--bind-address=127.0.0.1', '--mysqlx=OFF', "--log-error=$mysqlLog") $fixture
+    Wait-Loopback $mysqlPort 'Fresh MySQL fixture' $mysqlChild
+    Assert-LocalListeners $mysqlPort
+    # SQL and generated credentials pass over stdin, not process arguments.
+    $mysqlSql = @"
+ALTER USER 'root'@'localhost' IDENTIFIED BY '$mysqlRoot';
+CREATE DATABASE netfusion2_frontend CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'netfusion_ci_$tag'@'127.0.0.1' IDENTIFIED BY '$mysqlPassword';
+GRANT ALL PRIVILEGES ON netfusion2_frontend.* TO 'netfusion_ci_$tag'@'127.0.0.1';
+"@
+    $mysqlSql | & $mysql '--no-defaults' '--protocol=tcp' '--host=127.0.0.1' "--port=$mysqlPort" '--user=root' '--batch'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not provision the dedicated MySQL fixture.' }
+    $mysqlRootSet = $true
+    [IO.File]::WriteAllText($mysqlClient, "[client]`nuser=root`npassword=$mysqlRoot`nprotocol=tcp`nhost=127.0.0.1`nport=$mysqlPort`n", [Text.Encoding]::ASCII)
+
+    # New PostgreSQL directory, authenticated from first connection.
+    [IO.File]::WriteAllText($pgPwFile, "$pgRoot`n", [Text.Encoding]::ASCII)
+    Invoke-Checked $initDb @('-D', $pgData, '-U', 'postgres', '--auth=scram-sha-256', '--encoding=UTF8', '--locale=C', "--pwfile=$pgPwFile")
+    Remove-Item -LiteralPath $pgPwFile
+    # pg_ctl safely applies PostgreSQL's Windows restricted token.
+    Invoke-Checked $pgCtl @('-D', $pgData, '-l', $pgLog, '-o', "-h 127.0.0.1 -p $pgPort", '-w', '-t', '60', 'start')
+    $pgStarted = $true
+    Assert-LocalListeners $pgPort
+    $oldPgPassword = $env:PGPASSWORD
+    try {
+        $env:PGPASSWORD = $pgRoot
+        $pgSql = @"
+CREATE ROLE netfusion_ci_$tag LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '$pgPassword';
+CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
+"@
+        $pgSql | & $psql '-h' '127.0.0.1' '-p' "$pgPort" '-U' 'postgres' '-d' 'postgres' '-X' '-w' '-v' 'ON_ERROR_STOP=1' '-q'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not provision the dedicated PostgreSQL fixture.' }
+    } finally { $env:PGPASSWORD = $oldPgPassword }
+
+    # setup.py normally prints first-run login credentials; suppress its output
+    # and mask every generated secret before the app or diagnostics run.
+    & $python 'scripts/setup.py' *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Local owner configuration generation failed.' }
+    foreach ($line in Get-Content -LiteralPath (Join-Path $repo '.env')) {
+        if ($line -match '^[A-Z_]*(?:PASSWORD|SECRET|TOKEN|KEY)=([^\r\n]+)$') {
+            $secret = $Matches[1]
+            Write-Host "::add-mask::$secret"
+            $script:allSecrets += $secret
+        }
+    }
+    $native = @(
+        "NF_NATIVE_MYSQL_URL=mysql://netfusion_ci_${tag}:${mysqlPassword}@127.0.0.1:${mysqlPort}/netfusion2_frontend",
+        "NF_NATIVE_POSTGRES_URL=postgresql://netfusion_ci_${tag}:${pgPassword}@127.0.0.1:${pgPort}/netfusion2_backend?schema=public"
+    )
+    [IO.File]::WriteAllLines((Join-Path $repo '.env.native'), $native, [Text.Encoding]::ASCII)
+
+    # Build the actual app with the CI-only native integration entry point.
+    # The release installer is built separately WITHOUT DesktopSmoke. The
+    # hook exercises the same Windows job ownership, wrapper startup and
+    # health validation as the normal desktop UI, against this real workspace.
+    $desktopPublish = Join-Path $fixture 'desktop-smoke'
+    Invoke-Checked 'dotnet' @('publish', 'desktop/NetFusion.Desktop/NetFusion.Desktop.csproj',
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
+        '-p:DesktopSmoke=true', '-o', $desktopPublish)
+    $desktopExe = Join-Path $desktopPublish 'NetFusion.Desktop.exe'
+    if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
+        throw 'Windows native integration desktop executable missing.'
+    }
+    # First launch installs pinned dependencies, provisions the database and
+    # builds Next. Redirect streams so generated secrets are not printed.
+    $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(3)
+    try {
+        $ready = $false
+        $deadline = [DateTime]::UtcNow.AddMinutes(22)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($appChild.Process.HasExited) { throw "Desktop lifecycle exited before readiness: $($appChild.Process.ExitCode)" }
+            if (-not (Test-Path -LiteralPath $readyMarker -PathType Leaf)) { Start-Sleep -Seconds 3; continue }
+            try {
+                $response = $client.GetAsync('http://localhost:3000/login').GetAwaiter().GetResult()
+                try {
+                    if ([int]$response.StatusCode -eq 200) { $ready = $true; break }
+                } finally { $response.Dispose() }
+            } catch { }
+            Start-Sleep -Seconds 3
+        }
+        if (-not $ready) { throw 'Native stack failed readiness deadline.' }
+    } finally { $client.Dispose() }
+    if ((Get-Content -LiteralPath $readyMarker -Raw).Trim() -ne 'ready') {
+        throw 'Desktop lifecycle did not attest readiness.'
+    }
+    foreach ($port in @(3000,4000,8000)) { Assert-LocalListeners $port }
+
+    # Real HTTP acceptance, authenticated to the fresh local owner, using
+    # fictional telemetry. No packet capture, scan, external API, or Docker.
+    Invoke-Checked $python @('scripts/smoke.py')
+    Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
+    # Stop through the actual lifecycle API, not an external port-based kill.
+    [IO.File]::WriteAllText("$readyMarker.stop", 'stop', [Text.Encoding]::ASCII)
+    if (-not $appChild.Process.WaitForExit(60000) -or $appChild.Process.ExitCode -ne 0) {
+        throw 'Desktop lifecycle did not stop cleanly.'
+    }
+    foreach ($port in @(3000,4000,8000)) {
+        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
+            throw "Desktop shutdown left a listener on $port."
+        }
+    }
+    # DB fixtures are independent of the desktop job and must stay reachable.
+    Wait-Loopback $mysqlPort 'Independent MySQL fixture' $mysqlChild
+    Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
+    Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, independent evidence pivot, clean app-owned shutdown, external DBs retained.'
+} catch {
+    if ($appChild -and $appChild.Process.HasExited) {
+        Show-Redacted ($appChild.Out.GetAwaiter().GetResult())
+        Show-Redacted ($appChild.Err.GetAwaiter().GetResult())
+    }
+    Show-FailureLogs
+    foreach ($log in @($mysqlLog,$pgLog)) {
+        if (Test-Path -LiteralPath $log -PathType Leaf) {
+            Show-Redacted ((Get-Content -LiteralPath $log -Tail 30) -join "`n")
+        }
+    }
+    throw
+} finally {
+    if ($appChild -and -not $appChild.Process.HasExited) {
+        [IO.File]::WriteAllText("$readyMarker.stop", 'stop', [Text.Encoding]::ASCII)
+        $null = $appChild.Process.WaitForExit(15000)
+    }
+    Stop-Owned $appChild
+    if ($pgStarted) {
+        & $pgCtl '-D' $pgData '-m' 'fast' '-w' '-t' '30' 'stop' *> $null
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Disposable PostgreSQL fixture stop failed; runner teardown will remove it.' }
+    }
+    if ($mysqlChild -and -not $mysqlChild.Process.HasExited) {
+        if ($mysqlRootSet -and (Test-Path -LiteralPath $mysqlClient)) {
+            & $mysqlAdmin "--defaults-file=$mysqlClient" 'shutdown' *> $null
+            if ($LASTEXITCODE -eq 0) { $null = $mysqlChild.Process.WaitForExit(20000) }
+        }
+    }
+    Stop-Owned $mysqlChild
+    # Every path was fresh and generated by this script on the disposable
+    # runner. Avoid recursive deletion if a DB lock survives; CI itself is
+    # ephemeral. Do not upload private configs/logs/fixture databases.
+    foreach ($path in @($pgPwFile,$mysqlClient,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'))) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+    }
+}
