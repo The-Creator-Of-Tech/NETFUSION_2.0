@@ -198,3 +198,12 @@ development dependency files. These sizes are not a Windows release benchmark.
 The real Windows service-only acceptance must verify migrations, authenticated
 login/evidence and complete identical receipt after stop/restart before
 promotion; no claim of a faster physical laptop startup is made until measured.
+
+
+The managed Prisma migration CLI runs with its jiti filesystem cache disabled;
+no mutable jiti directories are allowed in the signed prepared-tree receipt.
+The redistribution archive retains the original package metadata and available
+notice files, plus exact source-version license records where verified. The
+notice inventory flags packages without a conventional upstream notice; a
+candidate used for private testing is not a claim of complete redistribution
+clearance. Resolve remaining notice review before public binary distribution.

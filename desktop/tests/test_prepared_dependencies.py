@@ -21,7 +21,7 @@ class PreparedDependencies(unittest.TestCase):
                     "backend/requirements.txt", "backend/requirements.lock.txt", "backend/tsconfig.json",
                     "backend/schema.sqlite.backup.prisma"):
             self.file(rel)
-        for rel in ("frontend/src", "frontend/prisma", "backend/src", "backend/prisma",
+        for rel in ("frontend/src", "frontend/prisma", "frontend/third-party-notices", "backend/src", "backend/prisma",
                     "runtime/venv", "backend/node_modules", "backend/dist", "runtime/frontend-prepared/app/node_modules",
                     "runtime/frontend-prepared/app/.next", "runtime/frontend-prepared/migrations/node_modules"):
             self.file(rel+"/fixture")
@@ -86,6 +86,13 @@ class PreparedDependencies(unittest.TestCase):
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
         cache.write_receipt(self.root,self.receipt,self.version)
         self.file("runtime/frontend-prepared/migrations/node_modules/fixture","modified")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+    def test_migration_cache_and_notice_changes_invalidate_receipt(self):
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.file("runtime/frontend-prepared/migrations/node_modules/.cache/jiti/generated.js")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.file("frontend/third-party-notices/fixture", "modified notice")
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
     def test_redirected_artifact_refused(self):
         link=self.root/"runtime/frontend-prepared/app/node_modules/redirected"

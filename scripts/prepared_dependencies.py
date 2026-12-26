@@ -88,7 +88,7 @@ def input_fingerprint(root, runtime_version, inventory=None):
     for relative in (
         ".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py", "scripts/frontend_deployment.py",
         "frontend/package.json", "frontend/package-lock.json", "frontend/next.config.mjs",
-        "frontend/tsconfig.json", "frontend/src", "frontend/prisma",
+        "frontend/tsconfig.json", "frontend/src", "frontend/prisma", "frontend/third-party-notices",
         "backend/package.json", "backend/package-lock.json", "backend/requirements.txt",
         "backend/requirements.lock.txt", "backend/tsconfig.json", "backend/src",
         "backend/prisma", "backend/schema.sqlite.backup.prisma",

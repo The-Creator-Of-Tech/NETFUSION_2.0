@@ -5,6 +5,7 @@ the exact already-installed package-lock closure needed by the local Prisma CLI,
 compiled owner bootstrap, and Next's official traced production deployment.
 No package downloads, real credentials, or mutable workspace state are used.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -141,10 +142,20 @@ def _package_notices(front, deployment):
     # flagged for review rather than claimed to be full legal certification.
     packages=json.loads((front/"package-lock.json").read_text(encoding="utf-8"))["packages"]
     records=[]
+    source_path=front/"third-party-notices"/"upstream-licenses.json"
+    _ordinary(source_path)
+    sources={}
+    for entry in json.loads(source_path.read_text(encoding="utf-8")):
+        text=entry["content"].encode("utf-8")
+        digest=hashlib.sha1(f"blob {len(text)}\0".encode("ascii")+text,usedforsecurity=False).hexdigest()
+        key=(entry["package"],entry["version"])
+        if digest != entry["blob_sha"] or key in sources or not entry["source"].startswith("https://github.com/"):
+            raise ValueError("Exact upstream notice source record refused.")
+        sources[key]=entry
     app,migration=deployment/"app",deployment/"migrations"
     def notice(name):
         lower=name.lower()
-        return lower.startswith(("license","licence","copying","notice","third-party","third_party"))
+        return lower.startswith(("license","licence","copying","copyright","notice","third-party","third_party"))
     with zipfile.ZipFile(deployment/"third-party-notices.zip","x",compression=zipfile.ZIP_DEFLATED) as z:
         for relative, locked in sorted(packages.items()):
             if not relative or not ((app/relative).is_dir() or (migration/relative).is_dir()):
@@ -156,6 +167,9 @@ def _package_notices(front, deployment):
             if locked.get("version") != data.get("version"):
                 raise ValueError("Deployment notice package differs from its locked version.")
             names=[]
+            # Preserve package metadata (author, declared license and original source)
+            # even when upstream does not publish a standalone notice.
+            z.write(meta, relative+"/package.json")
             for current, directories, files in os.walk(original, followlinks=False):
                 directories[:]=[name for name in directories if name != "node_modules"]
                 for name in directories:
@@ -171,14 +185,24 @@ def _package_notices(front, deployment):
                     destination=relative+"/"+file.relative_to(original).as_posix()
                     z.write(file,destination)
                     names.append(destination)
-            records.append({"package":data.get("name"),"path":relative,"version":data.get("version"),
-                            "license":data.get("license"),"repository":data.get("repository"),
+            upstream=sources.get((data.get("name"),data.get("version")))
+            if upstream:
+                destination=relative+"/LICENSE.upstream.txt"
+                z.writestr(destination,upstream["content"])
+                names.append(destination)
+            records.append({"upstream_license_source":upstream["source"] if upstream else None,
+                            "upstream_license_blob":upstream["blob_sha"] if upstream else None,
+                            "package":data.get("name"),"path":relative,"version":data.get("version"),
+                            "license":data.get("license"),"author":data.get("author"),"repository":data.get("repository"),
                             "homepage":data.get("homepage"),"locked_source":locked.get("resolved"),
                             "locked_integrity":locked.get("integrity"),"notice_files":names,
                             "conventional_notice_present":any(notice(Path(n).name) for n in names)})
         # The resolved source distribution and notice files above preserve
         # original attributions; do not assert unresolved legal obligations.
         z.writestr("PACKAGE-NOTICE-INVENTORY.json",json.dumps(records,ensure_ascii=False,indent=2))
+    missing=[r["package"]+"@"+r["version"] for r in records if not r["conventional_notice_present"]]
+    if missing:
+        print("Redistribution notice review still required: "+", ".join(missing),flush=True)
     return records
 
 
