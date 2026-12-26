@@ -27,7 +27,7 @@ async function proxy(req:Request,{params}:{params:Promise<{id:string;path:string
   const limit=p.get("limit"),offset=p.get("offset"),kind=p.get("kind");
   if(kind!==null&&!kinds.has(kind))throw new GatewayError(400,"Invalid record kind");
   if(limit!==null&&(!/^\d{1,2}$/.test(limit)||+limit<1||+limit>(path[0]==="graph"?30:50)))throw new GatewayError(400,"Invalid limit");
-  if(offset!==null&&(!/^\d{1,6}$/.test(offset)||+offset>(path[0]==="graph"?200000:150000)))throw new GatewayError(400,"Invalid offset");
+  if(offset!==null&&(!/^\d{1,6}$/.test(offset)||+offset>(path[0]==="graph"?400000:path[0]==="search"?450000:150000)))throw new GatewayError(400,"Invalid offset");
   let body: ArrayBuffer|undefined;
   if(upload){
    if(scope.role==="VIEWER")throw new GatewayError(403,"Project permission denied");

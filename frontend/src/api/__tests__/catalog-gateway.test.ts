@@ -55,3 +55,14 @@ describe("reviewed catalog gateway",()=>{
   expect(r.headers.get("content-disposition")).toContain("attachment");expect(await r.text()).toBe("{}");
  });
 });
+
+it("supports typed aggregate pagination up to the combined source caps",async()=>{
+ vi.resetAllMocks();vi.stubEnv("AUTH_URL","http://localhost");vi.stubEnv("NETFUSION_PROJECT_ID","pilot");
+ mock.auth.mockResolvedValue({user:{id:"owner"}});mock.projectRole.mockResolvedValue("OWNER");
+ mock.scopedFetch.mockImplementation(async()=>Response.json({total:0}));
+ expect((await GET(req("search","?offset=350000"),params(["search"]))).status).toBe(200);
+ expect((await GET(req("graph","?offset=350000"),params(["graph"]))).status).toBe(200);
+ expect((await GET(req("cve","?offset=150001"),params(["cve"]))).status).toBe(400);
+ expect((await GET(req("search","?offset=450001"),params(["search"]))).status).toBe(400);
+ expect((await GET(req("graph","?offset=400001"),params(["graph"]))).status).toBe(400);
+});

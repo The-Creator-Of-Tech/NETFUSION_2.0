@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
 import uuid
 from pathlib import Path
 from threading import RLock
@@ -23,6 +24,7 @@ from fastapi import HTTPException
 from core.access import current_scope, service_token
 from core.runtime_paths import data_dir
 from api.evidence.compare_router import read_comparison
+from services.offline_evidence import VERSION
 
 KINDS = ("all_findings", "new_service", "new_dns_resolution", "dns_failure", "unanswered_syn")
 ID = re.compile(r"^[a-f0-9]{32}$")
@@ -82,31 +84,76 @@ def _load(conn):
     except (KeyError, TypeError, ValueError, RecursionError):
         fail(409, "Workflow state schema mismatch")
 
+def _initialize(path):
+    """Publish a fully committed, signed empty DB, never an unfinished file.
+
+    First-write validation may fail; a rollback must not leave a virgin path
+    permanently unusable. Staging and atomic no-replace publication also let
+    different processes initialize concurrently without losing committed work.
+    An existing file, even if empty/corrupt, is never replaced or repaired here.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, pending_name = tempfile.mkstemp(prefix=".workflow-init-", suffix=".sqlite3", dir=path.parent)
+    os.close(fd)
+    pending = Path(pending_name)
+    conn = None
+    try:
+        conn = sqlite3.connect(pending, timeout=15, isolation_level=None)
+        conn.execute("PRAGMA synchronous=FULL")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("CREATE TABLE state(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, signature TEXT NOT NULL)")
+        blank = _canonical(_blank())
+        conn.execute("INSERT INTO state VALUES(1,?,?)", (blank, _signature(blank)))
+        conn.execute("COMMIT")
+        conn.close()
+        conn = None
+        try:
+            # Windows rename refuses an existing destination. POSIX rename
+            # would replace it, so publish with a same-directory hard link.
+            if os.name == "nt":
+                os.rename(pending, path)
+            else:
+                os.link(pending, path)
+        except FileExistsError:
+            # Another writer has published first; use only its verified state.
+            return
+        if os.name != "nt":
+            fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    finally:
+        if conn is not None:
+            conn.close()
+        pending.unlink(missing_ok=True)
+
+
 @contextmanager
 def _transaction(write=False):
     if write and current_scope().role not in {"OWNER", "ADMIN", "ANALYST", "INVESTIGATOR"}:
         fail(403, "Viewer cannot mutate workflows")
     with _lock:
         path = _db_path()
-        if path.is_symlink() or (path.exists() and not path.is_file()):
-            fail(409, "Workflow state is corrupted")
-        exists = path.exists()
-        if exists and path.stat().st_size > MAX_STATE * 3:
-            fail(409, "Workflow database exceeds state limit")
-        if not exists and not write:
-            yield _blank()
-            return
         conn = None
         try:
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                fail(409, "Workflow state is corrupted")
+            if not path.exists():
+                if not write:
+                    yield _blank()
+                    return
+                _initialize(path)
+            # Check again after concurrent first initialization. Open only a
+            # pre-existing DB: a vanished file must not turn into a new one.
+            if path.is_symlink() or not path.is_file():
+                fail(409, "Workflow state is corrupted")
+            if path.stat().st_size > MAX_STATE * 3:
+                fail(409, "Workflow database exceeds state limit")
             if write:
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                conn = sqlite3.connect(path, timeout=15, isolation_level=None)
+                conn = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=15, isolation_level=None)
                 conn.execute("PRAGMA synchronous=FULL")
                 conn.execute("BEGIN IMMEDIATE")
-                if not exists:
-                    conn.execute("CREATE TABLE state(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, signature TEXT NOT NULL)")
-                    blank = _canonical(_blank())
-                    conn.execute("INSERT INTO state VALUES(1,?,?)", (blank, _signature(blank)))
             else:
                 conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15, isolation_level=None)
                 conn.execute("BEGIN")
@@ -118,7 +165,7 @@ def _transaction(write=False):
                     fail(507, "Workflow state quota reached")
                 conn.execute("UPDATE state SET payload=?, signature=? WHERE id=1", (payload, _signature(payload)))
             conn.execute("COMMIT")
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             fail(409, "Workflow database unavailable or corrupted")
         finally:
             if conn is not None:
@@ -223,6 +270,8 @@ def _evaluate(rule, comparison_id):
         fail(404, "Evidence comparison not found")
     # Verifies signed metadata, comparison ID and both original PCAP byte hashes.
     comparison = read_comparison(comparison_id)
+    if comparison["engine_version"] != VERSION:
+        fail(409, "Comparison uses an archived decoder version; re-import both captures before new rule review or automation")
     selected = [row for row in comparison["findings"] if rule["kind"] == "all_findings" or row["kind"] == rule["kind"]]
     return {"rule_id": rule["id"], "comparison_id": comparison_id, "source": "verified offline comparison",
             "engine_version": comparison["engine_version"], "evidence_signature": comparison["integrity"]["signature"],
@@ -291,7 +340,8 @@ def execution(ident):
     with _transaction() as state:
         row = _get(state, "executions", ident)
         _verify_run(row)
-        return {**row, "events": [event for event in state["events"] if event.get("execution_id") == ident]}
+        return {**row, "current_engine_version": VERSION,
+                "events": [event for event in state["events"] if event.get("execution_id") == ident]}
 
 def transition(ident, number, action, note):
     note = _clean_text(note, "Human review note") if action == "complete" else note.strip()

@@ -189,3 +189,138 @@ def test_concurrent_runs_are_idempotent_and_cancellation_is_real(api):
     assert cancelled["status"]=="CANCELLED" and all(t["status"]=="CANCELLED" for t in cancelled["tasks"])
     assert c.post(url+"/tasks/1",headers=h,json={"action":"complete","note":"no"}).status_code==409
     assert checked(c.get(url,headers=h))["events"][-1]["kind"]=="execution_cancelled"
+
+
+def test_rejected_initial_write_does_not_poison_project(api):
+    c,h,cid,data = api
+    # Fixture seeds evidence only, not the independent review-workflow DB.
+    assert not list(data.glob("review_workflow/*/workflow.sqlite3"))
+    assert c.get(PREFIX+"/dashboard",headers=h).status_code == 200
+    assert not list(data.glob("review_workflow/*/workflow.sqlite3"))
+    # The first write starts a transaction but cannot resolve this playbook.
+    # Earlier behavior rolled back the table creation and left a zero-byte DB.
+    invalid = c.post(PREFIX+"/playbooks/"+"a"*32+"/approve",headers=h,json={"revision":1,"digest":"b"*64})
+    assert invalid.status_code == 404
+    assert checked(c.get(PREFIX+"/dashboard",headers=h))["playbooks"] == 0
+    assert c.post(PREFIX+"/playbooks",headers=h,json={"title":" ","steps":["Review"]}).status_code == 422
+    saved = draft(c,h)
+    result = subprocess.run([sys.executable,"-c",
+        "import sys,json; from tests.test_review_workflow_api import fresh_app; from fastapi.testclient import TestClient; "
+        "r=TestClient(fresh_app()).get(sys.argv[1],headers=json.loads(sys.argv[2])); assert r.status_code==200,r.text; print(json.dumps(r.json()))",
+        PREFIX+"/playbooks",json.dumps(h)],cwd=Path(__file__).resolve().parents[1],check=True,capture_output=True,text=True)
+    assert json.loads(result.stdout)["playbooks"][0]["id"] == saved["id"]
+    assert not list(data.glob("review_workflow/*/.workflow-init-*"))
+
+
+def test_existing_empty_or_corrupt_state_is_never_silently_reset(api):
+    c,h,cid,data = api
+    path = data/"review_workflow"/PROJECT/"workflow.sqlite3"
+    path.parent.mkdir(parents=True,exist_ok=True)
+    for content in (b"",b"known-invalid-database"):
+        path.write_bytes(content)
+        assert c.get(PREFIX+"/dashboard",headers=h).status_code == 409
+        assert c.post(PREFIX+"/playbooks",headers=h,json={"title":"new","steps":["Review"]}).status_code == 409
+        assert path.read_bytes() == content
+
+
+def test_first_writes_in_independent_processes_never_replace_state(api):
+    import time
+    c,h,cid,data = api
+    assert not list(data.glob("review_workflow/*/workflow.sqlite3"))
+    backend = Path(__file__).resolve().parents[1]
+    barrier = data/"first-writers-go"
+    code = """
+import json,sys,time
+from pathlib import Path
+from tests.test_review_workflow_api import fresh_app
+from fastapi.testclient import TestClient
+ready,go,title,h = sys.argv[1:]
+client = TestClient(fresh_app())
+Path(ready).touch()
+deadline = time.monotonic()+30
+while not Path(go).exists():
+    assert time.monotonic()<deadline
+    time.sleep(.02)
+response=client.post("/review-workflow/playbooks",headers=json.loads(h),json={"title":title,"steps":["Review evidence"]})
+assert response.status_code==200,response.text
+print(json.dumps(response.json()))
+"""
+    workers = [subprocess.Popen([sys.executable,"-c",code,str(data/f"ready-{i}"),str(barrier),f"concurrent-{i}",json.dumps(h)],
+                                cwd=backend,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+               for i in range(3)]
+    try:
+        deadline = time.monotonic()+30
+        while not all((data/f"ready-{i}").exists() for i in range(len(workers))):
+            assert all(p.poll() is None for p in workers)
+            assert time.monotonic()<deadline
+            time.sleep(.02)
+        barrier.touch()
+        saved=[]
+        for p in workers:
+            stdout,stderr=p.communicate(timeout=30)
+            assert p.returncode==0,stderr
+            saved.append(json.loads(stdout)["id"])
+    finally:
+        for p in workers:
+            if p.poll() is None:
+                p.kill();p.wait(timeout=5)
+    assert len(set(saved)) == len(workers)
+    actual=checked(c.get(PREFIX+"/playbooks",headers=h))["playbooks"]
+    assert {row["id"] for row in actual} == set(saved)
+    overview=checked(c.get(PREFIX+"/dashboard",headers=h))
+    assert overview["playbooks"]==3
+    assert {e["seq"] for e in overview["recent_events"]}=={1,2,3}
+    assert not list(data.glob("review_workflow/*/.workflow-init-*"))
+
+
+@pytest.mark.parametrize("historical",["netfusion-offline-evidence-v2","netfusion-offline-evidence-v3"])
+def test_archived_decoder_cannot_start_new_review_but_history_survives(api,monkeypatch,historical):
+    from services import offline_evidence as decoder, review_workflow as workflow
+    c,h,cid,data = api
+    current = checked(c.get("/evidence/compare/"+cid,headers=h))
+    captures = {name:(name+".pcap",(data/"evidence"/PROJECT/"artifacts"/(current[name]["sha256"]+".pcap")).read_bytes(),"application/octet-stream") for name in ("baseline","current")}
+    # Generate a signed archive via the same actual ingestion pipeline as a
+    # previous release, and a retained execution from that release. Only
+    # the engine identity is overridden for this historical fixture.
+    with monkeypatch.context() as past:
+        past.setattr(decoder,"VERSION",historical)
+        if hasattr(decoder,"NULL_VERSION"):
+            past.setattr(decoder,"NULL_VERSION",historical)
+        past.setattr(workflow,"VERSION",historical)
+        archived=checked(c.post("/evidence/compare",headers=h,files=captures))
+        old_id=archived["comparison_id"]
+        assert archived["engine_version"]==historical
+        p,r,a,run=create_run(c,h,old_id)
+        execution_url=PREFIX+"/executions/"+run["id"]
+        assert checked(c.get(execution_url,headers=h))["current_engine_version"]==historical
+    upgraded="netfusion-offline-evidence-v4"
+    monkeypatch.setattr(workflow,"VERSION",upgraded)
+    assert checked(c.get(PREFIX+"/evidence",headers=h))["required_engine_version"]==upgraded
+    preview=c.post(PREFIX+"/rules/evaluate",headers=h,json={"rule_id":r["id"],"comparison_id":old_id})
+    assert preview.status_code==409 and "re-import" in preview.json()["detail"]
+    execution=c.post(PREFIX+"/automations/"+a["id"]+"/run",headers=h,json={"comparison_id":old_id})
+    assert execution.status_code==409
+    assert checked(c.get(PREFIX+"/dashboard",headers=h))["executions"]==1
+    history=checked(c.get(execution_url,headers=h))
+    assert history["preview"]["engine_version"]==historical
+    assert history["current_engine_version"]==upgraded
+    assert history["status"]=="PENDING"
+    assert checked(c.post(execution_url+"/cancel",headers=h,json={"note":"Re-import on current decoder"}))["status"]=="CANCELLED"
+    assert checked(c.get("/evidence/compare/"+old_id,headers=h))==archived
+
+
+def test_corrupt_evidence_can_cancel_existing_open_execution(api):
+    c,h,cid,data=api
+    p,r,a,run=create_run(c,h,cid)
+    url=PREFIX+"/executions/"+run["id"]
+    original=next(data.glob("evidence/*/artifacts/*.pcap"))
+    original.write_bytes(original.read_bytes()+b"modified")
+    assert c.get(url,headers=h).status_code==409
+    assert c.post(url+"/tasks/1",headers=h,json={"action":"start"}).status_code==409
+    viewer=h|{"X-NetFusion-Role":"VIEWER"}
+    assert c.post(url+"/cancel",headers=viewer,json={"note":"source unavailable"}).status_code==403
+    cancelled=checked(c.post(url+"/cancel",headers=h,json={"note":"source unavailable"}))
+    assert cancelled["status"]=="CANCELLED"
+    summaries=checked(c.get(PREFIX+"/executions",headers=h))["executions"]
+    assert summaries[0]["id"]==run["id"] and summaries[0]["status"]=="CANCELLED"
+    assert c.get(url,headers=h).status_code==409

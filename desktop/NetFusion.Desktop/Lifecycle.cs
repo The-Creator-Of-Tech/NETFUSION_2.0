@@ -377,9 +377,19 @@ public sealed class Lifecycle : IAsyncDisposable
             if (File.Exists(path))
             {
                 var env = ReadConfig(path);
+                var required = new List<string> { "NETFUSION_PROJECT_ID", "NETFUSION_OWNER_ID", "NETFUSION_OWNER_EMAIL",
+                    "NETFUSION_OWNER_PASSWORD", "NF_AUTH_SECRET", "NETFUSION_SERVICE_TOKEN" };
+                if (string.Equals(root, Environment.GetEnvironmentVariable("NF_MANAGED_WORKSPACE"), StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(Path.Combine(root, ".managed-workspace")))
+                    required.AddRange(["NF_MYSQL_ROOT_PASSWORD", "NF_POSTGRES_PASSWORD"]);
+                if (required.Any(key => !env.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value)))
+                    throw new InvalidOperationException("Private .env is incomplete. Existing configuration and data are preserved. Recover the original configuration from backup; do not generate replacement credentials for existing data.");
                 if (env.TryGetValue("NETFUSION_PORT", out var port) && port != "3000")
                     throw new InvalidOperationException("Desktop mode requires NETFUSION_PORT=3000. Existing private configuration was not changed.");
             }
+            else if (new[] { "private-databases", "runtime/evidence", "runtime/legacy.db", "runtime-data" }
+                .Select(relative => Path.Combine(root, relative)).Any(state => Directory.Exists(state) || File.Exists(state)))
+                throw new InvalidOperationException("Private .env is missing but existing local data was found. Restore the original configuration from backup; no data or credentials were changed.");
         }
         catch (IOException) { throw new InvalidOperationException("The private configuration could not be read. No changes were made."); }
         catch (UnauthorizedAccessException) { throw new InvalidOperationException("The private configuration is inaccessible. No changes were made."); }

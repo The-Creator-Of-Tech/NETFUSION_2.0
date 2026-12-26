@@ -35,7 +35,12 @@ if not (ROOT/".env").exists():
     run([sys.executable,"-B",ROOT/"scripts/setup.py"],ROOT,os.environ.copy())
 if not (ROOT/".env.native").exists():
     raise SystemExit("Copy .env.native.example to .env.native; configure dedicated local MySQL and PostgreSQL DSNs first.")
-cfg = read_env(ROOT/".env")
+managed = ((ROOT / ".managed-workspace").is_file() and
+           os.path.normcase(str(ROOT)) == os.path.normcase(os.environ.get("NF_MANAGED_WORKSPACE", "")))
+try:
+    cfg = runpy.run_path(str(ROOT / "scripts/setup.py"))["read_private_config"](ROOT/".env", managed=managed)
+except RuntimeError as error:
+    raise SystemExit(str(error)) from None
 native = read_env(ROOT/".env.native")
 for k in ("NF_NATIVE_MYSQL_URL","NF_NATIVE_POSTGRES_URL"):
     if k not in native or "YOUR_LOCAL_PASSWORD" in native[k]:
@@ -70,8 +75,6 @@ fe={**common,"NETFUSION_OWNER_PASSWORD":cfg["NETFUSION_OWNER_PASSWORD"],"DATABAS
     "NEXTAUTH_SECRET":cfg["NF_AUTH_SECRET"],"AUTH_URL":f"http://localhost:{port}","NEXTAUTH_URL":f"http://localhost:{port}",
     "AUTH_TRUST_HOST":"true","NEXT_TELEMETRY_DISABLED":"1"}
 venv=RUNTIME/"venv"; py=venv/("Scripts/python.exe" if os.name=="nt" else "bin/python")
-managed = ((ROOT / ".managed-workspace").is_file() and
-           os.path.normcase(str(ROOT)) == os.path.normcase(os.environ.get("NF_MANAGED_WORKSPACE", "")))
 helper = runpy.run_path(str(ROOT / "scripts/prepared_dependencies.py"))
 receipt = RUNTIME / "prepared-dependencies.json"
 runtime_version = f"{sys.version}|{sys.executable}|{version}|{node}"

@@ -8,7 +8,7 @@ type Source="nvd-cve"|"mitre-enterprise"|"threatfox";
 type Manifest={id:string;source:Source;publisher:string;publisher_url:string;version_label:string;sha256:string;record_count:number;edge_count:number;counts:Record<string,number>;active:boolean;acquired_at:string;freshness:string;coverage:Record<string,unknown>;provenance:string};
 type Ref={pointer:string;citation:string;dataset_id:string;dataset_sha256:string;source:Source;publisher:string;version:string;acquired_at:string;freshness:string};
 type Row={key:string;kind:string;id:string;name:string;description?:string;state?:string;source_ref?:Ref;fields?:Record<string,unknown>};
-type Edge={id:string;source:string;target:string;relationship:string;source_ref:Ref;description?:string};
+type Edge={id:string;source:string;target:string;relationship:string;source_ref:Ref;description?:string;source_state?:string;target_state?:string;historical_endpoint?:boolean};
 type Results={records?:Row[];nodes?:Row[];edges?:Edge[];total:number;status:"available"|"not_found"|"no_dataset";missing_sources?:Source[];active_sources:Manifest[];interpretation:string};
 const titles:Record<Mode,string>={cve:"CVE Explorer",mitre:"MITRE ATT&CK",actors:"Threat actors",campaigns:"Campaigns",ioc:"IOC Explorer",search:"Knowledge search",graph:"Intelligence graph"};
 const sourceLabels:Record<Source,string>={"nvd-cve":"NIST NVD CVE JSON 2.0","mitre-enterprise":"MITRE Enterprise ATT&CK STIX","threatfox":"ThreatFox public get_iocs export"};
@@ -50,10 +50,11 @@ function Graph({data,api}:{data:Results;api:string}){
  return <div className="space-y-3">
   {(data.edges??[]).map(edge=><article key={edge.source_ref.dataset_id+":"+edge.id} className="nf-panel p-3">
    <div className="grid sm:grid-cols-[1fr_auto_1fr] gap-2 items-center text-center">
-    <div className="bg-surface-2 p-3 rounded min-w-0"><div className="text-xs text-muted">{nodes.get(edge.source)?.kind}</div><div className="font-semibold break-all">{nodes.get(edge.source)?.name??edge.source}</div></div>
+    <div className="bg-surface-2 p-3 rounded min-w-0"><div className="text-xs text-muted">{nodes.get(edge.source)?.kind}{edge.source_state?" · "+edge.source_state:""}</div><div className="font-semibold break-all">{nodes.get(edge.source)?.name??edge.source}</div></div>
     <div className="text-accent text-sm">{edge.relationship} <span aria-hidden="true">→</span></div>
-    <div className="bg-surface-2 p-3 rounded min-w-0"><div className="text-xs text-muted">{nodes.get(edge.target)?.kind}</div><div className="font-semibold break-all">{nodes.get(edge.target)?.name??edge.target}</div></div>
+    <div className="bg-surface-2 p-3 rounded min-w-0"><div className="text-xs text-muted">{nodes.get(edge.target)?.kind}{edge.target_state?" · "+edge.target_state:""}</div><div className="font-semibold break-all">{nodes.get(edge.target)?.name??edge.target}</div></div>
    </div>
+   {edge.historical_endpoint&&<p className="mt-2 text-xs text-amber-300" role="note">Historical relationship: retired or rejected endpoint; not a current assertion.</p>}
    <details className="mt-2"><summary className="cursor-pointer text-sm">Relationship provenance</summary><p className="mt-1 text-sm whitespace-pre-wrap break-words">{edge.description}</p><Reference reference={edge.source_ref} api={api}/></details>
   </article>)}
  </div>;
@@ -133,7 +134,7 @@ export default function CatalogWorkbench({projectId,mode,configured,canWrite}:{p
    <p className="text-xs text-muted">{results.interpretation}</p>
    {results.missing_sources?.length? <p className="text-xs text-amber-300">No active import for: {results.missing_sources.map(s=>sourceLabels[s]).join(", ")}.</p>:null}
    {results.active_sources.filter(m=>m.freshness==="stale").map(m=><p key={m.id} className="text-xs text-amber-300">{m.publisher} acquisition is stale; review and refresh from the publisher before relying on it.</p>)}
-   {results.status==="no_dataset"?<div className="nf-panel p-5">No active dataset. Import a reviewed source to search; no negative security conclusion is possible.</div>:results.status==="not_found"?<div className="nf-panel p-5">No matching records in the imported snapshot. This does not establish absence of a vulnerability, actor or threat.</div>:<>
+   {results.status==="no_dataset"?<div className="nf-panel p-5">No active dataset. Import a reviewed source to search; no negative security conclusion is possible.</div>:results.status==="not_found"?<div className="nf-panel p-5">No matching records in the imported snapshot. This does not establish absence of a vulnerability, actor or threat.</div>:offset>=results.total?<div className="nf-panel p-5"><p>The requested page is no longer available in this snapshot.</p><button className="nf-button mt-2" onClick={()=>setOffset(0)}>Return to first page</button></div>:<>
     <div className="flex justify-between items-center text-sm text-muted"><span>{results.total} {mode==="graph"?"sourced relationships":"matching records"}</span><span>{offset+1}–{Math.min(offset+PAGE,results.total)}</span></div>
     {mode==="graph"?<Graph data={results} api={api}/>:(results.records??[]).map(r=><RecordDetails key={r.source_ref?.dataset_id+":"+r.key} r={r} api={api}/>)}
     <div className="flex gap-2"><button className="nf-button" disabled={offset===0} onClick={()=>setOffset(v=>Math.max(0,v-PAGE))}>Previous</button><button className="nf-button" disabled={offset+PAGE>=results.total} onClick={()=>setOffset(v=>v+PAGE)}>Next</button></div>

@@ -14,6 +14,16 @@ SOURCES = {
 KINDS = frozenset(kind for source in SOURCES.values() for kind in source["kinds"])
 MAX_RECORDS = 150_000
 MAX_EDGES = 200_000
+# Limit object materialization before json.loads. A 64 MiB text file can
+# otherwise expand into millions of small Python objects. The official full
+# Enterprise ATT&CK v19.1 bundle (53 MiB) uses ~1.54M structural tokens,
+# 166,880 containers, 1.15M strings and depth five.
+MAX_JSON_STRUCTURAL = 3_000_000
+MAX_JSON_CONTAINERS = 400_000
+MAX_JSON_STRINGS = 2_500_000
+MAX_JSON_DEPTH = 64
+MAX_JSON_STRING_BYTES = 256 * 1024
+_JSON_PUNCTUATION = re.compile(rb'["\\\[\]{},:]')
 _HEX = re.compile(r"^[a-fA-F0-9]+$")
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -64,7 +74,55 @@ def unique_object(pairs):
     return result
 
 
+def _guard_json_complexity(raw):
+    """Bound JSON object/string creation before decoding/parsing.
+
+    A scanner only counts unescaped punctuation outside strings. JSON's
+    actual parser still validates full syntax, escape sequences and values.
+    """
+    quoted = False
+    escape_until = -1
+    string_start = 0
+    tokens = containers = strings = 0
+    stack = []
+    for match in _JSON_PUNCTUATION.finditer(raw):
+        i = match.start()
+        ch = raw[i]
+        if quoted:
+            require(i - string_start <= MAX_JSON_STRING_BYTES,
+                    "Dataset JSON string exceeds complexity limit")
+            if i <= escape_until:
+                continue
+            if ch == 92:  # escape skips precisely the next byte
+                escape_until = i + 1
+            elif ch == 34:
+                quoted = False
+            continue
+        if ch == 34:
+            strings += 1
+            require(strings <= MAX_JSON_STRINGS, "Dataset JSON has too many strings")
+            quoted = True
+            string_start = i + 1
+            escape_until = -1
+        elif ch in (123, 91):  # { [
+            containers += 1
+            tokens += 1
+            require(containers <= MAX_JSON_CONTAINERS and len(stack) < MAX_JSON_DEPTH,
+                    "Dataset JSON exceeds container or nesting limit")
+            stack.append(ch)
+        elif ch in (125, 93):  # } ]
+            tokens += 1
+            require(stack and stack[-1] == (123 if ch == 125 else 91),
+                    "Malformed dataset JSON containers")
+            stack.pop()
+        elif ch in (58, 44):  # : ,
+            tokens += 1
+        require(tokens <= MAX_JSON_STRUCTURAL, "Dataset JSON exceeds structural limit")
+    require(not quoted and not stack, "Unterminated dataset JSON")
+
+
 def load_json(raw):
+    _guard_json_complexity(raw)
     try:
         return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_object,
                           parse_constant=lambda _: (_ for _ in ()).throw(CatalogError("Non-finite JSON number")))
@@ -153,8 +211,12 @@ def nvd(data):
                               f"{ident}:reference:{j}", f"{ref}/references/{j}", citation,
                               target_name=url, target_kind="reference"))
             require(len(edges) <= MAX_EDGES, "Too many references; select a smaller NVD snapshot")
+        record_published = utc(cve.get("published"))
+        record_modified = utc(cve.get("lastModified"))
+        require(record_published <= record_modified <= published,
+                "CVE publication/modification dates disagree with publisher snapshot")
         records.append(record("cve", ident, ident, desc, state, ref, citation,
-                              published=utc(cve.get("published")), modified=utc(cve.get("lastModified")),
+                              published=record_published, modified=record_modified,
                               source_identifier=s(cve.get("sourceIdentifier"), 300, optional=True),
                               cvss=scores, references=refs))
     # A saved API page is not the full NVD. Never imply missing records are safe.

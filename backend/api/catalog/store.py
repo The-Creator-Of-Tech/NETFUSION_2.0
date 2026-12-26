@@ -197,7 +197,11 @@ def ingest(source, raw, expected_sha, acquired_at, release):
                 raise HTTPException(409, "Older archived dataset cannot be reactivated")
             m = manifests[ident]
             _payload(db, m)
-            if projection["version"] != m["version"]:
+            # ThreatFox has no source release number: its version is the
+            # reviewed acquisition timestamp. Reimporting identical bytes
+            # is idempotent, retaining the ORIGINAL acquisition and age,
+            # never treating a copied old file as a newly refreshed feed.
+            if source != "threatfox" and projection["version"] != m["version"]:
                 raise HTTPException(409, "Archived bytes already bound to a different version")
             return {"dataset": _manifest_summary(m, True), "duplicate": True}
         if latest_id:
@@ -335,9 +339,19 @@ def graph(q, offset, limit):
                     else:
                         nodes[e["target"]] = {"key": e["target"], "kind": "reference",
                                               "id": e["target"], "name": e["target_name"]}
-                    edges.append(_attach(e, m))
+                    source_state = left.get("state", "unknown")
+                    target_state = right.get("state", "unknown") if right else "reference"
+                    historical = any(state.casefold() in {"revoked", "deprecated", "rejected"}
+                                     for state in (source_state, target_state))
+                    # Preserve exact explicitly sourced edges but disclose
+                    # historically retired or rejected endpoints. This is
+                    # derived at read time so old signed snapshots don't
+                    # require mutation or a weakened integrity signature.
+                    edges.append(_attach({**e, "source_state": source_state,
+                                          "target_state": target_state,
+                                          "historical_endpoint": historical}, m))
                 total += 1
         return {"nodes": list(nodes.values()), "edges": edges, "total": total, "offset": offset, "limit": limit,
                 "active_sources": [m for m,_ in active],
                 "status": "no_dataset" if not active else "not_found" if total == 0 else "available",
-                "interpretation": "Only explicit STIX relationships and NVD-listed references. No implied IOC, actor, or vulnerability association."}
+                "interpretation": "Only explicit STIX relationships and NVD-listed references; retired/rejected endpoints are historical context. No implied IOC, actor, or vulnerability association."}

@@ -16,7 +16,9 @@ is dispatched by the new workflow.
    signed metadata, returns the exact matching finding and frame references,
    and determines whether the observation threshold is met. It does not claim
    that a host is compromised. A missing comparison is not evidence of zero
-   observations.
+   observations. New evaluations require the current decoder version. Signed
+   historical decoder comparisons remain archived, but must be re-imported
+   from their original captures for new rule review or automation.
 3. Configure a manual automation selecting an approved playbook revision and an
    existing rule. Select an archived comparison, preview it, and explicitly
    create pending internal tasks. The backend verifies approval and re-evaluates
@@ -29,7 +31,10 @@ is dispatched by the new workflow.
    task is recorded complete; cancellation marks unfinished tasks cancelled
    while retaining completed tasks and all actor/time audit events. A completed
    record represents an analyst assertion, not proof that an external action
-   ran.
+   ran. An individual execution whose evidence can no longer be verified does
+   not hide other recorded executions. An authorized reviewer may cancel its
+   remaining tasks with a reason, but cannot start or record completion from
+   unverified evidence.
 
 Reads and role-appropriate writes pass through the authenticated, same-origin
 project gateway and the backend's existing private pilot service authorization.

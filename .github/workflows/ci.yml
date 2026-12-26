@@ -6,6 +6,19 @@ on:
 permissions:
   contents: read
 jobs:
+  node-advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Audit pinned frontend production and build dependencies
+        working-directory: frontend
+        run: npm audit --package-lock-only --audit-level=moderate
+      - name: Audit pinned backend production and build dependencies
+        working-directory: backend
+        run: npm audit --package-lock-only --audit-level=moderate
   frontend:
     runs-on: ubuntu-latest
     defaults:

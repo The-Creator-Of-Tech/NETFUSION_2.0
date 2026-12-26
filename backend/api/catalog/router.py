@@ -22,6 +22,12 @@ async def import_catalog(source: str, request: Request, sha256: str = Query(min_
         raise HTTPException(404, "Unknown catalog profile")
     if current_scope().role == "VIEWER":
         raise HTTPException(403, "Viewer cannot import")
+    allowed_query = {"sha256", "acquired_at", "reviewed"}
+    if source == "mitre-enterprise":
+        allowed_query.add("release")
+    if any(k not in allowed_query or len(request.query_params.getlist(k)) != 1
+           for k in request.query_params.keys()):
+        raise HTTPException(400, "Unexpected or duplicate catalog import query parameter")
     if not re.fullmatch(r"[a-f0-9]{64}", sha256) or (source != "mitre-enterprise" and release is not None):
         raise HTTPException(422, "Invalid profile parameters")
     if request.headers.get("content-type", "").lower() != "application/octet-stream":
@@ -64,14 +70,14 @@ def get_source(dataset_id: str):
 
 @router.get("/search")
 def typed_search(kind: str | None = Query(default=None), q: str = Query(default="", max_length=200),
-                 offset: int = Query(default=0, ge=0, le=150000), limit: int = Query(default=25, ge=1, le=50)):
+                 offset: int = Query(default=0, ge=0, le=450000), limit: int = Query(default=25, ge=1, le=50)):
     if kind is not None and kind not in KINDS:
         raise HTTPException(422, "Unsupported record kind")
     return store.search(kind, q.strip(), offset, limit)
 
 
 @router.get("/graph")
-def graph(q: str = Query(default="", max_length=200), offset: int = Query(default=0, ge=0, le=200000),
+def graph(q: str = Query(default="", max_length=200), offset: int = Query(default=0, ge=0, le=400000),
           limit: int = Query(default=20, ge=1, le=30)):
     return store.graph(q.strip(), offset, limit)
 

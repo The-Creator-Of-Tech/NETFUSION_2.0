@@ -178,3 +178,98 @@ def test_actual_bounded_body_counts_bytes(client,monkeypatch):
     r=c.post("/catalog/import/nvd-cve",params=q,content=b"x"*102,headers=headers)
     assert r.status_code==413,r.text
     assert c.get("/catalog/datasets",headers=h).json()["datasets"]==[]
+
+
+def test_json_complexity_rejected_before_object_materialization(monkeypatch):
+    from api.catalog import normalize
+    # Verify the scanner respects escaped quotes, backslashes and punctuation
+    # in strings instead of miscounting text as nested structures.
+    value={"x":['\\\"[[[,,,{}:',{"y":"safe"}]}
+    assert normalize.load_json(json.dumps(value).encode()) == value
+    monkeypatch.setattr(normalize,"MAX_JSON_CONTAINERS",5)
+    malformed=b'{"items":['+b'{},'*6+b'{}]}'
+    real_loads=normalize.json.loads
+    called=[]
+    def watch(*args,**kwargs):
+        called.append(True)
+        return real_loads(*args,**kwargs)
+    monkeypatch.setattr(normalize.json,"loads",watch)
+    with pytest.raises(normalize.CatalogError, match="container"):
+        normalize.load_json(malformed)
+    assert not called  # do not instantiate the huge object graph first
+    with pytest.raises(normalize.CatalogError):
+        normalize.load_json(b'{"unterminated":"xx}')
+    with pytest.raises(normalize.CatalogError):
+        normalize.load_json(b'{"items":[{]}')
+    assert not called
+
+
+def test_complexity_guard_full_http_intake_is_reusable(client,monkeypatch):
+    from api.catalog import normalize
+    c,h,_=client
+    monkeypatch.setattr(normalize,"MAX_JSON_CONTAINERS",5)
+    oversized_objects={"format":"NVD_CVE","version":"2.0","timestamp":"2025-01-02T00:00:00Z",
+                       "vulnerabilities":[{} for _ in range(10)]}
+    r=upload(c,h,"nvd-cve",oversized_objects)
+    assert r.status_code==422,r.text
+    assert c.get("/catalog/datasets",headers=h).json()["datasets"]==[]
+    monkeypatch.setattr(normalize,"MAX_JSON_CONTAINERS",400_000)
+    assert upload(c,h,"nvd-cve",nvd()).status_code==200
+
+
+def test_threatfox_duplicate_does_not_fake_refresh(client):
+    c,h,_=client
+    first=upload(c,h,"threatfox",threatfox(),acquired="2025-12-01T00:00:00Z")
+    assert first.status_code==200,first.text
+    original=first.json()["dataset"]
+    second=upload(c,h,"threatfox",threatfox(),acquired="2025-12-02T00:00:00Z")
+    assert second.status_code==200,second.text
+    assert second.json()["duplicate"] is True
+    m=second.json()["dataset"]
+    assert m["id"]==original["id"] and m["acquired_at"]==original["acquired_at"] and m["version"]==original["version"]
+    assert len(c.get("/catalog/datasets",headers=h).json()["datasets"])==1
+
+
+def test_nvd_record_chronology_cannot_exceed_snapshot(client):
+    c,h,_=client
+    fixture=nvd()
+    fixture["vulnerabilities"][0]["cve"]["lastModified"]="2035-01-01T00:00:00Z"
+    assert upload(c,h,"nvd-cve",fixture).status_code==422
+    fixture=nvd()
+    fixture["vulnerabilities"][0]["cve"]["published"]="2025-01-03T00:00:00Z"
+    assert upload(c,h,"nvd-cve",fixture).status_code==422
+    assert c.get("/catalog/datasets",headers=h).json()["datasets"]==[]
+
+
+def test_graph_explicit_link_to_revoked_is_labeled_historical(client):
+    c,h,_=client
+    fixture=mitre()
+    fixture["objects"][-2]["target_ref"]=fixture["objects"][3]["id"]
+    assert upload(c,h,"mitre-enterprise",fixture,"1.0").status_code==200
+    data=c.get("/catalog/graph",headers=h).json()
+    edge=data["edges"][0]
+    assert edge["source"]=="actor:G9999" and edge["target"]=="technique:T9998"
+    assert edge["historical_endpoint"] is True
+    assert edge["source_state"]=="published" and edge["target_state"]=="revoked"
+    assert edge["source_ref"]["pointer"]=="/objects/4"
+
+
+def test_import_query_is_deliberately_allowlisted_even_at_collector(client):
+    c,h,_=client
+    raw=payload(nvd())
+    q={"sha256":hashlib.sha256(raw).hexdigest(),"acquired_at":ACQUIRED,"reviewed":"yes"}
+    headers=h|{"Content-Type":"application/octet-stream"}
+    assert c.post("/catalog/import/nvd-cve",params=q|{"url":"https://example.test"},headers=headers,content=raw).status_code==400
+    assert c.post("/catalog/import/nvd-cve",params=list(q.items())+[("sha256",q["sha256"])],headers=headers,content=raw).status_code==400
+    assert c.get("/catalog/datasets",headers=h).json()["datasets"]==[]
+
+
+def test_search_graph_offsets_cover_multi_source_inventory_limits(client):
+    c,h,_=client
+    # Three source profiles have a per-source record ceiling of 150k;
+    # two graph-bearing sources have a per-source edge ceiling of 200k.
+    assert c.get("/catalog/search?offset=350000",headers=h).status_code==200
+    assert c.get("/catalog/graph?offset=350000",headers=h).status_code==200
+    assert c.get("/catalog/cve?offset=150001",headers=h).status_code==422
+    assert c.get("/catalog/search?offset=450001",headers=h).status_code==422
+    assert c.get("/catalog/graph?offset=400001",headers=h).status_code==422

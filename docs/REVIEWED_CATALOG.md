@@ -64,14 +64,17 @@ integrity key stable.
 The cap is 64 MiB per original file, 64 MiB per projection, 24 snapshots and
 384 MiB archive data. No older data is automatically deleted. Smaller reviewed
 NVD pages can be useful; the source UI expressly distinguishes a subset from the
-full catalog. Extremely large or malformed source files are rejected.
+full catalog. Extremely large, malformed or unusually complex JSON structures are
+rejected before decoding. The limits permit the verified full Enterprise 19.1
+bundle but may require smaller public-source subsets for unusually large inputs.
 
 Age warnings reflect acquisition age only: 30 days NVD, 180 days MITRE, 7 days
 ThreatFox. An imported record may be historically accurate without being fresh.
 Read publisher states such as revoked, deprecated or rejected. No result means
 no match in the available local snapshot, not absence of a threat. The graph
 shows explicit source STIX relationship objects and the references listed in
-NVD records. It never manufactures an IOC-to-actor or IOC-to-CVE edge from shared
+NVD records. Edges with a retired or rejected endpoint are labeled historical
+context, not current assertion. It never manufactures an IOC-to-actor or IOC-to-CVE edge from shared
 names or malware labels. IOC values and publisher references are rendered as
 text rather than followed automatically.
 

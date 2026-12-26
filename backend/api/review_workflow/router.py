@@ -55,7 +55,7 @@ class Cancel(Request):
 def dashboard(): return wf.overview()
 
 @router.get("/evidence")
-def evidence(): return list_comparisons()
+def evidence(): return {**list_comparisons(), "required_engine_version": wf.VERSION}
 
 @router.get("/playbooks")
 def playbooks(): return {"playbooks": wf.playbooks()}

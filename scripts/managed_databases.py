@@ -107,23 +107,54 @@ def descendants(root_pid):
         seen = next_seen
 
 
+def _snapshot_owned(port, expected_pid, users):
+    if not users:
+        return False
+    owned = descendants(expected_pid)
+    return all(address == f"127.0.0.1:{port}" and pid in owned
+               for address, pid in users)
+
+
 def owned_listener(port, expected_pid):
-    users = listener_pids(port)
-    return bool(users) and all(address == f"127.0.0.1:{port}" and pid in descendants(expected_pid)
-                               for address, pid in users)
+    return _snapshot_owned(port, expected_pid, listener_pids(port))
 
 
 def wait_owned(port, proc, timeout=60):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if owned_listener(port, proc.pid):
-            return
-        if listener_pids(port):
+        # One OS listener snapshot per iteration. A socket can start listening
+        # between two independent snapshots; never misclassify our own newly
+        # bound database as a foreign service.
+        users = listener_pids(port)
+        if users:
+            if _snapshot_owned(port, proc.pid, users):
+                return
             raise RuntimeError("Local database port taken by another process; existing services were untouched.")
         if proc.poll() is not None:
             raise RuntimeError("Private database startup exited.")
         time.sleep(0.5)
     raise RuntimeError("Private database startup timed out.")
+
+
+def wait_authenticated(port, proc, probe, label, timeout=30):
+    # A listening socket is not proof of database readiness after crash
+    # recovery or an interrupted bootstrap. Probe only the known local owner,
+    # using a short independent client timeout and never sending credentials
+    # once the listener has changed identity.
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if not owned_listener(port, proc.pid):
+            raise RuntimeError("Private database listener changed during startup; existing services were untouched.")
+        try:
+            ready = probe()
+        except subprocess.TimeoutExpired:
+            ready = False
+        if ready:
+            if not owned_listener(port, proc.pid):
+                raise RuntimeError("Private database listener changed during startup; existing services were untouched.")
+            return
+        time.sleep(0.5)
+    raise RuntimeError(label + " authentication or readiness timed out.")
 
 
 def launch(args):
@@ -138,10 +169,33 @@ def mysql_admin(mysql, root_password, sql=None):
     return quiet(args, secret_env={"MYSQL_PWD": root_password}, input_text=sql, check=False)
 
 
-def pg_admin(pg, password, sql):
+def pg_admin(pg, password, sql, timeout=90):
     args = [pg / "psql.exe", "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", "postgres",
             "-d", "postgres", "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1"]
-    return quiet(args, secret_env={"PGPASSWORD": password}, input_text=sql)
+    return quiet(args, secret_env={"PGPASSWORD": password}, input_text=sql, timeout=timeout)
+
+
+def mysql_app_ready(mysql, password):
+    args = [mysql / "mysql.exe", "--no-defaults", "--protocol=tcp", "--host=127.0.0.1",
+            f"--port={MYSQL_PORT}", "--user=" + APP_USER, "--database=netfusion2_frontend",
+            "--ssl-mode=REQUIRED", "--connect-timeout=3", "--batch"]
+    return quiet(args, secret_env={"MYSQL_PWD": password}, input_text="SELECT 1;",
+                 timeout=5, check=False).returncode == 0
+
+
+def pg_admin_ready(pg, password):
+    try:
+        pg_admin(pg, password, "SELECT 1;", timeout=5)
+        return True
+    except subprocess.CalledProcessError:
+        return False
+
+
+def pg_app_ready(pg, password):
+    args = [pg / "psql.exe", "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", APP_USER,
+            "-d", "netfusion2_backend", "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1"]
+    return quiet(args, secret_env={"PGPASSWORD": password, "PGCONNECT_TIMEOUT": "3"},
+                 input_text="SELECT 1;", timeout=5, check=False).returncode == 0
 
 
 def establish_mysql(mysql, base, app, root_password):
@@ -196,6 +250,9 @@ def establish_mysql(mysql, base, app, root_password):
                 raise RuntimeError("Private MySQL account provisioning failed.")
             marker.write_text("1", encoding="ascii")
             temp_auth.unlink(missing_ok=True)
+        # Provisioned-marker presence does not prove the app database can
+        # accept a query. Every launch checks the actual dedicated identity.
+        wait_authenticated(MYSQL_PORT, p, lambda: mysql_app_ready(mysql, app), "Private MySQL app database")
         return p
     except BaseException:
         stop_mysql(mysql, p, root_password, temp_auth)
@@ -237,16 +294,7 @@ def establish_pg(pg, base, app, admin):
     try:
         wait_owned(PG_PORT, proc)
         # The socket may begin listening while crash recovery is still settling.
-        for attempt in range(30):
-            try:
-                pg_admin(pg, admin, "SELECT 1;")
-                break
-            except subprocess.CalledProcessError:
-                if not owned_listener(PG_PORT, proc.pid):
-                    raise RuntimeError("Private PostgreSQL listener changed during startup.")
-                time.sleep(1)
-        else:
-            raise RuntimeError("Private PostgreSQL administrator unavailable.")
+        wait_authenticated(PG_PORT, proc, lambda: pg_admin_ready(pg, admin), "Private PostgreSQL administrator")
         if not marker.exists():
             pg_admin(pg, admin, f"""
 DO $$ BEGIN
@@ -259,6 +307,7 @@ SELECT 'CREATE DATABASE netfusion2_backend OWNER {APP_USER}' WHERE NOT EXISTS
  (SELECT FROM pg_database WHERE datname='netfusion2_backend')\\gexec
 """)
             marker.write_text("1", encoding="ascii")
+        wait_authenticated(PG_PORT, proc, lambda: pg_app_ready(pg, app), "Private PostgreSQL app database")
         return proc
     except BaseException:
         stop_pg(pg, data, proc)
@@ -291,6 +340,9 @@ def managed_databases(root):
     if any(listener_pids(port) for port in (MYSQL_PORT, PG_PORT)):
         raise RuntimeError("Private database port in use. No existing service stopped.")
     native, own = config(root / ".env.native"), config(root / ".env")
+    if (any(not native.get(key, "").strip() for key in ("NF_NATIVE_MYSQL_URL", "NF_NATIVE_POSTGRES_URL")) or
+            any(not own.get(key, "").strip() for key in ("NF_MYSQL_ROOT_PASSWORD", "NF_POSTGRES_PASSWORD"))):
+        raise RuntimeError("Private managed database configuration is incomplete. Existing configuration and data are preserved; recover the original credentials from backup.")
     myapp = app_password(native["NF_NATIVE_MYSQL_URL"], "mysql", MYSQL_PORT, "netfusion2_frontend")
     pgapp = app_password(native["NF_NATIVE_POSTGRES_URL"], "postgresql", PG_PORT, "netfusion2_backend")
     myroot = validated_password(own["NF_MYSQL_ROOT_PASSWORD"])
