@@ -19,8 +19,22 @@ LAYOUT = "frontend-standalone-v1"
 PRISMA = "node_modules/prisma/build/index.js"
 
 
+def _fs_path(path):
+    path = Path(path)
+    if os.name != "nt":
+        return path
+    value = os.path.abspath(os.fspath(path))
+    slash = chr(92)
+    prefix = slash * 2 + "?" + slash
+    if value.startswith(prefix):
+        return Path(value)
+    if value.startswith(slash * 2):
+        return Path(prefix + "UNC" + slash + value[2:])
+    return Path(prefix + value)
+
+
 def _ordinary(path):
-    info = path.lstat()
+    info = _fs_path(path).lstat()
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
         raise ValueError("Frontend deployment path is redirected.")
     if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
@@ -29,6 +43,7 @@ def _ordinary(path):
 
 
 def _copy_tree(source, target, *, skip_nested_modules=False, exclude=None, relative=""):
+    source, target = _fs_path(source), _fs_path(target)
     info = _ordinary(source)
     if stat.S_ISDIR(info.st_mode):
         if target.exists():
@@ -55,11 +70,12 @@ def _closure(front, direct):
     # Follow npm's installed nested resolution using exact package-lock paths,
     # including optional/peer dependencies actually present for this platform.
     # Never resolve fresh semver or install a different package at runtime.
+    front = _fs_path(front)
     _ordinary(front)
     _ordinary(front/"node_modules")
     _ordinary(front/"package-lock.json")
     lock = json.loads((front/"package-lock.json").read_text(encoding="utf-8"))["packages"]
-    root = front.resolve()
+    root = _fs_path(front.resolve())
     seen = set()
 
     def resolve(parent, name):
@@ -130,6 +146,7 @@ def _omit_image_optimizer(rel):
 
 
 def _verified_unoptimized(standalone):
+    standalone = _fs_path(standalone)
     settings = json.loads((standalone/".next/required-server-files.json").read_text(encoding="utf-8"))["config"]
     return settings.get("images",{}).get("unoptimized") is True
 
@@ -203,6 +220,7 @@ def _package_notices(front, deployment):
     # the non-executable notice inventory to one file to avoid hashing thousands
     # of tiny notices at startup. A missing conventional notice is explicitly
     # flagged for review rather than claimed to be full legal certification.
+    front, deployment = _fs_path(front), _fs_path(deployment)
     packages=json.loads((front/"package-lock.json").read_text(encoding="utf-8"))["packages"]
     records=[]
     source_path=front/"third-party-notices"/"upstream-licenses.json"
@@ -285,6 +303,8 @@ def prepared_layout(root):
 
 
 def check_layout(deployment):
+    original = deployment
+    deployment = _fs_path(deployment)
     app = deployment/"app"
     migration = deployment/"migrations"
     expected = [
@@ -312,7 +332,7 @@ def check_layout(deployment):
             raise ValueError("Prepared Windows Prisma client query engine missing.")
     elif not any(p.is_file() for p in engines):
         raise ValueError("Prepared Prisma client query engine missing.")
-    return app, migration
+    return original/"app", original/"migrations"
 
 
 def prepare(root, node, build_env, *, quarantine_build=True):
@@ -367,4 +387,4 @@ def prepare(root, node, build_env, *, quarantine_build=True):
         return check_layout(target)
     finally:
         if not moved and stage.exists():
-            shutil.rmtree(stage)
+            shutil.rmtree(_fs_path(stage))

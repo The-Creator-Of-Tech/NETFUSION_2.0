@@ -113,4 +113,36 @@ class VendorArchive(unittest.TestCase):
             bad=subprocess.run([sys.executable,str(script)],capture_output=True)
             self.assertNotEqual(bad.returncode,0)
 
+class WindowsLongPathRegression(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows extended paths")
+    def test_long_path_copy_and_integrity_tamper_detection(self):
+        import os
+        cache = runpy.run_path(str(Path(__file__).resolve().parents[2]/"scripts/prepared_dependencies.py"))
+        root = Path(tempfile.mkdtemp(prefix="nf-long-"))
+        native = deploy["_fs_path"]
+        try:
+            source = root/"source"
+            destination = root/"frontend-stage-" / "app"
+            relative = Path(*(["nested_"+"a"*55]*4))/"route_client-reference-manifest.js"
+            long_source = source/relative
+            long_target = destination/relative
+            self.assertGreater(len(str(long_target)), 260)
+            self.assertTrue(str(native(long_target)).startswith(chr(92)*2+"?"+chr(92)))
+            native(long_source.parent).mkdir(parents=True)
+            native(long_source).write_bytes(b"original")
+            deploy["_copy_tree"](source,destination)
+            self.assertEqual(native(long_target).read_bytes(),b"original")
+            def digest():
+                value=hashlib.sha256()
+                cache["_entry_digest"](destination,value,"runtime/frontend-prepared/app",set())
+                return value.hexdigest()
+            original=digest()
+            info=native(long_target).stat()
+            native(long_target).write_bytes(b"tampered")
+            os.utime(native(long_target),ns=(info.st_atime_ns,info.st_mtime_ns))
+            self.assertNotEqual(digest(),original)
+        finally:
+            shutil.rmtree(native(root))
+
+
 if __name__=="__main__": unittest.main(verbosity=2)

@@ -38,12 +38,26 @@ def build_environment(source, cache, backend=False):
     return env
 
 
+def _fs_path(path):
+    path = Path(path)
+    if os.name != "nt":
+        return path
+    value = os.path.abspath(os.fspath(path))
+    slash = chr(92)
+    prefix = slash * 2 + "?" + slash
+    if value.startswith(prefix):
+        return Path(value)
+    if value.startswith(slash * 2):
+        return Path(prefix + "UNC" + slash + value[2:])
+    return Path(prefix + value)
+
+
 def _entry_digest(path, digest, rel, skip, buffer=None, progress=None, info=None, inventory=None):
     # DirEntry.stat(follow_symlinks=False) reuses Windows directory enumeration
     # metadata without a separate lstat/is_symlink call per file. Metadata is
     # used ONLY to identify the path type; every regular file is still read and
     # SHA-256 hashed in full, including files with unchanged size/timestamps.
-    path = os.fspath(path)
+    path = os.fspath(_fs_path(path))
     if buffer is None:
         buffer = bytearray(256 * 1024)
     if info is None:
