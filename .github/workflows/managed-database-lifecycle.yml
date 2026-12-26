@@ -52,10 +52,13 @@ jobs:
                 if ($proof.status -eq 'FAIL' -and $proof.step -in @('preflight','new-configuration','retained-configuration','database-startup','mysql-version','postgres-version','mysql-binding','postgres-binding','mysql-identity','postgres-identity','postgres-role','mysql-grants','mysql-insert','postgres-insert','mysql-row','postgres-row','database-stop','shutdown','integrity')) {
                   $origin = if ($proof.origin -in @('fixture','managed_databases','establish_mysql','establish_pg','wait_owned','wait_authenticated','listener_pids','descendants','quiet','launch','publish_initial_mysql_auth','_move_new_file','mysql_admin','mysql_app_ready','pg_admin','pg_admin_ready','pg_app_ready','stop_mysql','stop_pg','app_password','validated_password','config')) { $proof.origin } else { 'other' }
                   $component = if ($proof.component -in @('managed_databases','establish_mysql','establish_pg','stop_mysql','stop_pg')) { $proof.component } else { 'fixture' }
+                  $operation = if ($proof.operation -in @('mysql-initialize','postgres-initdb','postgres-provision','mysql-admin','listener-inspection')) { $proof.operation } else { 'other' }
                   $exitClass = if ($proof.exit_class -in @('exit-1','exit-2','exit-3','dll-missing','dll-init','access-violation')) { $proof.exit_class } else { 'other' }
+                  $pgInitClasses = @($proof.pg_init_categories | Where-Object { $_ -in @('privileged-token','permission-denied','path-too-long','missing-file','child-postgres-failed','directory-create','directory-not-empty','password-file','locale','shared-memory','bootstrap-failed','dll-load') }) -join ','
+                  if (-not $pgInitClasses) { $pgInitClasses = 'none' }
                   $kind = if ($proof.error_type -in @('RuntimeError','CalledProcessError','TimeoutExpired','OSError','FileNotFoundError','PermissionError','UnicodeDecodeError','ValueError','KeyError','TypeError')) { $proof.error_type } else { 'other' }
                   $reason = if ($proof.reason -in @('startup-exited','startup-timeout','listener-owner-refused','listener-owner-changed','mysql-admin-init','mysql-provision','mysql-init-incomplete','mysql-init-credential','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness')) { $proof.reason } else { 'unspecified' }
-                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $kind / $reason / $exitClass."
+                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $operation / $kind / $reason / $exitClass / $pgInitClasses."
                 }
               }
             }

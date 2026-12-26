@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import runpy
 import secrets
 import subprocess
+import tempfile
+from unittest.mock import patch
 import sys
 import time
 
@@ -46,6 +48,50 @@ SAFE_ERRORS = {
     "Private PostgreSQL administrator authentication or readiness timed out.": "postgres-admin-readiness",
     "Private PostgreSQL app database authentication or readiness timed out.": "postgres-app-readiness",
 }
+# Only fixed, nonsecret classifications of vendor messages; never retain
+# or report text, filenames, command lines, usernames, passwords or snippets.
+PG_INIT_CLASSES = {
+    "privileged-token": (b"cannot be run as root", b"administrative permissions", b"administrator privileges", b"administrative privileges", b"restricted token", b"privileged user"),
+    "permission-denied": (b"permission denied", b"access is denied", b"access denied", b"operation not permitted"),
+    "path-too-long": (b"path too long", b"filename too long", b"file name too long", b"filename or extension is too long", b"file name or extension is too long"),
+    "missing-file": (b"no such file or directory", b"the system cannot find the file", b"could not find the file"),
+    "child-postgres-failed": (b"program \"postgres", b"program \'postgres", b"child process exited", b"child process failed", b"could not execute", b"could not start process"),
+    "directory-create": (b"could not create directory", b"could not change directory", b"could not access directory", b"could not open directory"),
+    "directory-not-empty": (b"exists but is not empty", b"directory is not empty", b"directory exists but is not empty"),
+    "password-file": (b"could not open password file", b"could not read password file", b"password file is empty"),
+    "locale": (b"invalid locale", b"locale name", b"could not find suitable text search configuration"),
+    "shared-memory": (b"shared memory", b"shmem"),
+    "bootstrap-failed": (b"bootstrap script", b"running bootstrap script", b"post-bootstrap initialization"),
+    "dll-load": (b"could not load library", b"entry point", b"cannot load", b"dll was not found", b"dll not found"),
+}
+
+
+def pg_init_categories(data):
+    lowered = data.lower()
+    return sorted(category for category, patterns in PG_INIT_CLASSES.items()
+                  if any(pattern in lowered for pattern in patterns))
+
+
+def intercept_pg_initdb(run):
+    def wrapped(args, **kwargs):
+        # Only the production helper's exact PostgreSQL initialization. Keep
+        # all original invocation args/env/check/timeouts/ownership; only route
+        # discarded output to unnamed private scratch streams for classification.
+        if not isinstance(args, (list, tuple)) or not args or PureWindowsPath(str(args[0])).name.lower() != "initdb.exe":
+            return run(args, **kwargs)
+        if kwargs.get("stdout") != subprocess.DEVNULL or kwargs.get("stderr") != subprocess.DEVNULL:
+            return run(args, **kwargs)
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            try:
+                return run(args, **dict(kwargs, stdout=stdout, stderr=stderr))
+            except subprocess.CalledProcessError as exc:
+                stdout.seek(0)
+                stderr.seek(0)
+                exc.pg_init_categories = pg_init_categories(stdout.read(65536) + b"\n" + stderr.read(65536))
+                raise
+    return wrapped
+
+
 EXCEPTION_TYPES = {"RuntimeError", "CalledProcessError", "TimeoutExpired", "OSError",
                    "FileNotFoundError", "PermissionError", "UnicodeDecodeError",
                    "ValueError", "KeyError", "TypeError"}
@@ -53,6 +99,7 @@ EXCEPTION_TYPES = {"RuntimeError", "CalledProcessError", "TimeoutExpired", "OSEr
 
 def failure_diagnostic(exc):
     origin = component = "fixture"
+    operation = "other"
     trace = exc.__traceback__
     while trace is not None:
         code = trace.tb_frame.f_code
@@ -62,12 +109,27 @@ def failure_diagnostic(exc):
                 component = origin
         trace = trace.tb_next
     kind = type(exc).__name__
-    # Only bounded, known process exit classes; never inspect process argv.
+    # Inspect only the exact command basename and fixed switch, never retain or
+    # report a command line or SQL argument. The fixture cannot emit arbitrary
+    # executable names, paths, passwords or user input through this category.
+    if isinstance(exc, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and isinstance(exc.cmd, (list, tuple)) and exc.cmd:
+        name = PureWindowsPath(str(exc.cmd[0])).name.lower()
+        if name == "mysqld.exe" and "--initialize" in exc.cmd:
+            operation = "mysql-initialize"
+        elif name == "initdb.exe":
+            operation = "postgres-initdb"
+        elif name == "psql.exe" and component == "establish_pg":
+            operation = "postgres-provision"
+        elif name == "mysql.exe" and component == "establish_mysql":
+            operation = "mysql-admin"
+        elif name == "netstat.exe":
+            operation = "listener-inspection"
+    # Only bounded, known process exit classes; never emit process argv.
     code = exc.returncode & 0xffffffff if isinstance(exc, subprocess.CalledProcessError) else None
     exit_class = {1: "exit-1", 2: "exit-2", 3: "exit-3", 0xC0000135: "dll-missing",
                   0xC0000142: "dll-init", 0xC0000005: "access-violation"}.get(code, "other")
-    return {"component": component, "origin": origin, "error_type": kind if kind in EXCEPTION_TYPES else "other",
-            "exit_class": exit_class,
+    return {"component": component, "origin": origin, "operation": operation, "error_type": kind if kind in EXCEPTION_TYPES else "other",
+            "exit_class": exit_class, "pg_init_categories": getattr(exc, "pg_init_categories", []),
             "reason": SAFE_ERRORS.get(str(exc), "unspecified") if type(exc) is RuntimeError else "unspecified"}
 
 ROW = "NetFusion managed database synthetic acceptance row"
@@ -184,7 +246,7 @@ def exercise(root, phase):
         my, post = probes(db, mysql, pg, native)
         step = "database-startup"
         started = time.monotonic()
-        with db["managed_databases"](workspace):
+        with patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run)), db["managed_databases"](workspace):
             ready_seconds = round(time.monotonic() - started, 3)
             step = "mysql-version"
             require(my("SELECT VERSION();").startswith("8.4.9"), "Unexpected pinned MySQL version")
