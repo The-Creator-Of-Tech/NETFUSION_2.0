@@ -1,5 +1,13 @@
 # NetFusion 2.0
 
+## Download for Windows
+
+**[⬇ Download NetFusion 2.0 Desktop Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+
+[Portable ZIP and checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.0-windows-pilot) · [Quick installation instructions](INSTALL-WINDOWS.md)
+
+The Windows x64 pilot installer is a separate GitHub Release asset. **Code → Download ZIP** is source code only. Verify the checksum before installing and follow the prerequisite/database setup guide; the build is unsigned and not enterprise-certified.
+
 Evidence-first network investigation workspace. This is a separate, security-remediated **private-lab candidate** derived from NetFusion's original public frontend and backend. It is not a certified enterprise SOC platform, a production monitoring service, or an EDR.
 
 The original repositories remain unchanged. This repository is a clean source snapshot without old Git history, credentials, database files, customer captures or stored sessions.
