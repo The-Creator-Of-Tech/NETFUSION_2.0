@@ -35,6 +35,10 @@ while True:
     if time.monotonic() > deadline: raise RuntimeError("Frontend did not start")
     time.sleep(3)
 print("PASS login page reachable")
+assert call(public, "/")[0] == 200, "Public landing route unavailable"
+assert call(public, "/favicon.ico")[0] == 200, "Favicon route unavailable"
+assert call(public, "/api/health")[0] == 401, "Unauthenticated health API did not reject request"
+print("PASS landing, favicon and protected health routes")
 assert call(public, "/api/projects")[0] == 401, "Unauthenticated projects API did not reject request"
 print("PASS unauthenticated project access denied")
 jar = http.cookiejar.CookieJar()
@@ -56,4 +60,8 @@ print("PASS generated owner can sign in and view provisioned project")
 status, data = call(session, "/api/projects/" + cfg["NETFUSION_PROJECT_ID"])
 assert status == 200, f"Provisioned project unavailable: {status}"
 print("PASS scoped project detail available")
+status, data = call(session, "/api/health")
+assert status == 200, f"Authenticated health endpoint failed: {status}"
+assert json.loads(data).get("database") == "healthy", "Authenticated database readiness failed"
+print("PASS authenticated health and database readiness")
 print("Local smoke passed. No live network action was attempted.")

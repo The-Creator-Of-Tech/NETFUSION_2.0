@@ -120,3 +120,57 @@ packages, backend/frontend package builds, receipt, schemas or services).
 If the first launch is interrupted, click **Start NetFusion** to retry. The
 managed startup deadline is 45 minutes; you can cancel at any time. No raw
 installer output, secrets or connection strings are copied into status messages.
+
+### Full-content verification performance candidate
+
+On every launch, the managed application verifies each official cached runtime
+archive, then reads and hashes each extracted file in the immutable runtime
+trees and all prepared application dependency files. No timestamp, file length,
+antivirus exclusion, or assumed prior launch replaces the full-content hashes.
+The receipt's deterministic ordered directory/file digest format is unchanged.
+A performance candidate uses one reusable streaming buffer per traversal and
+Windows directory enumeration metadata only to recognize file type. It displays
+per-runtime and prepared-file counts and elapsed seconds during verification.
+Parallel verification is benchmark-only pending evidence of a real Windows
+speedup. The Windows packaging workflow includes a synthetic, complete-content
+digest-equivalence benchmark; its measurements do not establish the laptop's
+actual restart duration.
+
+### PostgreSQL server and command-line profile
+
+This candidate uses the same complete pinned, SHA-256 verified EDB PostgreSQL
+17.12 upstream archive and keeps the full download (including documentation and
+original notices) locally. The extracted app-private directory has a distinct,
+versioned `postgres-server-cli-v1` identity and records the profile plus the
+upstream archive SHA-256 in its integrity-checked tree. It retains all files in
+`bin`, `lib` and `share`, backup/restore tools and vendor root notices, and
+does not extract the separate optional `pgAdmin 4`, `StackBuilder`, `doc` or
+`include` trees. Every archive record still passes path, type, size and
+collision validation, and every retained file is hashed on every start.
+Unexpected retained-tree files invalidate integrity; repair stages from the
+verified original archive. Existing full runtime directories, workspaces and
+database data remain untouched.
+
+EDB documents PostgreSQL Server, pgAdmin, Stack Builder and Command Line Tools
+as separately selectable components:
+https://www.enterprisedb.com/docs/supported-open-source/postgresql/installing/windows/
+This is a private extraction profile of the user-downloaded vendor archive, not
+a redistributable repackaged PostgreSQL installer. Actual Windows private
+initialization, owner authentication, backup/restore, shutdown/restart and
+evidence workflow checks remain mandatory before approval.
+
+### Prepared deployment and Next route cache
+
+The exact locked Next.js 15.5.31 implementation accepts
+`experimental.isrFlushToDisk: false`; its server passes that option to the
+filesystem incremental cache, and both generated response writes and immutable
+seed promotion honor it. The managed desktop uses bounded in-memory response
+caching instead of creating mutable response files beneath the verified
+`.next/server` tree. The integrity receipt still hashes that complete tree,
+including any unexpected files; it never exempts HTML, RSC or response-cache
+payloads. The Windows service-only CI fixture now exercises real public landing,
+login, favicon and authenticated/unauthenticated health/evidence routes before
+and after restart, validates the complete actual prepared receipt after each
+stop, confirms the cache-hit startup marker, detects any replacement venv and
+checks unchanged receipt/evidence. This is separate from the mandatory licensed
+Npcap native desktop integration gate.

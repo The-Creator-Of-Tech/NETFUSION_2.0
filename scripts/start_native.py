@@ -80,8 +80,20 @@ def prisma(workspace, schema_args, env):
         raise RuntimeError("Prepared Prisma CLI missing. Reopen NetFusion to repair dependencies.")
     run([node, executable, *schema_args], workspace, env)
 
+def check_progress():
+    started = last_report = time.monotonic()
+    files = 0
+    def report():
+        nonlocal files, last_report
+        files += 1
+        now = time.monotonic()
+        if now - last_report >= 5:
+            print(f"NF_DESKTOP:HASH_PROGRESS:{files}:{int(now - started)}", flush=True)
+            last_report = now
+    return report
+
 phase("VERIFY_DEPS")
-prepared = managed and helper["valid_receipt"](ROOT, receipt, runtime_version)
+prepared = managed and helper["valid_receipt"](ROOT, receipt, runtime_version, check_progress())
 if not prepared:
     receipt.unlink(missing_ok=True)
     print("Preparing verified local application dependencies and builds.", flush=True)
@@ -101,7 +113,7 @@ if not prepared:
     run([npm,"run","build"],FRONT,build_fe)
     if managed:
         phase("RECEIPT")
-        helper["write_receipt"](ROOT, receipt, runtime_version)
+        helper["write_receipt"](ROOT, receipt, runtime_version, check_progress())
 else:
     print("Verified prepared application dependencies; offline restart without rebuilding.", flush=True)
 

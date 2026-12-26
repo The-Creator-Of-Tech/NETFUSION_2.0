@@ -11,6 +11,8 @@ internal static class Program
         if (args.Length == 1 && args[0] == "--self-test")
             return OriginPolicy.SelfTest() && WorkspaceInitializer.SelfTest() && ManagedSetup.SelfTest() ? 0 : 1;
 #if DESKTOP_SMOKE
+        if (args.Length == 2 && args[0] == "--postgres-profile-smoke" && Path.IsPathFullyQualified(args[1]))
+            return ManagedSetup.PostgresProfileVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
         if (args.Length == 3 && args[0] == "--native-start-smoke" &&
             Path.IsPathFullyQualified(args[1]) && Path.IsPathFullyQualified(args[2]))
             return NativeStartSmokeAsync(args[1], args[2]).GetAwaiter().GetResult();

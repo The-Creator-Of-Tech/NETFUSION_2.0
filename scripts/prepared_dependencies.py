@@ -38,21 +38,43 @@ def build_environment(source, cache, backend=False):
     return env
 
 
-def _entry_digest(path, digest, rel, skip):
-    info = path.lstat()
-    if path.is_symlink() or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+def _entry_digest(path, digest, rel, skip, buffer=None, progress=None, info=None):
+    # DirEntry.stat(follow_symlinks=False) reuses Windows directory enumeration
+    # metadata without a separate lstat/is_symlink call per file. Metadata is
+    # used ONLY to identify the path type; every regular file is still read and
+    # SHA-256 hashed in full, including files with unchanged size/timestamps.
+    path = os.fspath(path)
+    if buffer is None:
+        buffer = bytearray(256 * 1024)
+    if info is None:
+        info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
         raise ValueError("A prepared dependency path is redirected.")
     digest.update(rel.encode("utf-8")); digest.update(b"\0")
     if stat.S_ISDIR(info.st_mode):
         digest.update(b"D")
-        for child in sorted(path.iterdir(), key=lambda p: p.name):
+        with os.scandir(path) as entries:
+            children = sorted(entries, key=lambda child: child.name)
+        for child in children:
             childrel = rel + "/" + child.name
             if childrel not in skip:
-                _entry_digest(child, digest, childrel, skip)
+                _entry_digest(child.path, digest, childrel, skip, buffer, progress,
+                              child.stat(follow_symlinks=False))
     elif stat.S_ISREG(info.st_mode):
         digest.update(b"F")
-        with path.open("rb") as stream:
-            digest.update(hashlib.file_digest(stream, "sha256").digest())
+        # Reuse one fixed-size buffer for this traversal instead of allocating
+        # hashlib.file_digest's per-file buffer tens of thousands of times.
+        # Read until EOF, never shortcut based on cached file size or mtime.
+        data = hashlib.sha256()
+        view = memoryview(buffer)
+        with open(path, "rb", buffering=0) as stream:
+            count = stream.readinto(buffer)
+            while count:
+                data.update(view[:count])
+                count = stream.readinto(buffer)
+        digest.update(data.digest())
+        if progress:
+            progress()
     else:
         raise ValueError("Special dependency path refused.")
 
@@ -73,29 +95,30 @@ def input_fingerprint(root, runtime_version):
     return digest.hexdigest()
 
 
-def prepared_fingerprint(root):
+def prepared_fingerprint(root, progress=None):
     digest = hashlib.sha256()
     skip = {"frontend/.next/cache", "frontend/.next/trace", "frontend/.next/diagnostics"}
+    buffer = bytearray(256 * 1024)
     for relative in ("runtime/venv", "backend/node_modules", "backend/dist",
                      "frontend/node_modules", "frontend/.next"):
-        _entry_digest(root / relative, digest, relative, skip)
+        _entry_digest(root / relative, digest, relative, skip, buffer, progress)
     return digest.hexdigest()
 
 
-def valid_receipt(root, receipt, runtime_version):
+def valid_receipt(root, receipt, runtime_version, progress=None):
     try:
         if receipt.stat().st_size > 4096:
             return False
         recorded = json.loads(receipt.read_text(encoding="utf-8"))
         return recorded == {"v": 1, "inputs": input_fingerprint(root, runtime_version),
-                            "prepared": prepared_fingerprint(root)}
+                            "prepared": prepared_fingerprint(root, progress)}
     except (OSError, ValueError, TypeError):
         return False
 
 
-def write_receipt(root, receipt, runtime_version):
+def write_receipt(root, receipt, runtime_version, progress=None):
     value = {"v": 1, "inputs": input_fingerprint(root, runtime_version),
-             "prepared": prepared_fingerprint(root)}
+             "prepared": prepared_fingerprint(root, progress)}
     tmp = receipt.with_name(receipt.name + "." + uuid.uuid4().hex)
     with tmp.open("x", encoding="utf-8") as stream:
         json.dump(value, stream)

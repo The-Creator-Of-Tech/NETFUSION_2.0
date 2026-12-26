@@ -11,12 +11,12 @@ namespace NetFusion.Desktop;
 /// <summary>Per-user app-owned runtime provisioning; never alters the machine PATH or installs database services.</summary>
 internal static class ManagedSetup
 {
-    private sealed record Package(string Key, string Name, string Url, string Sha256, string RelativeExecutable, bool Tar = false);
+    private sealed record Package(string Key, string Name, string Url, string Sha256, string RelativeExecutable, bool Tar = false, string Profile = "full");
     private static readonly Package[] Packages = [
         new("node-24.22.3", "Node.js 24", "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip", "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f", @"node-v24.22.3-win-x64\node.exe"),
         new("python-3.12.16", "Python 3.12.16 (Astral portable CPython)", "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz", "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81", @"python\python.exe", true),
         new("mysql-8.4.9", "MySQL Community Server 8.4", "https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.9-winx64.zip", "5795ba250e89290f7507ed3bcc6a655be373616abb58b877acdea71e1b8f4e8c", @"mysql-8.4.9-winx64\bin\mysqld.exe"),
-        new("postgres-17.12", "PostgreSQL 17.12 (EDB)", "https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip", "a8cc32b7b87f849fe02f53a07a08f5f3fea1941bd607d347f1454e0502806a08", @"pgsql\bin\postgres.exe")
+        new("postgres-17.12", "PostgreSQL 17.12 (EDB)", "https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip", "a8cc32b7b87f849fe02f53a07a08f5f3fea1941bd607d347f1454e0502806a08", @"pgsql\bin\postgres.exe", Profile: "postgres-server-cli-v1")
     ];
     internal static string Home => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetFusion2", "Managed");
 
@@ -132,7 +132,47 @@ internal static class ManagedSetup
         return p;
     }
 
-    private static void Extract(string archive, string stage, bool tar, CancellationToken ct)
+    private const string PostgresProfile = "postgres-server-cli-v1";
+    private static readonly HashSet<string> PostgresOptional = new(
+        ["pgAdmin 4", "StackBuilder", "doc", "include"], StringComparer.OrdinalIgnoreCase);
+    private static string RuntimeDirectoryName(Package p) =>
+        p.Key + "-" + p.Sha256[..12] + (p.Profile == "full" ? "" : "-" + p.Profile);
+    private static string ProfileRecord(Package p) => p.Profile + "\n" + p.Sha256.ToLowerInvariant() + "\n";
+
+    // EDB's Windows installer treats pgAdmin and StackBuilder as optional,
+    // independent applications. NetFusion runs only the private server and
+    // command-line tools. Keep all bin/lib/share and root files/notices; omit
+    // only those optional GUI trees and developer/documentation trees from
+    // this exact pinned archive. The complete archive itself remains cached,
+    // checksummed and available with its original documentation and notices.
+    private static bool IncludeEntry(Package p, string name)
+    {
+        if (p.Profile == "full") return true;
+        if (p.Profile != PostgresProfile) throw new InvalidDataException("Unknown runtime extraction profile.");
+        string[] parts = name.TrimEnd('/').Split('/');
+        if (parts.Length < 2 || !parts[0].Equals("pgsql", StringComparison.OrdinalIgnoreCase))
+            return true; // preserve root directories/files and any unknown, non-optional component
+        return !PostgresOptional.Contains(parts[1]);
+    }
+
+    private static bool RequiredProfileFilesPresent(string target, Package p)
+    {
+        if (!File.Exists(Path.Combine(target, p.RelativeExecutable))) return false;
+        if (p.Profile == "full") return true;
+        if (p.Profile != PostgresProfile) return false;
+        string pg = Path.Combine(target, "pgsql");
+        // A slim runtime retains the entire server and CLI dependency surface,
+        // including backup/restore utilities, all libraries/extensions and
+        // timezone/locale/message data. Do not use fragile DLL allowlists.
+        return new[] { "postgres.exe", "initdb.exe", "pg_ctl.exe", "psql.exe",
+                        "pg_isready.exe", "pg_dump.exe", "pg_restore.exe" }
+            .All(exe => File.Exists(Path.Combine(pg, "bin", exe))) &&
+            Directory.Exists(Path.Combine(pg, "lib")) &&
+            Directory.Exists(Path.Combine(pg, "share")) &&
+            !PostgresOptional.Any(dir => Directory.Exists(Path.Combine(pg, dir)) || File.Exists(Path.Combine(pg, dir)));
+    }
+
+    private static void Extract(string archive, string stage, Package package, CancellationToken ct)
     {
         long total = 0; int entries = 0;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -143,7 +183,15 @@ internal static class ManagedSetup
                 throw new InvalidDataException("Runtime archive extraction exceeded limits.");
             string path = EntryPath(stage, name);
             if (!seen.Add(path)) throw new InvalidDataException("Runtime archive duplicate path.");
-            if (directory) { if (bytes != 0) throw new InvalidDataException("Invalid directory record."); Directory.CreateDirectory(path); return; }
+            // Validate every upstream entry, including omitted optional files.
+            // Never skip path/collision/type/size checks merely because an
+            // archive record will not be materialized into the runtime tree.
+            if (path.Equals(Path.Combine(stage, ".runtime-integrity"), StringComparison.OrdinalIgnoreCase) ||
+                path.Equals(Path.Combine(stage, ".runtime-layout"), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Runtime archive contains a reserved integrity marker.");
+            if (directory && bytes != 0) throw new InvalidDataException("Invalid directory record.");
+            if (!IncludeEntry(package, name)) return;
+            if (directory) { Directory.CreateDirectory(path); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
             if (data is null && bytes != 0) throw new InvalidDataException("Missing archive record.");
@@ -162,7 +210,7 @@ internal static class ManagedSetup
             }
         }
         using var input = File.OpenRead(archive);
-        if (tar)
+        if (package.Tar)
         {
             using var gzip = new GZipStream(input, CompressionMode.Decompress);
             using var reader = new TarReader(gzip);
@@ -199,7 +247,8 @@ internal static class ManagedSetup
         {
             token.ThrowIfCancellationRequested();
             string archive = Path.Combine(cache, p.Key + (p.Tar ? ".tar.gz" : ".zip"));
-            string target = Path.Combine(runtimes, p.Key + "-" + p.Sha256[..12]);
+            string target = Path.Combine(runtimes, RuntimeDirectoryName(p));
+            progress.Report("Verifying " + p.Name + " cached vendor archive…");
             await Download(archive, p, progress, token);
             // Repair only the app-owned, versioned runtime tree. Download has
             // verified the vendor archive (cached unless actually corrupt).
@@ -218,7 +267,7 @@ internal static class ManagedSetup
         Environment.SetEnvironmentVariable("PYTHONDONTWRITEBYTECODE", "1");
     }
 
-    private static bool PrivateTreeMatches(string target, Package p, CancellationToken token)
+    private static bool PrivateTreeMatches(string target, Package p, CancellationToken token, IProgress<string>? progress = null)
     {
         var info = new DirectoryInfo(target);
         if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0) return false;
@@ -226,9 +275,17 @@ internal static class ManagedSetup
         var markerInfo = new FileInfo(marker);
         if (!markerInfo.Exists || markerInfo.Length != 64 ||
             (markerInfo.Attributes & FileAttributes.ReparsePoint) != 0 ||
-            !File.Exists(Path.Combine(target, p.RelativeExecutable))) return false;
+            !RequiredProfileFilesPresent(target, p)) return false;
+        if (p.Profile != "full")
+        {
+            string layout = Path.Combine(target, ".runtime-layout");
+            var layoutInfo = new FileInfo(layout);
+            if (!layoutInfo.Exists || layoutInfo.Length > 256 ||
+                (layoutInfo.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                File.ReadAllText(layout) != ProfileRecord(p)) return false;
+        }
         string expected = File.ReadAllText(marker);
-        return ValidHash(expected) && string.Equals(expected, TreeDigest(target, token), StringComparison.Ordinal);
+        return ValidHash(expected) && string.Equals(expected, TreeDigest(target, token, p.Name, progress), StringComparison.Ordinal);
     }
 
     // Never repair by deleting unexpected individual files or blessing a changed
@@ -241,7 +298,8 @@ internal static class ManagedSetup
         // another package might sit behind a reparse point.
         if (existing && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("Private runtime directory is redirected; no files were changed.");
-        if (existing && await Task.Run(() => PrivateTreeMatches(target, p, token), token))
+        if (existing) progress.Report("Verifying " + p.Name + " private runtime files…");
+        if (existing && await Task.Run(() => PrivateTreeMatches(target, p, token, progress), token))
             return;
         progress.Report(existing ? "Repairing " + p.Name + " from its verified archive…" : "Verifying and unpacking " + p.Name + "…");
         // Keep an explicit integrity check here too, so this routine cannot be
@@ -251,12 +309,17 @@ internal static class ManagedSetup
         PrivateDirectory(stage);
         try
         {
-            await Task.Run(() => Extract(archive, stage, p.Tar, token), token);
-            if (!File.Exists(Path.Combine(stage, p.RelativeExecutable)))
+            await Task.Run(() => Extract(archive, stage, p, token), token);
+            if (!RequiredProfileFilesPresent(stage, p))
                 throw new InvalidDataException("Runtime archive is incomplete.");
-            await Task.Run(() => File.WriteAllText(Path.Combine(stage, ".runtime-integrity"), TreeDigest(stage, token)), token);
-            if (!await Task.Run(() => PrivateTreeMatches(stage, p, token), token))
-                throw new InvalidDataException("Staged runtime failed integrity verification.");
+            if (p.Profile != "full")
+                File.WriteAllText(Path.Combine(stage, ".runtime-layout"), ProfileRecord(p));
+            // The stage is our new private extraction of the SHA-verified vendor
+            // archive. Hash every staged file exactly once, record that digest,
+            // then atomically promote this same directory without executing or
+            // modifying its contents. A subsequent launch still checks all files.
+            await Task.Run(() => File.WriteAllText(Path.Combine(stage, ".runtime-integrity"),
+                TreeDigest(stage, token, p.Name, progress)), token);
             token.ThrowIfCancellationRequested();
             if (existing)
             {
@@ -286,6 +349,9 @@ internal static class ManagedSetup
             void prepare() => PrepareVerifiedTreeAsync(archive, package, target, progress, CancellationToken.None).GetAwaiter().GetResult();
             prepare();
             string tool = Path.Combine(target, package.RelativeExecutable);
+            // Known digest from the original ordered metadata + file SHA-256
+            // format, independently constructed (not the optimized implementation).
+            if (TreeDigest(target, CancellationToken.None) != "A0A3F01636E93349975E895148D703242BABD7DE3EBD7DC2F8D5BA4021611A2F") return false;
             if (File.ReadAllText(tool) != "synthetic fixture" || !PrivateTreeMatches(target, package, CancellationToken.None)) return false;
             // Real first-run regression: a newly created Python bytecode file is
             // unexpected even if all original package bytes are unchanged.
@@ -310,6 +376,93 @@ internal static class ManagedSetup
         finally { Directory.Delete(parent, true); }
     }
 
+    private static bool SelfTestPostgresProfile()
+    {
+        string parent = Path.Combine(Path.GetTempPath(), "netfusion-postgres-profile-test-" + Guid.NewGuid().ToString("N"));
+        PrivateDirectory(parent);
+        try
+        {
+            var required = new[] { "pgsql/bin/postgres.exe", "pgsql/bin/initdb.exe",
+                "pgsql/bin/pg_ctl.exe", "pgsql/bin/psql.exe", "pgsql/bin/pg_isready.exe",
+                "pgsql/bin/pg_dump.exe", "pgsql/bin/pg_restore.exe", "pgsql/lib/dependency.dll",
+                "pgsql/share/timezone/fixture", "pgsql/LICENSE", "pgsql/README.txt" };
+            var omitted = new[] { "pgsql/pgAdmin 4/runtime/optional.dat", "pgsql/StackBuilder/gui.exe",
+                "pgsql/doc/html/help.html", "pgsql/include/developer.h" };
+            Package fixture(string archive, bool unsafeEntry)
+            {
+                using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+                    foreach (string name in required.Concat(omitted).Concat(unsafeEntry ?
+                        new[] { "pgsql/pgAdmin 4/../../../escape.dat" } : Array.Empty<string>()))
+                    {
+                        using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                        writer.Write(name);
+                    }
+                return new Package("postgres-fixture", "synthetic EDB runtime", "https://get.enterprisedb.com/fixture.zip",
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive))), @"pgsql\bin\postgres.exe", Profile: PostgresProfile);
+            }
+            string archive = Path.Combine(parent, "fixture.zip");
+            var p = fixture(archive, false);
+            string target = Path.Combine(parent, RuntimeDirectoryName(p));
+            string original = Path.Combine(parent, RuntimeDirectoryName(p with { Profile = "full" }));
+            Directory.CreateDirectory(original);
+            string sentinel = Path.Combine(original, "preserve-original.fixture");
+            File.WriteAllText(sentinel, "full runtime remains untouched");
+            if (target == original) return false;
+            var progress = new QuietProgress();
+            PrepareVerifiedTreeAsync(archive, p, target, progress, CancellationToken.None).GetAwaiter().GetResult();
+            if (!PrivateTreeMatches(target, p, CancellationToken.None) ||
+                !File.Exists(sentinel) || File.ReadAllText(sentinel) != "full runtime remains untouched" ||
+                required.Any(name => File.ReadAllText(EntryPath(target, name)) != name) ||
+                omitted.Any(name => File.Exists(EntryPath(target, name))) ||
+                File.ReadAllText(Path.Combine(target, ".runtime-layout")) != ProfileRecord(p))
+                return false;
+            // Every retained file is still hashed. Additional optional files
+            // are refused at verification and repaired from the exact archive.
+            string unexpected = EntryPath(target, omitted[0]);
+            Directory.CreateDirectory(Path.GetDirectoryName(unexpected)!);
+            File.WriteAllText(unexpected, "unexpected");
+            if (PrivateTreeMatches(target, p, CancellationToken.None)) return false;
+            PrepareVerifiedTreeAsync(archive, p, target, progress, CancellationToken.None).GetAwaiter().GetResult();
+            if (!PrivateTreeMatches(target, p, CancellationToken.None) || File.Exists(unexpected)) return false;
+            string badArchive = Path.Combine(parent, "unsafe.zip");
+            var bad = fixture(badArchive, true);
+            string badTarget = Path.Combine(parent, RuntimeDirectoryName(bad));
+            try
+            {
+                PrepareVerifiedTreeAsync(badArchive, bad, badTarget, progress, CancellationToken.None).GetAwaiter().GetResult();
+                return false;
+            }
+            catch (InvalidDataException) { }
+            return !Directory.Exists(badTarget) && File.Exists(sentinel);
+        }
+        finally { Directory.Delete(parent, true); }
+    }
+
+#if DESKTOP_SMOKE
+    // Test-only entry point in the separately compiled CI executable; the
+    // shipping desktop does not expose a runtime download/extraction override.
+    internal static async Task<bool> PostgresProfileVendorSmokeAsync(string root)
+    {
+        root = Path.GetFullPath(root);
+        if (Directory.Exists(root) || File.Exists(root))
+            throw new InvalidOperationException("Choose a fresh disposable test folder.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        var token = timeout.Token;
+        PrivateDirectory(root);
+        Package p = Packages.Single(x => x.Profile == PostgresProfile);
+        string archive = Path.Combine(root, p.Key + ".zip");
+        string target = Path.Combine(root, RuntimeDirectoryName(p));
+        var progress = new QuietProgress();
+        await Download(archive, p, progress, token);
+        await PrepareVerifiedTreeAsync(archive, p, target, progress, token);
+        // Test the complete vendor package—not just a synthetic ZIP—and verify
+        // the same prepared extracted runtime tree again before running SQL.
+        if (!PrivateTreeMatches(target, p, token)) return false;
+        await VerifyArchive(archive, p, token);
+        return !Directory.GetDirectories(root, "*.rejected-*").Any();
+    }
+#endif
+
     internal static bool SelfTest()
     {
         try
@@ -322,7 +475,7 @@ internal static class ManagedSetup
                 try { EntryPath(stage, bad); return false; } catch (InvalidDataException) { }
             }
             if (!Packages.All(p => ValidHash(p.Sha256) && ApprovedRedirect(new Uri(p.Url)))) return false;
-            return SelfTestRuntimeRepair() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
+            return SelfTestRuntimeRepair() && SelfTestPostgresProfile() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
                    !ApprovedRedirect(new Uri("https://nodejs.org.example.org/file")) &&
                    !ApprovedRedirect(new Uri("https://other.example.org/file"));
         }
@@ -331,9 +484,13 @@ internal static class ManagedSetup
 
     // Digest all entries and paths, not just the launch executables. Same-account deliberate edits
     // are outside the protection of this per-user, non-admin product; no administrative execution is involved.
-    private static string TreeDigest(string root, CancellationToken token)
+    private static string TreeDigest(string root, CancellationToken token, string? nameForProgress = null, IProgress<string>? progress = null)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var fileHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[128 * 1024];
+        var timing = Stopwatch.StartNew();
+        long files = 0, nextProgress = 5000;
         foreach (var item in new DirectoryInfo(root).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly).OrderBy(x => x.Name, StringComparer.Ordinal))
             Add(item, "");
         return Convert.ToHexString(hash.GetHashAndReset());
@@ -348,8 +505,27 @@ internal static class ManagedSetup
                 foreach (var child in dir.EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal)) Add(child, name + "/");
             else
             {
-                using var file = File.OpenRead(item.FullName);
-                hash.AppendData(SHA256.HashData(file));
+                // Keep the original ordered aggregate and per-file SHA-256
+                // format. Stream every byte to EOF; sharing rules match the
+                // original File.OpenRead (no optimistic timestamp shortcut).
+                using var file = new FileStream(item.FullName, FileMode.Open, FileAccess.Read,
+                    FileShare.Read, 4096, FileOptions.SequentialScan);
+                int count;
+                while ((count = file.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    fileHash.AppendData(buffer, 0, count);
+                }
+                Span<byte> digest = stackalloc byte[32];
+                if (!fileHash.TryGetHashAndReset(digest, out int written) || written != digest.Length)
+                    throw new CryptographicException("Runtime file digest failed.");
+                hash.AppendData(digest);
+                files++;
+                if (progress is not null && timing.ElapsedMilliseconds >= nextProgress)
+                {
+                    progress.Report($"Verifying {nameForProgress} private files — {files:N0} files, {timing.Elapsed.TotalSeconds:N0}s…");
+                    nextProgress = timing.ElapsedMilliseconds + 5000;
+                }
             }
         }
     }

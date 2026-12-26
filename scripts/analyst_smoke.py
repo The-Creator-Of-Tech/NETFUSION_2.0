@@ -38,12 +38,13 @@ def run():
     args.add_argument("--disposable-pilot",action="store_true",required=True,help="Confirm a disposable isolated project only")
     args.add_argument("--actual-loopback",action="store_true",help="Also capture only two private local TCP listeners using TShark on an authorized CI runner")
     args.add_argument("--verify-persisted",action="store_true",help="After collector restart, assert original comparison and saved browser disposition remain")
+    args.add_argument("--verify-cli-persisted",action="store_true",help="After a disposable CLI restart, assert the original comparison and CLI synthetic disposition remain")
     args.add_argument("--loopback-proof",type=Path,help="Write synthetic loopback comparison manifest for restart verification")
     args.add_argument("--verify-loopback-proof",type=Path,help="Check persisted real-loopback evidence after a fresh app process")
     options=args.parse_args()
     if options.loopback_proof and not options.actual_loopback:
         args.error("--loopback-proof requires --actual-loopback")
-    if options.verify_loopback_proof and (options.actual_loopback or options.verify_persisted or options.loopback_proof):
+    if options.verify_loopback_proof and (options.actual_loopback or options.verify_persisted or options.verify_cli_persisted or options.loopback_proof):
         args.error("--verify-loopback-proof is a separate post-restart mode")
     cfg=env_config()
     base="http://localhost:"+str(int(cfg.get("NETFUSION_PORT","3000")))
@@ -106,11 +107,13 @@ def run():
         verify_actual(proof)
         print("PASS fresh application processes retained real captured PCAP comparison, exact hashes, disposition and report without re-import")
         return
+    if options.verify_persisted and options.verify_cli_persisted:
+        raise SystemExit("Choose exactly one persistence fixture mode.")
     with tempfile.TemporaryDirectory(prefix="nf-analyst-") as folder:
         from generate_analyst_fixture import main as generate
         f=Path(folder);generate(f)
         manifest=json.loads((f/"manifest.json").read_text())
-        if options.verify_persisted:
+        if options.verify_persisted or options.verify_cli_persisted:
             wait_end=time.monotonic()+120
             while True:
                 code,raw,_=call(session,prefix+"/comparisons")
@@ -124,7 +127,10 @@ def run():
             comp=json_call(session,prefix+"/compare/"+cid)
             check_comparison(comp,manifest)
             reviews=json_call(session,prefix+"/compare/"+cid+"/dispositions")["dispositions"]
-            assert any(r["status"]=="benign" and "Browser acceptance:" in r["note"] for r in reviews),"Analyst review was lost after restart"
+            if options.verify_cli_persisted:
+                assert any(r["status"]=="needs_investigation" and r["note"]=="Synthetic CI observation; verify authorized change" for r in reviews),"CLI analyst review was lost after restart"
+            else:
+                assert any(r["status"]=="benign" and "Browser acceptance:" in r["note"] for r in reviews),"Browser analyst review was lost after restart"
             print("PASS collector restart retained comparison, frames and analyst disposition without re-import")
             return
         body,ct=multipart([("baseline",f/"baseline.pcap"),("current",f/"current.pcap")])
