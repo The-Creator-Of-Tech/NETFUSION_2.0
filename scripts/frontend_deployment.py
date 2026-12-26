@@ -1,0 +1,293 @@
+"""Assemble a verified managed-only Next standalone frontend from a locked build.
+
+This is a build-time operation, not an installer dependency resolver. It copies
+the exact already-installed package-lock closure needed by the local Prisma CLI,
+compiled owner bootstrap, and Next's official traced production deployment.
+No package downloads, real credentials, or mutable workspace state are used.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import uuid
+import zipfile
+
+LAYOUT = "frontend-standalone-v1"
+PRISMA = "node_modules/prisma/build/index.js"
+
+
+def _ordinary(path):
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        raise ValueError("Frontend deployment path is redirected.")
+    if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+        raise ValueError("Frontend deployment special path refused.")
+    return info
+
+
+def _copy_tree(source, target, *, skip_nested_modules=False, exclude=None, relative=""):
+    info = _ordinary(source)
+    if stat.S_ISDIR(info.st_mode):
+        if target.exists():
+            if not stat.S_ISDIR(_ordinary(target).st_mode):
+                raise ValueError("Frontend deployment path collision.")
+        else:
+            target.mkdir(parents=True, exist_ok=False)
+        with os.scandir(source) as entries:
+            children = sorted(entries, key=lambda item: item.name)
+        for item in children:
+            childrel = relative + "/" + item.name if relative else item.name
+            if (skip_nested_modules and item.name == "node_modules") or (exclude and exclude(childrel)):
+                continue
+            _copy_tree(Path(item.path), target/item.name, skip_nested_modules=skip_nested_modules,
+                       exclude=exclude, relative=childrel)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() and not stat.S_ISREG(_ordinary(target).st_mode):
+            raise ValueError("Frontend deployment file collision.")
+        shutil.copyfile(source, target)
+
+
+def _closure(front, direct):
+    # Follow npm's installed nested resolution using exact package-lock paths,
+    # including optional/peer dependencies actually present for this platform.
+    # Never resolve fresh semver or install a different package at runtime.
+    _ordinary(front)
+    _ordinary(front/"node_modules")
+    _ordinary(front/"package-lock.json")
+    lock = json.loads((front/"package-lock.json").read_text(encoding="utf-8"))["packages"]
+    root = front.resolve()
+    seen = set()
+
+    def resolve(parent, name):
+        current = root/parent
+        # Dependency names originate in the reviewed lock, but validate path
+        # shapes so an unexpected name cannot traverse out of node_modules.
+        parts = name.split("/")
+        if len(parts) not in (1,2) or (len(parts)==2 and not parts[0].startswith("@")) or any(
+            not part or part in (".","..") or "\\" in part or ":" in part for part in parts):
+            raise ValueError("Unsafe package-lock dependency name.")
+        while current.is_relative_to(root):
+            if current.name != "node_modules":
+                relative = (current/"node_modules"/name).relative_to(root).as_posix()
+                pkg = root/relative/"package.json"
+                if relative in lock and pkg.is_file():
+                    return relative
+            if current == root:
+                break
+            current = current.parent
+        return None
+
+    def collect(path):
+        if path in seen:
+            return
+        if path not in lock or lock[path].get("link"):
+            raise ValueError("Unpinned or linked deployment dependency.")
+        current=root
+        for part in Path(path).parts:
+            current=current/part
+            _ordinary(current)
+        info_path = root/path/"package.json"
+        _ordinary(info_path)
+        metadata = json.loads(info_path.read_text(encoding="utf-8"))
+        data = lock[path]
+        if not data.get("version") or metadata.get("version") != data["version"]:
+            raise ValueError("Installed package does not match the exact lock version.")
+        seen.add(path)
+        optional = data.get("optionalDependencies", {})
+        peers = data.get("peerDependencies", {})
+        peer_meta = data.get("peerDependenciesMeta", {})
+        direct_names = set(data.get("dependencies", {})) | set(optional) | set(peers)
+        for name in sorted(direct_names):
+            match = resolve(path, name)
+            if match:
+                collect(match)
+            elif name not in optional and not peer_meta.get(name,{}).get("optional"):
+                raise ValueError("Required locked deployment dependency is missing.")
+
+    for name in direct:
+        path = resolve("", name)
+        if not path:
+            raise ValueError("Required direct deployment package missing.")
+        collect(path)
+    return sorted(seen)
+
+
+def _copy_closure(front, target, names):
+    for relative in _closure(front, names):
+        _copy_tree(front/relative, target/relative, skip_nested_modules=True)
+
+
+def _omit_image_optimizer(rel):
+    # Only these independent optional packages on the desktop's positively
+    # verified unoptimized-image build. All ordinary static assets retained.
+    path = rel.replace("\\","/")
+    return path == "node_modules/sharp" or (
+        path.startswith("node_modules/@img/sharp-") and path.count("/") == 2)
+
+
+def _verified_unoptimized(standalone):
+    settings = json.loads((standalone/".next/required-server-files.json").read_text(encoding="utf-8"))["config"]
+    return settings.get("images",{}).get("unoptimized") is True
+
+
+def _package_notices(front, deployment):
+    # Preserve original license/copyright/notice files of the redistributed
+    # packages and the exact upstream source locator from npm's lock. Compress
+    # the non-executable notice inventory to one file to avoid hashing thousands
+    # of tiny notices at startup. A missing conventional notice is explicitly
+    # flagged for review rather than claimed to be full legal certification.
+    packages=json.loads((front/"package-lock.json").read_text(encoding="utf-8"))["packages"]
+    records=[]
+    source_path=front/"third-party-notices"/"upstream-licenses.json"
+    _ordinary(source_path)
+    sources={}
+    for entry in json.loads(source_path.read_text(encoding="utf-8")):
+        text=entry["content"].encode("utf-8")
+        digest=hashlib.sha1(f"blob {len(text)}\0".encode("ascii")+text,usedforsecurity=False).hexdigest()
+        key=(entry["package"],entry["version"])
+        if digest != entry["blob_sha"] or key in sources or not entry["source"].startswith("https://github.com/"):
+            raise ValueError("Exact upstream notice source record refused.")
+        sources[key]=entry
+    app,migration=deployment/"app",deployment/"migrations"
+    def notice(name):
+        lower=name.lower()
+        return lower.startswith(("license","licence","copying","copyright","notice","third-party","third_party"))
+    with zipfile.ZipFile(deployment/"third-party-notices.zip","x",compression=zipfile.ZIP_DEFLATED) as z:
+        for relative, locked in sorted(packages.items()):
+            if not relative or not ((app/relative).is_dir() or (migration/relative).is_dir()):
+                continue
+            original=front/relative
+            meta=original/"package.json"
+            _ordinary(meta)
+            data=json.loads(meta.read_text(encoding="utf-8"))
+            if locked.get("version") != data.get("version"):
+                raise ValueError("Deployment notice package differs from its locked version.")
+            names=[]
+            # Preserve package metadata (author, declared license and original source)
+            # even when upstream does not publish a standalone notice.
+            z.write(meta, relative+"/package.json")
+            for current, directories, files in os.walk(original, followlinks=False):
+                directories[:]=[name for name in directories if name != "node_modules"]
+                for name in directories:
+                    _ordinary(Path(current)/name)
+                for name in files:
+                    # Conventional per-package and nested vendored notice files,
+                    # plus root README for packages with only attribution there.
+                    if not notice(name) and not (Path(current)==original and name.lower().startswith("readme")):
+                        continue
+                    file=Path(current)/name
+                    if not stat.S_ISREG(_ordinary(file).st_mode):
+                        raise ValueError("Notice is not a regular file.")
+                    destination=relative+"/"+file.relative_to(original).as_posix()
+                    z.write(file,destination)
+                    names.append(destination)
+            upstream=sources.get((data.get("name"),data.get("version")))
+            if upstream:
+                destination=relative+"/LICENSE.upstream.txt"
+                z.writestr(destination,upstream["content"])
+                names.append(destination)
+            records.append({"upstream_license_source":upstream["source"] if upstream else None,
+                            "upstream_license_blob":upstream["blob_sha"] if upstream else None,
+                            "package":data.get("name"),"path":relative,"version":data.get("version"),
+                            "license":data.get("license"),"author":data.get("author"),"repository":data.get("repository"),
+                            "homepage":data.get("homepage"),"locked_source":locked.get("resolved"),
+                            "locked_integrity":locked.get("integrity"),"notice_files":names,
+                            "conventional_notice_present":any(notice(Path(n).name) for n in names)})
+        # The resolved source distribution and notice files above preserve
+        # original attributions; do not assert unresolved legal obligations.
+        z.writestr("PACKAGE-NOTICE-INVENTORY.json",json.dumps(records,ensure_ascii=False,indent=2))
+    missing=[r["package"]+"@"+r["version"] for r in records if not r["conventional_notice_present"]]
+    if missing:
+        print("Redistribution notice review still required: "+", ".join(missing),flush=True)
+    return records
+
+
+def prepared_layout(root):
+    return root/"runtime"/"frontend-prepared"
+
+
+def check_layout(deployment):
+    app = deployment/"app"
+    migration = deployment/"migrations"
+    expected = [
+        deployment/"layout.txt", deployment/"third-party-notices.zip", app/"server.js", app/"bootstrap.cjs",
+        app/".next"/"BUILD_ID", app/"node_modules"/"bcryptjs"/"package.json",
+        app/"node_modules"/"@prisma"/"client"/"package.json", migration/PRISMA,
+    ]
+    for path in expected:
+        if not path.is_file() or not stat.S_ISREG(_ordinary(path).st_mode):
+            raise ValueError("Prepared standalone frontend is incomplete.")
+    if (deployment/"layout.txt").read_text(encoding="ascii") != LAYOUT:
+        raise ValueError("Unexpected frontend deployment layout.")
+    if (app/".env").exists() or (app/".env.native").exists():
+        raise ValueError("Generated private configuration in frontend deployment refused.")
+    if not (app/".next"/"static").is_dir():
+        raise ValueError("Prepared frontend static assets are missing.")
+    if not _verified_unoptimized(app) or (app/"node_modules"/"sharp").exists() or any((app/"node_modules"/"@img").glob("sharp-*")):
+        raise ValueError("Unexpected image optimization dependency in compact desktop deployment.")
+    engines = list((app/"node_modules"/".prisma"/"client").glob("*query_engine*"))
+    if os.name=="nt":
+        if not any("windows" in p.name.lower() and p.name.lower().endswith(".node") for p in engines):
+            raise ValueError("Prepared Windows Prisma client query engine missing.")
+    elif not any(p.is_file() for p in engines):
+        raise ValueError("Prepared Prisma client query engine missing.")
+    return app, migration
+
+
+def prepare(root, node, build_env, *, quarantine_build=True):
+    front=root/"frontend"
+    runtime=root/"runtime"
+    runtime.mkdir(exist_ok=True)
+    _ordinary(runtime)
+    _ordinary(front)
+    stage=runtime/("frontend-stage-"+uuid.uuid4().hex)
+    stage.mkdir()
+    target=prepared_layout(root)
+    moved=False
+    try:
+        app, migration=stage/"app", stage/"migrations"
+        # Next's pinned output tracing yields a production server + closure;
+        # the official format requires copying static and public separately.
+        traced=front/".next"/"standalone"
+        if not _verified_unoptimized(traced):
+            raise ValueError("Managed production frontend must explicitly disable unused image optimization.")
+        _copy_tree(traced,app,exclude=_omit_image_optimizer)
+        _copy_tree(front/".next"/"static",app/".next"/"static")
+        if (front/"public").is_dir():
+            _copy_tree(front/"public",app/"public")
+        # bcrypt is normally bundled by webpack in the traced server. The
+        # standalone bootstrap also needs the real package explicitly.
+        _copy_closure(front,app,["bcryptjs"])
+        # Dedicated Prisma CLI/migration closure. Preserve every installed
+        # file in each exact locked dependency, including native engines.
+        _copy_closure(front,migration,["prisma"])
+        subprocess.run([str(node),str(front/"node_modules/typescript/bin/tsc"),
+                        "--module","commonjs","--target","ES2022","--esModuleInterop",
+                        "--skipLibCheck","--outDir",str(app),str(front/"prisma/bootstrap.ts")],
+                       cwd=front,env=build_env,stdin=subprocess.DEVNULL,check=True)
+        (app/"bootstrap.js").rename(app/"bootstrap.cjs")
+        (stage/"layout.txt").write_text(LAYOUT,encoding="ascii")
+        _package_notices(front,stage)
+        check_layout(stage)
+        if target.exists():
+            _ordinary(target)
+            target.rename(runtime/("frontend-rejected-"+uuid.uuid4().hex))
+        stage.rename(target); moved=True
+        if quarantine_build:
+            # Do not execute or hash full dev dependencies on later launches.
+            # Keep old/generated build trees separately, outside Node's module
+            # resolution ancestry for the prepared app and migration tools.
+            retained=runtime/("frontend-build-cache-"+uuid.uuid4().hex)
+            retained.mkdir()
+            for name in ("node_modules",".next"):
+                path=front/name
+                _ordinary(path)
+                path.rename(retained/name)
+        return check_layout(target)
+    finally:
+        if not moved and stage.exists():
+            shutil.rmtree(stage)

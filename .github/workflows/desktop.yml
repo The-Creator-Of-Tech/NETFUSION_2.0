@@ -28,8 +28,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build actual per-user setup executable and portable ZIP
-        run: ./desktop/build-release.ps1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Build actual per-user setup executable and portable ZIP with verified prebuilt frontend
+        run: ./desktop/build-release.ps1 -PrebuiltFrontend
       - name: Build separate test-only desktop smoke executable
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish'
@@ -91,6 +94,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Managed database ownership regression failed" }
           python ./desktop/tests/test_prepared_dependencies.py
           if ($LASTEXITCODE -ne 0) { throw "Prepared dependency cache regression failed" }
+          python ./desktop/tests/test_frontend_deployment.py
+          if ($LASTEXITCODE -ne 0) { throw "Frontend dependency closure regression failed" }
       - name: Informational exact-content hash performance benchmark (Windows synthetic fixture)
         run: |
           python -B ./desktop/tests/hash-verification-benchmark.py
@@ -115,3 +120,46 @@ jobs:
             desktop/dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
+
+  windows-bundled-frontend:
+    needs: desktop-windows
+    runs-on: windows-2025
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@v4
+        with:
+          name: netfusion2-desktop-windows-x64
+          path: ${{ runner.temp }}/netfusion-release
+      - name: Verify extracted portable artifact and build test-only staging entrypoint
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'netfusion-release'
+          $name = 'NetFusion-2.0-Desktop-Portable-x64.zip'
+          $expected = ((Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS.txt') | Where-Object { $_ -match [Regex]::Escape($name) }) -split '\s+')[0]
+          if ($expected -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -Algorithm SHA256 (Join-Path $root $name)).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Portable release artifact checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath (Join-Path $root $name) -DestinationPath (Join-Path $root 'portable')
+          $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-bundled-smoke'
+          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -o $smoke
+          if ($LASTEXITCODE -ne 0) { throw "Smoke publish failed: $LASTEXITCODE" }
+      - name: Install verified TShark for isolated offline evidence
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Real bundled service acceptance with authenticated evidence and offline receipt restart
+        run: |
+          ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline -PrebuiltResources (Join-Path $env:RUNNER_TEMP 'netfusion-release/portable/resources') -PrebuiltSmokeExe (Join-Path $env:RUNNER_TEMP 'netfusion-bundled-smoke/NetFusion.Desktop.exe')

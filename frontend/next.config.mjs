@@ -1,6 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  ...(process.env.NETFUSION_BUILD_STANDALONE === "1" ? {
+    output: "standalone",
+    // Desktop has no next/image usage; native image optimization is unnecessary.
+    // Next's supported flag makes /_next/image unavailable and preserves
+    // normal static images. Keep the optional sharp/libvips binaries out of
+    // this redistributable deployment rather than shipping those dependencies.
+    images: { unoptimized: true },
+    outputFileTracingExcludes: { "/*": ["./node_modules/sharp/**", "./node_modules/@img/sharp-*/**"] },
+  } : {}),
   // Next 15.5.31 promotes immutable prerender seeds into scoped
   // .next/server/route-cache files when disk flushing is enabled. That
   // mutates the verified desktop deployment during ordinary /login and

@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text.Json;
 
 namespace NetFusion.Desktop;
 
@@ -529,6 +530,85 @@ internal static class ManagedSetup
             }
         }
     }
+
+    // The packaged frontend payload is optional for a local source-only build.
+    // Release CI always includes it. On first managed launch verify the exact
+    // source/workspace and pinned Node identity, complete payload SHA, safe
+    // staged extraction, and all content. On ordinary restarts the Python v2
+    // prepared receipt covers the actual execution tree; do not duplicate that
+    // full hash in the desktop or trust a corrupt existing payload.
+    internal static Task<bool> PreparePrebuiltFrontendAsync(string root, IProgress<string> progress, CancellationToken token)
+    {
+        if (!root.Equals(WorkspaceInitializer.Destination, StringComparison.OrdinalIgnoreCase)) return Task.FromResult(false);
+        return StagePrebuiltFrontendAsync(Path.Combine(AppContext.BaseDirectory, "resources"), root, progress, token);
+    }
+
+    private static async Task<bool> StagePrebuiltFrontendAsync(string resources, string root, IProgress<string> progress, CancellationToken token)
+    {
+        string runtime = Path.Combine(root, "runtime");
+        string receipt = Path.Combine(runtime, "prepared-dependencies.json");
+        if (File.Exists(receipt)) return false; // actual content still verified by the production receipt reader
+        string manifest = Path.Combine(resources, "Frontend-Prebuilt-Manifest.json");
+        string archive = Path.Combine(resources, "NetFusion-Frontend-win-x64.zip");
+        if (!File.Exists(manifest) && !File.Exists(archive)) return false;
+        if (!File.Exists(manifest) || !File.Exists(archive))
+            throw new InvalidOperationException("The bundled frontend payload is incomplete. Reinstall the verified setup.");
+        if ((File.GetAttributes(manifest) & FileAttributes.ReparsePoint) != 0 ||
+            (File.GetAttributes(archive) & FileAttributes.ReparsePoint) != 0 ||
+            new FileInfo(manifest).Length > 4096)
+            throw new InvalidDataException("Bundled frontend manifest or archive refused.");
+        string workspaceSha = File.ReadAllText(Path.Combine(resources,"Workspace-SHA256.txt")).Trim().Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)[0];
+        string revision = File.ReadAllText(Path.Combine(resources,"Source-Revision.txt")).Trim();
+        if (!ValidHash(workspaceSha) || revision.Length != 40 || !revision.All(Uri.IsHexDigit) ||
+            File.ReadAllText(Path.Combine(root,".managed-workspace")) != workspaceSha)
+            throw new InvalidDataException("Bundled frontend does not match the selected managed workspace.");
+        using var json = JsonDocument.Parse(File.ReadAllText(manifest));
+        var entry = json.RootElement;
+        string? archiveHash = entry.GetProperty("archive_sha256").GetString();
+        long total = entry.GetProperty("uncompressed_bytes").GetInt64();
+        int count = entry.GetProperty("files").GetInt32();
+        if (entry.EnumerateObject().Count() != 7 || archiveHash is null || !ValidHash(archiveHash) ||
+            entry.GetProperty("layout").GetString() != "frontend-standalone-v1" ||
+            entry.GetProperty("node_version").GetString() != "v24.22.3" ||
+            entry.GetProperty("source_revision").GetString() != revision ||
+            entry.GetProperty("workspace_sha256").GetString() != workspaceSha ||
+            count is <= 0 or > 150000 || total is <= 0 or > 5_000_000_000)
+            throw new InvalidDataException("Bundled frontend payload identity refused.");
+        PrivateDirectory(runtime);
+        string target = Path.Combine(runtime, "frontend-prepared");
+        var payload = new Package("frontend-prebuilt", "bundled standalone frontend", "", archiveHash, @"app\server.js");
+        progress.Report("Verifying bundled frontend package…");
+        await VerifyArchive(archive, payload, token);
+        await PrepareVerifiedTreeAsync(archive, payload, target, progress, token);
+        if (!PrivateTreeMatches(target,payload,token) ||
+            File.ReadAllText(Path.Combine(target,"layout.txt")) != "frontend-standalone-v1" ||
+            !File.Exists(Path.Combine(target,"app","bootstrap.cjs")) ||
+            !File.Exists(Path.Combine(target,"app",".next","BUILD_ID")) ||
+            !File.Exists(Path.Combine(target,"migrations","node_modules","prisma","build","index.js")) ||
+            !File.Exists(Path.Combine(target,"third-party-notices.zip")))
+            throw new InvalidDataException("Bundled frontend extracted layout is incomplete.");
+        long foundSize=0; int foundCount=0;
+        foreach (var file in new DirectoryInfo(target).EnumerateFiles("*",SearchOption.AllDirectories))
+        {
+            token.ThrowIfCancellationRequested();
+            if (file.FullName.Equals(Path.Combine(target,".runtime-integrity"),StringComparison.OrdinalIgnoreCase)) continue;
+            foundCount++; foundSize+=file.Length;
+        }
+        if (foundCount != count || foundSize != total)
+            throw new InvalidDataException("Bundled frontend extracted file inventory mismatch.");
+        progress.Report("Verified bundled standalone frontend ready; no frontend compilation needed.");
+        return true;
+    }
+
+#if DESKTOP_SMOKE
+    internal static async Task<bool> PrebuiltFrontendSmokeAsync(string resources,string root)
+    {
+        // The production build has no such hook. CI passes the actual extracted
+        // release resources and its fresh disposable, source-matching checkout.
+        using var marker = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        return await StagePrebuiltFrontendAsync(resources,root,new QuietProgress(),marker.Token);
+    }
+#endif
 
     internal static string Workspaces => Path.Combine(Home, "Workspaces");
     private static string Selection => Path.Combine(Home, "active-workspace.txt");

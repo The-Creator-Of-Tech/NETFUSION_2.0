@@ -1,5 +1,6 @@
 """Read-only local pilot smoke test. Does not launch captures/scans or send data outside localhost."""
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -39,6 +40,9 @@ assert call(public, "/")[0] == 200, "Public landing route unavailable"
 assert call(public, "/favicon.ico")[0] == 200, "Favicon route unavailable"
 assert call(public, "/api/health")[0] == 401, "Unauthenticated health API did not reject request"
 print("PASS landing, favicon and protected health routes")
+if os.environ.get("NF_MANAGED_WORKSPACE") and (root/"runtime/frontend-prepared/app/server.js").is_file():
+    assert call(public, "/_next/image?url=%2Ffavicon.ico&w=64&q=75")[0] == 404, "Unused desktop image optimizer was not disabled"
+    print("PASS compact desktop image optimization disabled; ordinary static favicon served")
 assert call(public, "/api/projects")[0] == 401, "Unauthenticated projects API did not reject request"
 print("PASS unauthenticated project access denied")
 jar = http.cookiejar.CookieJar()

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$OutputFolder = (Join-Path $PSScriptRoot 'dist'),
-    [switch]$NoInstaller
+    [switch]$NoInstaller,
+    [switch]$PrebuiltFrontend
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,6 +77,14 @@ $workspaceSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $workspaceZip).Hash
 [IO.File]::WriteAllText((Join-Path $resources 'Workspace-SHA256.txt'), "$workspaceSha  NetFusion-2.0-Workspace.zip`n", [Text.Encoding]::ASCII)
 [IO.File]::WriteAllText((Join-Path $resources 'Source-Revision.txt'), "$revision`n", [Text.Encoding]::ASCII)
 Copy-Item -LiteralPath (Join-Path $repo 'docs\DESKTOP.md') -Destination (Join-Path $resources 'DESKTOP.md')
+if ($PrebuiltFrontend) {
+    # Use a clean tracked source archive, synthetic build credentials and exact
+    # pinned Node. This artifact is separate from the source/workspace archive.
+    Invoke-Checked 'python' @((Join-Path $repo 'desktop/build-frontend-payload.py'),
+        '--source-archive', $workspaceZip, '--workspace-sha', $workspaceSha,
+        '--revision', $revision, '--resources', $resources)
+}
+
 
 # Preserve notice and license metadata of actual restored packages. The publish
 # .deps.json may contain synthetic entries (e.g. Microsoft.Web.WebView2.Core,

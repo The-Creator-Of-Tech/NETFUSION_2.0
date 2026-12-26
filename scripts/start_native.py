@@ -74,6 +74,8 @@ for name in ("empty-user.npmrc", "empty-global.npmrc"):
     path.write_text("", encoding="ascii")
 build_be = helper["build_environment"](os.environ, cache, backend=True)
 build_fe = helper["build_environment"](os.environ, cache)
+if managed: build_fe["NETFUSION_BUILD_STANDALONE"] = "1"
+frontend_deployment = runpy.run_path(str(ROOT/"scripts/frontend_deployment.py"))
 def prisma(workspace, schema_args, env):
     executable = workspace / "node_modules/prisma/build/index.js"
     if not executable.is_file():
@@ -107,10 +109,18 @@ if not prepared:
     prisma(BACK, ["generate","--schema","prisma/schema.prisma"],build_be)
     prisma(BACK, ["generate","--schema","schema.sqlite.backup.prisma"],build_be)
     run([npm,"run","build"],BACK,build_be)
-    phase("FRONTEND")
-    run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
-    prisma(FRONT, ["generate"],build_fe)
-    run([npm,"run","build"],FRONT,build_fe)
+    prebuilt = managed and os.path.normcase(str(ROOT)) == os.path.normcase(os.environ.get("NF_PREBUILT_FRONTEND_READY",""))
+    if prebuilt:
+        frontend_deployment["check_layout"](frontend_deployment["prepared_layout"](ROOT))
+        phase("PREBUILT_FRONTEND")
+        print("Verified bundled standalone frontend; no frontend npm install or build needed.",flush=True)
+    else:
+        phase("FRONTEND")
+        run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
+        prisma(FRONT, ["generate"],build_fe)
+        run([npm,"run","build"],FRONT,build_fe)
+        if managed:
+            frontend_deployment["prepare"](ROOT, node, build_fe)
     if managed:
         phase("RECEIPT")
         helper["write_receipt"](ROOT, receipt, runtime_version, check_progress())
@@ -122,10 +132,18 @@ phase("SCHEMAS")
 prisma(BACK, ["db","push","--schema","prisma/schema.prisma","--skip-generate"],be)
 prisma(BACK, ["db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],be)
 run([node,"dist/pilot-provision.js"],BACK,be)
-prisma(FRONT, ["migrate","deploy"],fe)
-tsx = FRONT / "node_modules/tsx/dist/cli.mjs"
-if not tsx.is_file(): raise RuntimeError("Prepared local provisioning CLI missing.")
-run([node,tsx,"prisma/bootstrap.ts"],FRONT,fe)
+if managed:
+    standalone, migration = frontend_deployment["check_layout"](frontend_deployment["prepared_layout"](ROOT))
+    # Prisma uses jiti for configuration discovery. Its default filesystem cache
+    # can create node_modules/.cache inside the immutable prepared closure.
+    # Disable that cache (not receipt verification) for managed migration only.
+    prisma(migration, ["migrate","deploy", "--schema", str(FRONT/"prisma/schema.prisma")], {**fe, "JITI_FS_CACHE":"false"})
+    run([node,standalone/"bootstrap.cjs"],standalone,fe)
+else:
+    prisma(FRONT, ["migrate","deploy"],fe)
+    tsx = FRONT / "node_modules/tsx/dist/cli.mjs"
+    if not tsx.is_file(): raise RuntimeError("Prepared local provisioning CLI missing.")
+    run([node,tsx,"prisma/bootstrap.ts"],FRONT,fe)
 procs=[]; handles=[]
 def spawn(name,args,cwd,env):
     f=(RUNTIME/(name+".log")).open("ab"); handles.append(f)
@@ -135,7 +153,11 @@ try:
     phase("SERVICES")
     gateway=spawn("gateway",[node,"dist/index.js"],BACK,be); wait_port(gateway,4000)
     backend=spawn("backend",[py,"-B","-m","uvicorn","main:app","--host","127.0.0.1","--port","8000","--workers","1"],BACK,be); wait_port(backend,8000)
-    frontend=spawn("frontend",[node,str(FRONT/"node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",str(port)],FRONT,fe); wait_port(frontend,port)
+    if managed:
+        frontend=spawn("frontend",[node,standalone/"server.js"],standalone,{**fe,"HOSTNAME":"127.0.0.1","PORT":str(port),"NODE_ENV":"production"})
+    else:
+        frontend=spawn("frontend",[node,str(FRONT/"node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",str(port)],FRONT,fe)
+    wait_port(frontend,port)
     print(f"NetFusion local candidate: http://localhost:{port} — Ctrl+C to stop. Review runtime logs locally.")
     while all(p.poll() is None for p in procs): time.sleep(1)
     raise RuntimeError("A service exited. See runtime logs.")

@@ -286,6 +286,8 @@ public sealed class Lifecycle : IAsyncDisposable
                                     Phase("installing and building backend packages"); break;
                                 case "NF_DESKTOP:PHASE_FRONTEND":
                                     Phase("installing and building frontend packages"); break;
+                                case "NF_DESKTOP:PHASE_PREBUILT_FRONTEND":
+                                    Phase("using verified bundled standalone frontend"); break;
                                 case "NF_DESKTOP:PHASE_RECEIPT":
                                     Phase("recording verified prepared dependencies"); break;
                                 case "NF_DESKTOP:PHASE_SCHEMAS":
