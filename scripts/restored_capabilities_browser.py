@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import uuid
 from pathlib import Path
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 from analyst_smoke import env_config
 from generate_analyst_fixture import main as generate
 from restored_capabilities_smoke import catalog_test_sources
@@ -34,7 +34,12 @@ def main():
         def nav(suffix,heading):
             path=project_path+suffix
             link=page.get_by_role("navigation",name="Project navigation").locator(f'a[href="{path}"]')
-            expect(link).to_be_visible(timeout=15000);link.click();page.wait_for_url("**"+path,timeout=20000)
+            expect(link).to_be_visible(timeout=15000)
+            previous=page.url;link.click()
+            try:page.wait_for_url("**"+path,timeout=8000)
+            except PlaywrightTimeout:
+                if page.url!=previous:raise
+                link.click();page.wait_for_url("**"+path,timeout=20000)
             expect(page.get_by_role("heading",name=heading,exact=True).first).to_be_visible(timeout=20000)
             page.wait_for_function("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2",timeout=10000)
         def snap(name):
