@@ -90,6 +90,8 @@ jobs:
         run: python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-restored-proof.json
       - name: Restored capability browser acceptance (all 15 UI workspaces)
         run: python3 scripts/restored_capabilities_browser.py --disposable-pilot --proof /tmp/netfusion-restored-proof.json --screenshots /tmp/netfusion-ux
+      - name: Actual authenticated production PDF report (independent renderer gate)
+        run: python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-restored-proof.json --pdf-only
       - name: Restart collector and verify durable evidence
         run: |
           docker compose restart backend
@@ -176,6 +178,7 @@ jobs:
           python3 scripts/smoke.py
           python3 scripts/analyst_smoke.py --disposable-pilot
           python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-native-restored-proof.json
+          python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-native-restored-proof.json --pdf-only
       - name: Collect redacted native failure diagnostics
         if: failure()
         run: |

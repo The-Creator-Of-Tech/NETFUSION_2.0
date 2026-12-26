@@ -291,7 +291,12 @@ def run():
     parser.add_argument("--proof",type=Path,required=True)
     parser.add_argument("--verify-persisted",action="store_true")
     parser.add_argument("--actual-bounded-loopback",action="store_true",help="Requires licensed authorized host, only synthetic localhost ephemeral port")
+    parser.add_argument("--pdf-only",action="store_true",help="Independent actual authenticated production PDF renderer gate")
     args=parser.parse_args();pilot=Pilot()
+    if args.pdf_only:
+        require(not args.verify_persisted and not args.actual_bounded_loopback,"Separate PDF regression mode")
+        verify_real_pdf(pilot)
+        return
     if args.verify_persisted:
         proof=json.loads(args.proof.read_text(encoding="utf-8"));require(proof["project"]==pilot.project,"Proof belongs to another fixture project")
         verify_capture(pilot,proof["capture_sha"])
@@ -304,7 +309,6 @@ def run():
     with tempfile.TemporaryDirectory(prefix="netfusion-restored-fixture-") as td:
         folder=Path(td);generate(folder)
         proof={"version":1,"project":pilot.project,"capture_sha":capture_fixture(pilot,folder),"catalog":catalog_fixture(pilot),"workflow":workflow_fixture(pilot,folder)}
-    verify_real_pdf(pilot)
     if args.actual_bounded_loopback:proof["live"]=actual_bounded_loopback(pilot)
     args.proof.parent.mkdir(parents=True,exist_ok=True)
     with args.proof.open("x",encoding="utf-8") as out:json.dump(proof,out,sort_keys=True)

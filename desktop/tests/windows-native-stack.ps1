@@ -399,6 +399,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
         Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')
         Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
         Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof)
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--pdf-only')
         Stop-ServiceOnlyAndAssert $serviceChild
         Stop-Owned $serviceChild
         $serviceChild = $null
@@ -461,6 +462,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--actual-loopback', '--loopback-proof', $loopbackProof)
     Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
     Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--actual-bounded-loopback')
+    Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--pdf-only')
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
