@@ -282,11 +282,24 @@ internal sealed class MainForm : Form
         workspace.Text = await Task.Run(() => ManagedSetup.PrepareWorkspace(selectedWorkspace, ct), ct);
         ManagedSetup.SaveSelection(workspace.Text);
         var rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text), ct);
+        if (!MicrosoftRuntimeSetup.VcRuntimeReady())
+        {
+            if (MessageBox.Show(this, "Microsoft Visual C++ x64 Runtime is required by local database components. Download and open Microsoft's authenticated installer? Complete the normal vendor consent prompts.",
+                "Microsoft runtime required", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+            { ShowStatus("Required Microsoft runtime setup cancelled. Click Start to resume."); return false; }
+            await MicrosoftRuntimeSetup.InstallAsync(true, new Progress<string>(ShowStatus), ct);
+            if (!MicrosoftRuntimeSetup.VcRuntimeReady())
+            { ShowStatus("Microsoft Visual C++ runtime not yet detected. Restart Windows if requested, then retry."); return false; }
+        }
         if (rows.Single(r => r.Definition.Key == "webview").State != PrerequisiteState.Ready)
         {
-            ShowStatus("Install Microsoft WebView2 Evergreen Runtime from its official download page, then click Start.");
-            Process.Start(new ProcessStartInfo("https://developer.microsoft.com/en-us/microsoft-edge/webview2/") { UseShellExecute = true });
-            return false;
+            if (MessageBox.Show(this, "Microsoft WebView2 Evergreen Runtime is needed for the native application view. Download and open Microsoft's authenticated installer?",
+                "Microsoft runtime required", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+            { ShowStatus("Required Microsoft runtime setup cancelled. Click Start to resume."); return false; }
+            await MicrosoftRuntimeSetup.InstallAsync(false, new Progress<string>(ShowStatus), ct);
+            rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text), ct);
+            if (rows.Single(r => r.Definition.Key == "webview").State != PrerequisiteState.Ready)
+            { ShowStatus("WebView2 installation is not yet detected. Restart Windows if requested, then retry."); return false; }
         }
         if (rows.Single(r => r.Definition.Key == "tshark").State != PrerequisiteState.Ready)
         {

@@ -13,9 +13,10 @@ A normal non-administrator Windows x64 account is the supported mode.
 
 Click Continue to approve the application-private downloads under the publishers'
 terms. WebView2 is Microsoft's Evergreen runtime, often already installed.
-If unavailable, setup directs you to the official Microsoft download and resumes
-on Start. Some stock Windows machines may also need Microsoft's x64 Visual C++
-Redistributable (official download: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+If unavailable, setup downloads and checks Microsoft's Authenticode signature on
+its official rolling WebView2 bootstrapper and opens it interactively. On stock
+Windows it also detects a missing Visual C++ x64 Redistributable and opens the
+authenticated vendor installer (official download: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 If Wireshark/TShark is missing, NetFusion downloads and verifies the pinned
 official Wireshark installer; you complete its normal EULA and Windows prompts
@@ -77,12 +78,9 @@ DSN used by the web app. Generated credentials are randomly created in the
 ACL-restricted workspace .env files; changing them manually is unsupported.
 A port already used by another process is refused, never stopped.
 
-Each workspace uses a prefix of the bundled archive SHA256 plus a full marker,
-and the previous unversioned Workspace is never automatically selected or
-overwritten. A new application revision gets a clean workspace; evidence in
-the old workspace remains but is not automatically migrated. Upgrading and
-recovering an existing evidence database require a reviewed migration or
-backup/restore operation, not silent copying.
+Each workspace uses a prefix of the bundled archive SHA256 plus a full marker. On a new software revision, NetFusion explicitly offers the previous managed workspace (earlier packaged engine) or a separate current-version workspace. The selected workspace is remembered across restarts; the chooser also opens earlier managed workspaces and their private databases. Prepare current version can open the newer source separately. No evidence or credentials are silently migrated. Older manually configured workspaces are preserved; new workspaces require confirmation. Migration across versions remains a reviewed backup/restore operation.
+
+A successful managed build writes an atomic receipt tied to the workspace, runtime versions, source/lock inputs, and full content hashes of installed/generated artifacts. A verified receipt permits offline restart without repeating pip/npm install, Prisma generation or production builds. Missing or tampered contents invalidate the receipt. Build and dependency subprocesses receive an allowlisted environment with synthetic compile-only credentials, not actual NetFusion DB or service secrets. This is not an OS sandbox against same-account software. Local schema and bootstrap operations invoke prepared local CLIs directly with real credentials only after the build.
 
 On exit private database shutdown authenticates or targets only owned processes;
 the Job is the final cleanup fallback, preserving data. Uninstall removes the
