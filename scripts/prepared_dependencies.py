@@ -38,7 +38,7 @@ def build_environment(source, cache, backend=False):
     return env
 
 
-def _entry_digest(path, digest, rel, skip, buffer=None, progress=None, info=None):
+def _entry_digest(path, digest, rel, skip, buffer=None, progress=None, info=None, inventory=None):
     # DirEntry.stat(follow_symlinks=False) reuses Windows directory enumeration
     # metadata without a separate lstat/is_symlink call per file. Metadata is
     # used ONLY to identify the path type; every regular file is still read and
@@ -53,13 +53,14 @@ def _entry_digest(path, digest, rel, skip, buffer=None, progress=None, info=None
     digest.update(rel.encode("utf-8")); digest.update(b"\0")
     if stat.S_ISDIR(info.st_mode):
         digest.update(b"D")
+        if inventory is not None: inventory[rel] = "directory"
         with os.scandir(path) as entries:
             children = sorted(entries, key=lambda child: child.name)
         for child in children:
             childrel = rel + "/" + child.name
             if childrel not in skip:
                 _entry_digest(child.path, digest, childrel, skip, buffer, progress,
-                              child.stat(follow_symlinks=False))
+                              child.stat(follow_symlinks=False), inventory)
     elif stat.S_ISREG(info.st_mode):
         digest.update(b"F")
         # Reuse one fixed-size buffer for this traversal instead of allocating
@@ -73,13 +74,14 @@ def _entry_digest(path, digest, rel, skip, buffer=None, progress=None, info=None
                 data.update(view[:count])
                 count = stream.readinto(buffer)
         digest.update(data.digest())
+        if inventory is not None: inventory[rel] = data.hexdigest()
         if progress:
             progress()
     else:
         raise ValueError("Special dependency path refused.")
 
 
-def input_fingerprint(root, runtime_version):
+def input_fingerprint(root, runtime_version, inventory=None):
     digest = hashlib.sha256()
     digest.update(runtime_version.encode())
     digest.update(str(root.resolve()).encode())
@@ -91,17 +93,17 @@ def input_fingerprint(root, runtime_version):
         "backend/requirements.lock.txt", "backend/tsconfig.json", "backend/src",
         "backend/prisma", "backend/schema.sqlite.backup.prisma",
     ):
-        _entry_digest(root / relative, digest, relative, set())
+        _entry_digest(root / relative, digest, relative, set(), inventory=inventory)
     return digest.hexdigest()
 
 
-def prepared_fingerprint(root, progress=None):
+def prepared_fingerprint(root, progress=None, inventory=None):
     digest = hashlib.sha256()
     skip = {"runtime/frontend-prepared/app/.next/cache", "runtime/frontend-prepared/app/.next/trace", "runtime/frontend-prepared/app/.next/diagnostics"}
     buffer = bytearray(256 * 1024)
     for relative in ("runtime/venv", "backend/node_modules", "backend/dist",
                      "runtime/frontend-prepared"):
-        _entry_digest(root / relative, digest, relative, skip, buffer, progress)
+        _entry_digest(root / relative, digest, relative, skip, buffer, progress, inventory=inventory)
     return digest.hexdigest()
 
 
@@ -117,8 +119,14 @@ def valid_receipt(root, receipt, runtime_version, progress=None):
 
 
 def write_receipt(root, receipt, runtime_version, progress=None):
-    value = {"v": 2, "inputs": input_fingerprint(root, runtime_version),
-             "prepared": prepared_fingerprint(root, progress)}
+    # Extra exact-file diagnostic only on disposable hosted acceptance runners.
+    # The production receipt stays identical and the full hash remains mandatory.
+    diagnostic = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    inventory = {} if diagnostic else None
+    value = {"v": 2, "inputs": input_fingerprint(root, runtime_version, inventory),
+             "prepared": prepared_fingerprint(root, progress, inventory)}
+    if inventory is not None:
+        (root/"runtime"/"ci-receipt-inventory.json").write_text(json.dumps(inventory),encoding="utf-8")
     tmp = receipt.with_name(receipt.name + "." + uuid.uuid4().hex)
     with tmp.open("x", encoding="utf-8") as stream:
         json.dump(value, stream)

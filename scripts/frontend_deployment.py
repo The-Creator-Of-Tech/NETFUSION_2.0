@@ -157,8 +157,9 @@ def _package_notices(front, deployment):
                 raise ValueError("Deployment notice package differs from its locked version.")
             names=[]
             for current, directories, files in os.walk(original, followlinks=False):
-                directories[:]=[name for name in directories if name != "node_modules"
-                                  and not (Path(current)/name).is_symlink()]
+                directories[:]=[name for name in directories if name != "node_modules"]
+                for name in directories:
+                    _ordinary(Path(current)/name)
                 for name in files:
                     # Conventional per-package and nested vendored notice files,
                     # plus root README for packages with only attribution there.
