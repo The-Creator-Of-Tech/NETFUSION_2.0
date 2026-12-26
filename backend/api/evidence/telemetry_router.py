@@ -7,6 +7,7 @@ boundaries (not proof against an administrator with access to that secret).
 from __future__ import annotations
 
 import hashlib
+import heapq
 import hmac
 import json
 import os
@@ -18,14 +19,17 @@ from pathlib import Path
 from typing import Literal
 from contextlib import contextmanager
 from functools import wraps
+from dataclasses import dataclass
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
+from fastapi.responses import Response
 
 from core.access import MAX_TELEMETRY_UPLOAD, current_scope, service_token, validate_project
 from core.runtime_paths import data_dir
-from services.telemetry_evidence import normalize_telemetry, correlate_telemetry, SCHEMA_VERSION
+from services.telemetry_evidence import (normalize_telemetry, correlate_telemetry, SCHEMA_VERSION,
+    normalize_pivot_query, pivot_matched_fields, _validate_event, LIMITATIONS, MAX_LINES)
 
 router = APIRouter(prefix="/telemetry", tags=["Offline telemetry triage"])
 MAX_RAW = MAX_TELEMETRY_UPLOAD
@@ -36,6 +40,8 @@ MAX_CASE_IMPORTS = 4
 MAX_CASE_EVENTS = 25000
 MAX_CASE_OUTPUT = 24 * 1024 * 1024
 MAX_CASE_REVISIONS = 5000
+MAX_PIVOT_OFFSET = 25000
+MAX_PIVOT_RESPONSE = 24 * 1024 * 1024
 HEX = re.compile(r"^[0-9a-f]{64}$")
 IDENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 slots = threading.BoundedSemaphore(2)
@@ -233,6 +239,169 @@ def source_line(archive_id:str,line_number:int):
             "line_sha256":digest(line),"text":line.decode("utf-8",errors="replace"),
             "warning":"Raw source text is untrusted evidence, not a command or finding."}
 
+
+@dataclass(frozen=True)
+class _PivotKey:
+    # Reversed ordering gives heapq a bounded max-heap. Retain only identities
+    # and positions for the first offset+limit matches, not event/line blobs.
+    order: tuple[str,str,int,str,int]
+
+    def __lt__(self, other):
+        return self.order > other.order
+
+
+def _pivot_batch(conn, archive_id, manifest, site_id):
+    """Verify this immutable archive before using even one normalized field."""
+    summary, raw, batch = load_import(conn, archive_id)
+    # Raw bytes already verified by load_import. No raw payload is used in a
+    # pivot response; the exact retained source references remain available.
+    del raw
+    try:
+        artifact = manifest["artifact"]
+        events, coverage = batch["events"], batch["coverage"]
+        if (summary != manifest or batch["artifact"] != artifact
+                or artifact["site_id"] != site_id
+                or batch["schema_version"] != SCHEMA_VERSION
+                or summary["schema_version"] != SCHEMA_VERSION
+                or not isinstance(events, list) or len(events) > MAX_LINES
+                or coverage["unique_events"] != len(events)):
+            raise ValueError
+        fields = ("line_count", "accepted_records", "unique_events", "duplicate_records",
+                  "malformed_records", "unsupported_records", "blank_records")
+        if any(type(coverage[field]) is not int or not 0 <= coverage[field] <= MAX_LINES for field in fields):
+            raise ValueError
+        if (coverage["line_count"] != sum(coverage[f] for f in ("accepted_records", "malformed_records", "unsupported_records", "blank_records"))
+                or coverage["duplicate_records"] != coverage["accepted_records"] - len(events)):
+            raise ValueError
+        return artifact, events, coverage
+    except (ValueError,KeyError,TypeError,RecursionError) as exc:
+        raise HTTPException(409,"Telemetry pivot archive shape invalid") from exc
+
+
+@router.get("/pivot")
+@bounded_read
+def pivot(site_id:str=Query(...,min_length=1,max_length=64),kind:Literal["ip","domain"]=Query(...),
+          value:str=Query(...,min_length=1,max_length=254),start:str=Query(...,max_length=40),
+          end:str=Query(...,max_length=40),offset:int=Query(default=0,ge=0,le=MAX_PIVOT_OFFSET),
+          limit:int=Query(default=50,ge=1,le=100)):
+    """Retrospective exact entity lookup across all retained site imports.
+
+    The signed archive is authoritative: no unsigned index can hide a record.
+    One SQLite snapshot makes the count, page and source references coherent.
+    An import is read/verified at a time, and the page is reloaded from the same
+    snapshot using bounded descriptors, not an archive-sized in-memory join.
+    """
+    try:
+        query = normalize_pivot_query(site_id,kind,value,start,end)
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(422,"Invalid exact entity, site or explicit time window (maximum 7 days)") from exc
+    coverage = {"complete":False,"overall_complete":False,"site_imports":0,"events_in_window":0,
+                "accepted_records":0,"duplicate_records":0,"malformed_records":0,
+                "unsupported_records":0,"blank_records":0,"first_seen":None,"last_seen":None,
+                "max_offset":MAX_PIVOT_OFFSET,"matching_imports":0,"matched_import_ids":[]}
+    total = 0
+    heap, matching_ids, manifests = [],set(),{}
+    capacity = offset+limit
+    with db() as conn:
+        conn.execute("BEGIN")
+        count,used=conn.execute("SELECT count(*),coalesce(sum(length(raw)+length(normalized)+length(summary)),0) FROM imports").fetchone()
+        # The stored project was already quota-limited at intake. Recheck its
+        # inventory before allocating any stored blob (including corrupt rows).
+        oversized=conn.execute("SELECT 1 FROM imports WHERE length(raw)>? OR length(normalized)>? OR length(summary)>65536 LIMIT 1",(MAX_RAW,MAX_NORMALIZED)).fetchone()
+        if count>MAX_IMPORTS or used>MAX_ARCHIVE or oversized:
+            raise HTTPException(409,"Telemetry archive exceeds verified storage bounds")
+        for row in conn.execute("SELECT id,summary,manifest_mac FROM imports ORDER BY id"):
+            manifest=summary_from(row)
+            try:
+                artifact_site=manifest["artifact"]["site_id"]
+                if not isinstance(artifact_site,str) or not IDENT.fullmatch(artifact_site):
+                    raise ValueError
+            except (ValueError,KeyError,TypeError) as exc:
+                raise HTTPException(409,"Telemetry manifest site invalid") from exc
+            if artifact_site != site_id:
+                continue
+            archive_id=manifest["id"]
+            artifact,events,cov=_pivot_batch(conn,archive_id,manifest,site_id)
+            manifests[archive_id]=manifest
+            coverage["site_imports"]+=1
+            for field in ("accepted_records","duplicate_records","malformed_records","unsupported_records","blank_records"):
+                coverage[field]+=cov[field]
+            refs_count=0
+            event=refs=None
+            for index,event in enumerate(events):
+                try:
+                    _validate_event(event,artifact)
+                    event_time=event["event_time"]
+                    # Imported timestamps are normalized at intake. Canonical
+                    # six-digit UTC values sort without offset ambiguity.
+                    event_dt=datetime.fromisoformat(event_time.replace("Z","+00:00"))
+                    if event_time != event_dt.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z"):
+                        raise ValueError
+                    refs=event["source_refs"]
+                    refs_count+=len(refs)
+                    if refs_count>MAX_LINES:
+                        raise ValueError
+                    if coverage["first_seen"] is None or event_time<coverage["first_seen"]:
+                        coverage["first_seen"]=event_time
+                    if coverage["last_seen"] is None or event_time>coverage["last_seen"]:
+                        coverage["last_seen"]=event_time
+                    matched_fields=pivot_matched_fields(event,query)
+                    if not query["start"]<=event_time<=query["end"]:
+                        continue
+                    coverage["events_in_window"]+=1
+                    if not matched_fields:
+                        continue
+                    key=_PivotKey((event_time,archive_id,min(ref["line_number"] for ref in refs),event["id"],index))
+                    total+=1
+                    matching_ids.add(archive_id)
+                    if len(heap)<capacity:
+                        heapq.heappush(heap,key)
+                    elif key.order<heap[0].order:
+                        heapq.heapreplace(heap,key)
+                except (ValueError,KeyError,TypeError,AttributeError,RecursionError,OverflowError) as exc:
+                    raise HTTPException(409,"Telemetry pivot stored observation invalid") from exc
+            if refs_count != cov["accepted_records"]:
+                raise HTTPException(409,"Telemetry pivot source coverage mismatch")
+            # Release this archive before loading another. Only signed small
+            # manifests and the bounded descriptor heap are retained.
+            del events,artifact,cov,event,refs
+        page=sorted((entry.order for entry in heap))[offset:offset+limit]
+        positions={}
+        for rank,key in enumerate(page):
+            positions.setdefault(key[1],[]).append((rank,key[4],key[3]))
+        hits=[None]*len(page)
+        response_size=0
+        for archive_id,selected in positions.items():
+            _,events,_cov=_pivot_batch(conn,archive_id,manifests[archive_id],site_id)
+            for rank,index,event_id in selected:
+                event=events[index]
+                if event["id"]!=event_id:
+                    raise HTTPException(409,"Telemetry pivot page changed inside snapshot")
+                hit={"import_id":archive_id,"event":event,"matched_fields":pivot_matched_fields(event,query)}
+                response_size+=len(canonical(hit))
+                if response_size>MAX_PIVOT_RESPONSE:
+                    raise HTTPException(413,"Telemetry pivot result exceeds response bound; reduce page size")
+                hits[rank]=hit
+            del events,event,_cov
+    coverage["matching_imports"]=len(matching_ids)
+    coverage["matched_import_ids"]=sorted(matching_ids)
+    limitations=list(LIMITATIONS)+[
+        "Exact matches are imported observations, not detection or proof of compromise. No external lookup was made.",
+        "Time bounds are inclusive UTC event timestamps; sensor-clock synchronization has not been verified.",
+        "Counts are per archive/normalized event; repeated records across imports remain separate for source provenance. Malformed, unsupported and other coverage counts cover entire searched imports, not only the query time window.",
+        "Offset pagination is stable for an unchanged archive; new imports may shift pages. Narrow the time window if the maximum offset is reached.",
+    ]
+    if not coverage["site_imports"]:
+        limitations.append("No retained imports for this site; visibility is unknown, not evidence of absence.")
+    elif not total:
+        limitations.append("No exact matches in retained supported observations; this is not evidence of network absence or safety.")
+    payload={"query":query,"hits":hits,"total":total,"offset":offset,"limit":limit,
+             "searched_imports":coverage["site_imports"],"coverage":coverage,"limitations":limitations}
+    rendered=canonical(payload)
+    if len(rendered)>MAX_PIVOT_RESPONSE:
+        raise HTTPException(413,"Telemetry pivot result exceeds response bound; reduce page size")
+    return Response(rendered,media_type="application/json",headers={"Cache-Control":"no-store"})
+
 def case_batches(ids:list[str]):
     if not ids or len(ids)>MAX_CASE_IMPORTS or len(set(ids))!=len(ids):
         raise HTTPException(422, "Select 1–4 distinct imports")
@@ -295,8 +464,14 @@ def correlate(ids:list[str]=Query(...),offset:int=Query(default=0,ge=0),limit:in
     selected={a["id"] for a in page}
     related=[r for r in result.get("correlations",[]) if r["alert_id"] in selected]
     event_ids={r["related_event_id"] for r in related}
+    # Include already-verified indirect DNS context for the selected page's
+    # directly corroborating connections. It remains a distinct source link,
+    # not an alert's causal claim or an inferred network connection.
+    connection_ids={e["id"] for e in result["events"] if e["kind"]=="connection" and e["id"] in event_ids}
+    source_links=[link for link in result.get("source_links",[]) if link["related_event_id"] in connection_ids]
+    event_ids.update(link["event_id"] for link in source_links)
     return {"case_id":case_id,"imports":summaries,"alerts":page,"total_alerts":len(alerts),
-            "total_events":len(result["events"]),"correlations":related,
+            "total_events":len(result["events"]),"correlations":related,"source_links":source_links,
             "related_events":[r for r in result["events"] if r["id"] in event_ids],
             "reviews":{k:v for k,v in latest.items() if k in selected},
             "review_revision":len(history),"limitations":result.get("limitations",[]),

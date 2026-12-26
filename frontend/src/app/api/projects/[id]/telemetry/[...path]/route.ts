@@ -13,7 +13,7 @@ async function proxy(req:Request,{params}:{params:Promise<{id:string;path:string
   rejectCrossOrigin(req);
   const scope=await authorizeAgent(id,session.user.id,req.method);
   const route=path.join("/");
-  const read=req.method==="GET"&&(route==="imports"||route==="correlate"||route==="report"||new RegExp("^imports/"+hash+"(?:/line/[1-9][0-9]{0,4})?$").test(route));
+  const read=req.method==="GET"&&(route==="imports"||route==="correlate"||route==="report"||route==="pivot"||new RegExp("^imports/"+hash+"(?:/line/[1-9][0-9]{0,4})?$").test(route));
   const upload=req.method==="POST"&&route==="import";
   const review=req.method==="PUT"&&new RegExp("^alerts/"+hash+"/review$").test(route);
   if(!read&&!upload&&!review)throw new GatewayError(404,"Telemetry operation unavailable");

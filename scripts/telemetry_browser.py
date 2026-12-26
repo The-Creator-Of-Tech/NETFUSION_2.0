@@ -107,6 +107,35 @@ def run():
                 page.get_by_role("checkbox",name="Select "+name).check(timeout=20000)
             page.get_by_role("button",name="Correlate selected logs").click()
             expect(page.get_by_label("Review rationale")).to_have_value(rationale,timeout=20000)
+            # Real analyst task: begin with an unmatched alert from one selected
+            # EVE file, discover the missing connection across the archive, and
+            # select its verified import. The complete archive was already retained.
+            for name in names:
+                if "suricata-eve" not in name:
+                    page.get_by_role("checkbox",name="Select "+name).uncheck()
+            expect(page.get_by_text("1/4 selected",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Correlate selected logs").click()
+            expect(details.get_by_text("Sensor observation / Unmatched")).to_be_visible(timeout=20000)
+            details.get_by_role("button",name="Pivot destination IP").click()
+            expect(page.get_by_role("heading",name="Retrospective evidence pivot")).to_be_visible(timeout=15000)
+            expect(page.get_by_text("2 matching observations",exact=True)).to_be_visible(timeout=30000)
+            page.locator("summary").filter(has_text=re.compile(r"^Exact source references \(\d+\)$")).first.click()
+            page.get_by_role("button",name="Open pivot source line").first.click()
+            expect(page.get_by_text(re.compile(r"^Verified pivot source line [0-9]+$")).first).to_be_visible(timeout=15000)
+            raw_pivot=page.get_by_label("Pivot raw source evidence").locator("pre").text_content()
+            assert hashlib.sha256(raw_pivot.encode()).hexdigest()==hashlib.sha256((p/"zeek-conn.jsonl").read_bytes().splitlines(keepends=True)[0]).hexdigest()
+            if args.screenshot:
+                for view,label in [({"width":1440,"height":960},"desktop"),({"width":390,"height":844},"mobile")]:
+                    page.set_viewport_size(view)
+                    page.get_by_role("heading",name="Retrospective evidence pivot").scroll_into_view_if_needed()
+                    page.wait_for_function("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2",timeout=10000)
+                    page.screenshot(path=str(args.screenshot.with_name(f"netfusion-pivot-{label}.png")),animations="disabled")
+            page.wait_for_function("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2",timeout=10000)
+            page.get_by_role("button",name="Add import to case").click()
+            expect(page.get_by_text("2/4 selected",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Correlate selected logs").click()
+            expect(details.get_by_text("Sensor observation / Corroborated")).to_be_visible(timeout=20000)
+            print("PASS unmatched alert → exact destination pivot → source-line evidence → add missing archive → corroborated connection")
             assert not errors,"Browser JavaScript errors were recorded"
             print("PASS real telemetry page navigation, three imports, correlation/source references, review, report digest, reload persistence and desktop/mobile viewport")
         finally:

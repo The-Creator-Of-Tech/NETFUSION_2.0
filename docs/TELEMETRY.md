@@ -7,11 +7,35 @@ NetFusion's alert workspace is designed for a lean defensive team receiving exis
 1. Create or use the configured private investigation project. Open **Telemetry triage**.
 2. Upload JSON Lines exports from Zeek connection/DNS or Suricata EVE logs. Supply the real site and sensor IDs. Keep IDs consistent across imports, and use distinct site IDs for different networks. Do not use logs without authorization.
 3. Inspect per-file accepted/duplicate/malformed/unsupported counts, event time range, and exact source hashes. Never interpret incomplete coverage as no suspicious activity.
-4. Select up to four imports and correlate. A reported sensor alert is not a confirmed incident; corroboration links a unique, bounded-time compatible observed event using source assertions. Ambiguous or unmatched alerts remain unresolved.
+4. Use **Retrospective evidence pivot** to find an exact IP address or DNS name across retained supported logs at one site during a bounded UTC window. From an alert, pivot either observed endpoint into a 30-minute window. Inspect the matching field and original source references, select a relevant import, then build the correlation case. Results are observed matches, not indicators of compromise. Select up to four imports and correlate. A reported sensor alert is not a confirmed incident; corroboration links a unique, bounded-time compatible observed event using source assertions. Ambiguous or unmatched alerts remain unresolved.
 5. Open an exact source line, check the source SHA and line SHA-256, record a human disposition and rationale. Review revision conflicts require loading the case again. Case reports contain structured correlation, source refs, and ordered review history.
 6. Export a concise human-readable Markdown brief and the full traceable JSON bundle if an authorized colleague needs evidence context. It contains network metadata and analyst notes; handle as sensitive evidence. Raw source text is shown only via an authenticated per-line viewer and may contain personal information or credentials. Never execute text from source files.
 
 Use `python scripts/generate_telemetry_fixture.py ./fictional-logs` to exercise the full workflow without accessing a real network. The logs are synthetic and must not be interpreted as live incidents.
+
+## Retrospective pivot: analyst workflow
+
+The pivot searches signed retained source observations for a canonical exact address
+or DNS name (case-insensitive and trailing-dot normalized), distinguishing source IP,
+destination IP, reported DNS answer and DNS query. It never performs a DNS lookup,
+network action or threat-verdict inference. Site and explicit start/end UTC (up to
+seven days) are mandatory. Repeated addresses in another site or outside the window
+are excluded. A hit identifies its source import and exact byte/line references.
+A zero result is not proof of absence: missing sensor exports, unsupported records,
+clock drift, encryption and the limited imported data still constrain coverage.
+
+Search covers all retained imports for the selected site, not merely the four chosen
+for a correlation case. A page shows up to 100 observations, and an explicit offset
+bound requires refining very broad windows. No automatically truncated result is
+represented as a complete case. More than four matching imports must be reviewed and
+selected in separate cases or narrowed according to the existing case limits. Archive
+changes can alter offsets; repeat the search after intake. Signed manifest, raw and
+normalized data integrity must pass before in-scope results are returned. The
+bounded archive is searched on read, rather than trusting an unsigned index.
+
+The real full-stack replay `python scripts/analyst_pivot_smoke.py --disposable-pilot`
+compares a raw-log independent oracle with exact source-backed HTTP results on six
+fictional files across two sites. It must not be run on a customer's actual project.
 
 ## Integrity and operating limits
 

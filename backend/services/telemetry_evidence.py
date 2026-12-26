@@ -6,7 +6,7 @@ made by the importer and must be assigned by the caller's authorized project sco
 """
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
 import json
@@ -151,6 +151,72 @@ def _domain(value):
         raise TelemetryError("invalid_dns_name")
     return name
 
+
+
+PIVOT_TIMESTAMP = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"
+)
+
+
+def normalize_pivot_query(site_id, kind, value, start, end):
+    """Normalize a single exact entity and explicit UTC/offset time window.
+
+    No regular expressions from the caller, substring matching, wildcard
+    expansion, implicit local timezone, DNS resolution or network request.
+    Only the imported normalized observation vocabulary can be queried.
+    """
+    site_id = _scope(site_id)
+    if kind == "ip":
+        value = _ip(value)
+    elif kind == "domain":
+        value = _domain(value)
+        if "*" in value:
+            raise TelemetryError("wildcard_not_supported")
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            pass
+        else:
+            raise TelemetryError("use_ip_kind_for_ip_literal")
+    else:
+        raise TelemetryError("invalid_pivot_kind")
+
+    times = []
+    for timestamp in (start, end):
+        if (not isinstance(timestamp, str) or not PIVOT_TIMESTAMP.fullmatch(timestamp)
+                or timestamp.endswith("-00:00")):
+            raise TelemetryError("explicit_timestamp_required")
+        normalized = _time(timestamp, iso=True)
+        times.append(datetime.fromisoformat(normalized.replace("Z", "+00:00")))
+    if not timedelta(0) < times[1] - times[0] <= timedelta(days=7):
+        raise TelemetryError("invalid_pivot_window")
+    start, end = [t.isoformat(timespec="microseconds").replace("+00:00", "Z") for t in times]
+    return {"site_id":site_id, "kind":kind, "value":value, "start":start, "end":end}
+
+
+def pivot_matched_fields(event, query):
+    """Report the exact observation fields containing the normalized value."""
+    value, kind = query["value"], query["kind"]
+    fields = []
+    if kind == "ip":
+        for key in ("src_ip", "dst_ip"):
+            if event[key] == value:
+                fields.append(key)
+    # Only selected normalized DNS answer values are retained by the parser.
+    # A reported answer is not an inferred connection to that answer.
+    if event["kind"] == "dns":
+        attrs = event["attributes"]
+        if not isinstance(attrs, dict) or not isinstance(attrs.get("query"),str):
+            raise TelemetryError("invalid_normalized_dns_fields")
+        answers = attrs.get("reported_answers")
+        if not isinstance(answers,list) or len(answers)>128 or not all(isinstance(answer,str) for answer in answers):
+            raise TelemetryError("invalid_normalized_dns_answers")
+        if kind == "domain" and attrs["query"] == value:
+            fields.append("dns_query")
+        if value in answers:
+            fields.append("dns_answer")
+    return fields
 
 def _flow_id(value):
     # Suricata flow IDs may be 64-bit. Encode as strings to preserve JS precision.

@@ -49,6 +49,10 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark nmap
       - name: Full offline regression suite (missing tools or skipped tests fail)
         run: python -m tests.run_offline_suite
+      - name: Independent analyst outcome equivalence (real router, isolated evidence)
+        run: python ../scripts/analyst_outcome_benchmark.py --noise 2000 --repeat 3
+      - name: Independent pivot oracle (real app, local temporary archive)
+        run: python ../scripts/analyst_pivot_smoke.py --disposable-pilot --in-process
   local-stack:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -77,6 +81,8 @@ jobs:
         run: python3 scripts/analyst_smoke.py --disposable-pilot --actual-loopback
       - name: Real browser analyst workflow and evidence report
         run: python3 scripts/analyst_browser.py --disposable-pilot --screenshot /tmp/netfusion-ux/netfusion-evidence-desktop.png
+      - name: Independent retrospective analyst outcome replay
+        run: python3 scripts/analyst_pivot_smoke.py --disposable-pilot
       - name: Browser telemetry triage acceptance
         run: python3 scripts/telemetry_browser.py --disposable-pilot --screenshot /tmp/netfusion-ux/netfusion-telemetry-desktop.png
       - name: Restart collector and verify durable evidence
