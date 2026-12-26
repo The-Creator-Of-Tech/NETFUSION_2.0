@@ -133,7 +133,7 @@ def run():
         result=json_call(session,prefix+"/compare","POST",body,ct,expected=(200,201))
         elapsed=time.perf_counter()-start
         check_comparison(result,manifest)
-        print(f"PASS actual uploaded bytes → verified evidence comparison in {elapsed:.3f}s (machine time, not analyst time)")
+        print(f"PASS actual uploaded bytes -> verified evidence comparison in {elapsed:.3f}s (machine time, not analyst time)")
         cid=result["comparison_id"]
         detail=json_call(session,prefix+"/compare/"+cid)
         assert detail["comparison_id"]==cid
