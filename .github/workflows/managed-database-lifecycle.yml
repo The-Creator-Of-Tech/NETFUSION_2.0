@@ -51,7 +51,7 @@ jobs:
               $path = Join-Path $root ($phase + '.json')
               if (Test-Path -LiteralPath $path -PathType Leaf) {
                 $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-                if ($proof.status -eq 'FAIL' -and $proof.step -in @('preflight','new-configuration','retained-configuration','database-startup','mysql-version','postgres-version','mysql-binding','postgres-binding','mysql-identity','postgres-identity','postgres-role','mysql-grants','mysql-insert','postgres-insert','mysql-row','postgres-row','database-stop','shutdown','integrity')) {
+                if ($proof.status -eq 'FAIL' -and $proof.step -in @('token-setup','preflight','new-configuration','retained-configuration','database-startup','mysql-version','postgres-version','mysql-binding','postgres-binding','mysql-identity','postgres-identity','postgres-role','mysql-grants','mysql-insert','postgres-insert','mysql-row','postgres-row','database-stop','shutdown','integrity')) {
                   $origin = if ($proof.origin -in @('fixture','managed_databases','establish_mysql','establish_pg','wait_owned','wait_authenticated','listener_pids','descendants','quiet','launch','publish_initial_mysql_auth','_move_new_file','mysql_admin','mysql_app_ready','pg_admin','pg_admin_ready','pg_app_ready','stop_mysql','stop_pg','app_password','validated_password','config')) { $proof.origin } else { 'other' }
                   $component = if ($proof.component -in @('managed_databases','establish_mysql','establish_pg','stop_mysql','stop_pg')) { $proof.component } else { 'fixture' }
                   $operation = if ($proof.operation -in @('mysql-initialize','postgres-initdb','postgres-provision','mysql-admin','listener-inspection')) { $proof.operation } else { 'other' }
@@ -61,9 +61,12 @@ jobs:
                   $pgPermissionDetail = @($proof.pg_permission_detail | Where-Object { $_ -cmatch '^(open-file|open-read|open-write|access-file|read-file|write-file|create-directory|access-directory|change-permissions|execute-child|remove-path|restricted-reexec|bare-permission):(password-file|data-path|staging-parent|vendor-bin|vendor-share|vendor-lib|vendor-root|database-parent|workspace|fixture-root|fixture-parent|unknown-path)$' }) -join ','
                   if (-not $pgPermissionDetail) { $pgPermissionDetail = 'none' }
                   $pgProgress = if ($proof.pg_progress -cin @('before-owner-check','owner-check','data-directory','data-subdirectories','dynamic-shared-memory','max-connections','shared-buffers','time-zone','configuration-files','bootstrap','post-bootstrap','sync')) { $proof.pg_progress } else { 'unknown' }
+                  $pgServerClasses = @($proof.pg_server_categories | Where-Object { $_ -in @('admin-token-refused','permission-denied','bind-failed','data-lock','data-invalid','dll-load','shared-memory','locale') }) -join ','
+                  if (-not $pgServerClasses) { $pgServerClasses = 'none' }
+                  $tokenFailure = if ($proof.token_failure -in @('host-guard','job-inheritance','token-group','token-open','token-restrict','token-user','handle-list','process-create','child-token','child-resume','child-handshake','child-timeout','child-exit')) { $proof.token_failure } else { 'none' }
                   $kind = if ($proof.error_type -in @('RuntimeError','CalledProcessError','TimeoutExpired','OSError','FileNotFoundError','PermissionError','UnicodeDecodeError','ValueError','KeyError','TypeError')) { $proof.error_type } else { 'other' }
                   $reason = if ($proof.reason -in @('startup-exited','startup-timeout','listener-owner-refused','listener-owner-changed','mysql-admin-init','mysql-provision','mysql-init-incomplete','mysql-init-credential','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness')) { $proof.reason } else { 'unspecified' }
-                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $operation / $kind / $reason / $exitClass / $pgInitClasses / $pgPermissionDetail / $pgProgress."
+                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $operation / $kind / $reason / $exitClass / $pgInitClasses / $pgPermissionDetail / $pgProgress / $pgServerClasses / $tokenFailure."
                 }
               }
             }
@@ -72,8 +75,8 @@ jobs:
           foreach ($phase in @('cold','repeat')) {
             $path = Join-Path $root ($phase + '.json')
             $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-            if ($proof.status -ne 'PASS' -or $proof.phase -ne $phase -or $proof.app_queries_verified -ne $true -or $proof.ports_closed -ne $true -or
+            if ($proof.status -ne 'PASS' -or $proof.phase -ne $phase -or $proof.app_queries_verified -ne $true -or $proof.ports_closed -ne $true -or $proof.nonadmin_job_owned -ne $true -or
                 $proof.ready_seconds -isnot [ValueType] -or $proof.stop_seconds -isnot [ValueType]) { throw 'Invalid managed database acceptance proof.' }
-            Write-Host "PASS: actual managed $phase authenticated app SQL and graceful shutdown. Ready: $($proof.ready_seconds)s, stop: $($proof.stop_seconds)s (hosted fixture only)."
+            Write-Host "PASS: actual managed $phase nonadmin Job-owned authenticated app SQL and graceful shutdown. Ready: $($proof.ready_seconds)s, stop: $($proof.stop_seconds)s (hosted fixture only)."
           }
           Write-Host 'PASS: exact vendor archive/tree verification before cold, repeat and after stop; same private database rows and configuration preserved across separate owned processes.'

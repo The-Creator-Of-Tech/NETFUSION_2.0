@@ -8,6 +8,7 @@ Npcap, no external DB, no capture, no user data or credential output.
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -21,7 +22,7 @@ import sys
 import time
 
 
-PHASES = {"preflight", "new-configuration", "retained-configuration", "database-startup",
+PHASES = {"token-setup", "preflight", "new-configuration", "retained-configuration", "database-startup",
           "mysql-version", "postgres-version", "mysql-binding", "postgres-binding",
           "mysql-identity", "postgres-identity", "postgres-role", "mysql-grants",
           "mysql-insert", "postgres-insert", "mysql-row", "postgres-row",
@@ -167,6 +168,62 @@ def intercept_pg_initdb(run, root):
     return wrapped
 
 
+PG_SERVER_CLASSES = {
+    "admin-token-refused": (b"execution of postgresql by a user with administrative permissions", b"server must be started under an unprivileged user"),
+    "permission-denied": PG_INIT_CLASSES["permission-denied"],
+    "bind-failed": (b"could not bind", b"could not create any tcp/ip sockets", b"address already in use"),
+    "data-lock": (b"lock file", b"postmaster.pid"),
+    "data-invalid": (b"not a database cluster directory", b"database files are incompatible", b"could not access the server configuration file"),
+    "dll-load": PG_INIT_CLASSES["dll-load"],
+    "shared-memory": PG_INIT_CLASSES["shared-memory"],
+    "locale": PG_INIT_CLASSES["locale"],
+}
+
+
+def pg_server_categories(data):
+    lowered = data.lower()
+    return sorted(category for category, patterns in PG_SERVER_CLASSES.items()
+                  if any(pattern in lowered for pattern in patterns))
+
+
+@contextmanager
+def capture_pg_server(root, pg):
+    # The exact production postgres command still runs with all original args,
+    # token, Job, flags and timeouts. Only its otherwise discarded output is
+    # redirected to private temporary files for bounded fixed classification.
+    original = subprocess.Popen
+    with tempfile.TemporaryFile(dir=root) as stdout, tempfile.TemporaryFile(dir=root) as stderr:
+        def wrapped(args, **kwargs):
+            if (isinstance(args, (list, tuple)) and args and Path(args[0]) == pg / "postgres.exe"
+                    and "-D" in args and kwargs.get("stdout") == subprocess.DEVNULL
+                    and kwargs.get("stderr") == subprocess.DEVNULL):
+                return original(args, **dict(kwargs, stdout=stdout, stderr=stderr))
+            return original(args, **kwargs)
+        try:
+            with patch.object(subprocess, "Popen", wrapped):
+                yield
+        except Exception as exc:
+            stdout.seek(0)
+            stderr.seek(0)
+            exc.pg_server_categories = pg_server_categories(stdout.read(65536) + b"\n" + stderr.read(65536))
+            raise
+
+
+TOKEN_FAILURES = {"host-guard", "job-inheritance", "token-group", "token-open", "token-restrict",
+                  "token-user", "handle-list", "process-create", "child-token", "child-resume",
+                  "child-handshake", "child-timeout", "child-exit"}
+
+
+def token_failure(root, phase, exc):
+    proof = root / (phase + ".json")
+    if not proof.exists():
+        category = getattr(exc, "category", "other")
+        with proof.open("x", encoding="utf-8") as output:
+            json.dump({"status":"FAIL", "phase":phase, "step":"token-setup",
+                       "error_type":"RuntimeError", "token_failure":category if category in TOKEN_FAILURES else "other"}, output)
+    return 1
+
+
 EXCEPTION_TYPES = {"RuntimeError", "CalledProcessError", "TimeoutExpired", "OSError",
                    "FileNotFoundError", "PermissionError", "UnicodeDecodeError",
                    "ValueError", "KeyError", "TypeError"}
@@ -207,6 +264,7 @@ def failure_diagnostic(exc):
             "exit_class": exit_class, "pg_init_categories": getattr(exc, "pg_init_categories", []),
             "pg_permission_detail": getattr(exc, "pg_permission_detail", []),
             "pg_progress": getattr(exc, "pg_progress", "unknown"),
+            "pg_server_categories": getattr(exc, "pg_server_categories", []),
             "reason": SAFE_ERRORS.get(str(exc), "unspecified") if type(exc) is RuntimeError else "unspecified"}
 
 ROW = "NetFusion managed database synthetic acceptance row"
@@ -219,7 +277,8 @@ def require(condition, message="Synthetic managed database assertion failed"):
 
 def fixture_root():
     require(os.name == "nt" and os.getenv("GITHUB_ACTIONS") == "true" and
-            os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and len(sys.argv) == 3 and
+            os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and
+            (len(sys.argv) == 3 or (len(sys.argv) == 4 and sys.argv[3] == "--restricted-child")) and
             sys.argv[2] in {"cold", "repeat"}, "Hosted Windows test only")
     root = Path(sys.argv[1]).resolve(strict=True)
     profile = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
@@ -327,7 +386,7 @@ def exercise(root, phase):
         my, post = probes(db, mysql, pg, native)
         step = "database-startup"
         started = time.monotonic()
-        with patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run, root)), db["managed_databases"](workspace):
+        with capture_pg_server(root, pg), patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run, root)), db["managed_databases"](workspace):
             ready_seconds = round(time.monotonic() - started, 3)
             step = "mysql-version"
             require(my("SELECT VERSION();").startswith("8.4.9"), "Unexpected pinned MySQL version")
@@ -372,7 +431,7 @@ def exercise(root, phase):
             require(after == before, "Repeat startup changed private credentials or initialized new database data")
         with proof.open("x", encoding="utf-8") as output:
             json.dump({"status":"PASS", "phase":phase, "ready_seconds":ready_seconds, "stop_seconds":stop_seconds,
-                       "app_queries_verified":True, "ports_closed":True, "state":after}, output)
+                       "app_queries_verified":True, "ports_closed":True, "nonadmin_job_owned":True, "state":after}, output)
     except Exception as exc:
         # Never print exception text or vendor logs; only fixed phase and type.
         if step in PHASES and not proof.exists():
@@ -385,9 +444,24 @@ def exercise(root, phase):
 def main():
     try:
         root = fixture_root()
-        return exercise(root, sys.argv[2])
     except Exception:
         return 1
+    phase = sys.argv[2]
+    try:
+        # Python -I excludes script directory from sys.path. Load only the
+        # exact sibling test module after hosted/root/START guards.
+        token = runpy.run_path(str(Path(__file__).resolve().with_name("managed_db_hosted_token.py")))
+        privileged = token["current_is_privileged"]()  # also checks current Job
+        if len(sys.argv) == 4:
+            require(not privileged, "Restricted hosted fixture must not be privileged")
+        elif privileged:
+            code = token["run_restricted_fixture"](root, phase, __file__)
+            if code:
+                return token_failure(root, phase, token["TokenFixtureError"]("child-exit"))
+            return 0
+        return exercise(root, phase)
+    except Exception as exc:
+        return token_failure(root, phase, exc)
 
 
 if __name__ == "__main__":
