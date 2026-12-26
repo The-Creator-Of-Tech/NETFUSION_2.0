@@ -42,7 +42,7 @@ def _ordinary(path):
     return info
 
 
-def _copy_tree(source, target, *, skip_nested_modules=False, exclude=None, relative=""):
+def _copy_tree(source, target, *, skip_nested_modules=False, exclude=None, relative="", preserve_exec=False):
     source, target = _fs_path(source), _fs_path(target)
     info = _ordinary(source)
     if stat.S_ISDIR(info.st_mode):
@@ -58,12 +58,16 @@ def _copy_tree(source, target, *, skip_nested_modules=False, exclude=None, relat
             if (skip_nested_modules and item.name == "node_modules") or (exclude and exclude(childrel)):
                 continue
             _copy_tree(Path(item.path), target/item.name, skip_nested_modules=skip_nested_modules,
-                       exclude=exclude, relative=childrel)
+                       exclude=exclude, relative=childrel, preserve_exec=preserve_exec)
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists() and not stat.S_ISREG(_ordinary(target).st_mode):
             raise ValueError("Frontend deployment file collision.")
         shutil.copyfile(source, target)
+        if preserve_exec and os.name != "nt":
+            # A copied POSIX Prisma schema engine must remain executable.
+            # Preserve only execute bits; never propagate setuid/setgid/sticky.
+            os.chmod(target, stat.S_IMODE(target.stat().st_mode) | (info.st_mode & 0o111))
 
 
 def _closure(front, direct):
@@ -132,9 +136,73 @@ def _closure(front, direct):
     return sorted(seen)
 
 
-def _copy_closure(front, target, names):
+def _copy_closure(front, target, names, *, preserve_exec=False):
     for relative in _closure(front, names):
-        _copy_tree(front/relative, target/relative, skip_nested_modules=True)
+        _copy_tree(front/relative, target/relative, skip_nested_modules=True, preserve_exec=preserve_exec)
+
+
+
+def compact_backend(root):
+    """Stage only the locked backend runtime/Prisma closure for managed launch.
+
+    Keep generated clients and complete retained packages. Dev build files are
+    moved out of Node module lookup, not exempted from the receipt's live tree.
+    No second npm install, fresh semver resolution, or lifecycle command.
+    """
+    back, runtime = root / "backend", root / "runtime"
+    _ordinary(back); _ordinary(runtime)
+    manifest = back / "package.json"
+    _ordinary(manifest)
+    metadata = json.loads(_fs_path(manifest).read_text(encoding="utf-8"))
+    direct = set(metadata.get("dependencies", {}))
+    if not direct or "prisma" not in direct | set(metadata.get("devDependencies", {})):
+        raise ValueError("Backend runtime dependencies or Prisma CLI are not declared.")
+    # The launcher explicitly invokes the schema CLI, even when package.json
+    # labels it a dev dependency. Runtime root dependencies are lock-driven.
+    direct.add("prisma")
+    target = back / "node_modules"
+    _ordinary(target)
+    stage = runtime / ("backend-stage-" + uuid.uuid4().hex)
+    retained = runtime / ("backend-build-cache-" + uuid.uuid4().hex)
+    _fs_path(stage).mkdir()
+    old_moved = False
+    try:
+        _copy_closure(back, stage, sorted(direct), preserve_exec=True)
+        compact = stage / "node_modules"
+        # The generated PostgreSQL client lives outside npm's package graph.
+        _ordinary(target / ".prisma")
+        _copy_tree(target / ".prisma" / "client", compact / ".prisma" / "client", preserve_exec=True)
+        # The custom SQLite client remains in backend/src, where dist's imports
+        # expect it. Verify both clients and compiled entry points before swap.
+        clients = (compact / ".prisma" / "client", back / "src" / "generated" / "sqlite-client")
+        expected = [stage / PRISMA, compact / "@prisma" / "client" / "package.json",
+                    back / "dist" / "index.js", back / "dist" / "pilot-provision.js"]
+        for client in clients:
+            expected.extend((client / "index.js", client / "schema.prisma", client / "package.json"))
+            engines = list(_fs_path(client).glob("*query_engine*"))
+            if not any(stat.S_ISREG(_ordinary(p).st_mode) and p.name.lower().endswith(".node")
+                       and (os.name != "nt" or "windows" in p.name.lower()) for p in engines):
+                raise ValueError("Prepared backend Prisma client query engine missing.")
+        for path in expected:
+            if not stat.S_ISREG(_ordinary(path).st_mode):
+                raise ValueError("Prepared backend runtime is incomplete.")
+        # Stage is complete before moving the old tree. Keep its bytes outside
+        # Node lookup and the live tree; repair can still rebuild from the lock.
+        _fs_path(retained).mkdir()
+        _fs_path(target).rename(_fs_path(retained / "node_modules")); old_moved = True
+        try:
+            _fs_path(compact).rename(_fs_path(target))
+        except OSError:
+            if not _fs_path(target).exists():
+                _fs_path(retained / "node_modules").rename(_fs_path(target)); old_moved = False
+            raise
+        print("Prepared exact compact backend runtime; compiler-only dependencies retained separately.",flush=True)
+    finally:
+        # Only our newly created staging directory; no evidence or DB path.
+        if _fs_path(stage).exists():
+            shutil.rmtree(_fs_path(stage))
+        if not old_moved and _fs_path(retained).is_dir():
+            _fs_path(retained).rmdir()
 
 
 def _omit_image_optimizer(rel):

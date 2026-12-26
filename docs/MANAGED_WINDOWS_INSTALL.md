@@ -1,7 +1,6 @@
 # Guided Windows installer (candidate; release not yet certified)
 
-Double-click **NetFusion-2.0-Desktop-Setup-x64.exe** from the verified GitHub
-release rather than "Download ZIP" on the source page. Finish Setup and leave
+Once the planned source-bootstrap pilot is published on the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases), double-click **NetFusion-2.0-Desktop-Setup-x64.exe** from that exact verified release rather than "Download ZIP" on the source page or the earlier manually configured pilot. Finish Setup and leave
 "Launch NetFusion" selected. NetFusion opens its own desktop window and
 automatically prepares a private runtime and two dedicated local databases.
 It does not require Docker, a database administrator, Python/Node global PATH
@@ -212,13 +211,26 @@ login/evidence and complete identical receipt after stop/restart before
 promotion; no claim of a faster physical laptop startup is made until measured.
 
 
+Managed Python setup uses pip's `--no-compile` option; the application already
+starts Python with bytecode writes disabled. Source, installed native libraries
+and package metadata remain intact and fully verified. The managed Node backend
+is compiled before staging the exact package-lock closure of its declared
+runtime dependencies and the local Prisma schema CLI. Both generated Prisma
+clients are preserved: the PostgreSQL client in `node_modules/.prisma/client`
+and the custom SQLite client under `src/generated/sqlite-client`. Compiler-only
+packages are retained outside Node's module lookup in a separate build-cache
+folder, never executed in the managed service. Full-byte hashing still covers
+every file in the actual runtime dependency and compiled trees; no additional
+receipt exclusion or metadata shortcut is introduced. Ordinary CLI/Docker
+builds are unchanged.
+
 The managed Prisma migration CLI runs with its jiti filesystem cache disabled;
 no mutable jiti directories are allowed in the signed prepared-tree receipt.
 The redistribution archive retains the original package metadata and available
 notice files, plus exact source-version license records where verified. The
 notice inventory flags packages without a conventional upstream notice; a
 candidate used for private testing is not a claim of complete redistribution
-clearance. Resolve remaining notice review before public binary distribution.
+clearance. Resolve remaining notice review before public redistribution of the optional prebuilt npm frontend; the public source-bootstrap profile obtains those packages locally instead.
 
 
 ### Source-bootstrap distribution profile

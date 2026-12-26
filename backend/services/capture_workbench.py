@@ -24,7 +24,7 @@ from api.evidence.compare_router import _atomic_json, _seal, _verify
 from core.access import MAX_COMPARE_UPLOAD, MAX_STORAGE, current_scope
 from core.runtime_paths import data_dir
 from services.offline_evidence import (
-    EvidenceError, LINK_ETHERNET, LINK_NULL, NULL_VERSION, VERSION, _null_packet,
+    EvidenceError, VERSION, HISTORICAL_VERSIONS, decode_frame,
     analyze, frames, sha256_file,
 )
 
@@ -42,6 +42,7 @@ LIMITATIONS = [
     "An unanswered SYN is not evidence of a closed port or malicious behavior.",
     "Flow aggregates show at most 100 directional IP/protocol/scope pairs, with first and last absolute frame references.",
     "Interface and VLAN identifiers belong to this recording, not to a global device identity. Timestamps and protocol fields are untrusted evidence.",
+    "Malformed or ambiguous IP/TCP/UDP length fields and unreviewed encapsulations are excluded from observations.",
 ]
 
 
@@ -91,10 +92,27 @@ def stage_path() -> Path:
         return Path(file.name)
 
 
-def _record_path(capture_id: str, dirs: dict[str, Path]) -> Path:
+def _record_path(capture_id: str, dirs: dict[str, Path], *, revision: bool = False) -> Path:
     if not HEX.fullmatch(capture_id):
         raise HTTPException(404, "Capture not found")
-    return dirs["records"] / (capture_id + ".json")
+    return dirs["records"] / (capture_id + (".v4.json" if revision else ".json"))
+
+
+def _record_ids(paths: list[Path]) -> set[str]:
+    ids=set()
+    revisions=set()
+    for path in paths:
+        _plain(path)
+        stem=path.stem
+        if HEX.fullmatch(stem):
+            ids.add(stem)
+        elif stem.endswith(".v4") and HEX.fullmatch(stem[:-3]):
+            revisions.add(stem[:-3])
+        else:
+            raise HTTPException(409,"Unexpected capture record identity")
+    if not revisions<=ids:
+        raise HTTPException(409,"Capture analysis history is incomplete")
+    return ids
 
 
 def _artifact_path(capture_id: str, dirs: dict[str, Path]) -> Path:
@@ -121,25 +139,54 @@ def read_json(path: Path, maximum: int = MAX_METADATA) -> dict:
         raise HTTPException(409, "Capture state is unreadable or corrupted")
 
 
-def _verified_record(capture_id: str, dirs: dict[str, Path], *, check_bytes: bool = True) -> tuple[dict, Path]:
-    record = _verify("single-capture:" + capture_id, read_json(_record_path(capture_id, dirs)))
+def _read_manifest(capture_id: str, path: Path) -> dict:
+    record = _verify("single-capture:" + capture_id, read_json(path))
     try:
         if record["capture_id"] != capture_id or record["project_id"] != current_scope().project or record["artifact"]["sha256"] != capture_id:
             raise ValueError("identity mismatch")
         size = record["artifact"]["byte_size"]
         if not isinstance(size, int) or not 0 < size <= MAX_CAPTURE:
             raise ValueError("invalid size")
+        if record["engine_version"] not in HISTORICAL_VERSIONS|{VERSION}:
+            raise ValueError("unrecognized decoder")
     except (KeyError, TypeError, ValueError):
         raise HTTPException(409, "Capture record identity is invalid")
-    artifact = _artifact_path(capture_id, dirs)
-    if not _plain(artifact) or artifact.stat().st_size != size or (check_bytes and sha256_file(artifact) != capture_id):
-        raise HTTPException(409, "Stored capture bytes failed integrity verification")
-    return record, artifact
+    return record
+
+
+def _verified_history(capture_id: str, dirs: dict[str, Path], *, check_bytes: bool = True) -> tuple[list[dict], Path]:
+    first_path=_record_path(capture_id,dirs)
+    revision_path=_record_path(capture_id,dirs,revision=True)
+    first=_read_manifest(capture_id,first_path)
+    records=[first]
+    size=first["artifact"]["byte_size"]
+    if _plain(revision_path):
+        revision=_read_manifest(capture_id,revision_path)
+        if (first["engine_version"] not in HISTORICAL_VERSIONS or revision["engine_version"]!=VERSION
+            or revision.get("previous_analysis")!={"engine_version":first["engine_version"],"signature":first["integrity"]["signature"]}
+            or revision["artifact"]["byte_size"]!=size or revision["artifact"]["packet_count"]!=first["artifact"]["packet_count"]):
+            raise HTTPException(409,"Capture analysis revision does not bind the previous immutable record")
+        records.append(revision)
+    artifact=_artifact_path(capture_id,dirs)
+    if not _plain(artifact) or artifact.stat().st_size!=size or (check_bytes and sha256_file(artifact)!=capture_id):
+        raise HTTPException(409,"Stored capture bytes failed integrity verification")
+    return records,artifact
+
+
+def _verified_record(capture_id: str, dirs: dict[str, Path], *, check_bytes: bool = True) -> tuple[dict, Path]:
+    records,artifact=_verified_history(capture_id,dirs,check_bytes=check_bytes)
+    return records[-1],artifact
 
 
 def read_capture(capture_id: str) -> dict:
     with LOCK:
         return _verified_record(capture_id, state_dirs())[0]
+
+
+def capture_history(capture_id: str) -> dict:
+    with LOCK:
+        records,_=_verified_history(capture_id,state_dirs())
+        return {"capture_id":capture_id,"analyses":records}
 
 
 def _summary(record: dict) -> dict:
@@ -150,14 +197,15 @@ def list_captures(offset: int, limit: int) -> dict:
     with LOCK:
         dirs = state_dirs()
         paths = list(dirs["records"].glob("*.json"))
-        if len(paths) > MAX_RECORDS:
-            raise HTTPException(409, "Capture record quota is inconsistent")
+        ids=_record_ids(paths)
+        if len(ids)>MAX_RECORDS or len(paths)>2*MAX_RECORDS:
+            raise HTTPException(409,"Capture record quota is inconsistent")
         entries = []
         # Verify all manifest identities before ordering/pagination. Full bytes
         # are verified for every returned capture and each detailed operation.
-        for path in paths:
-            row, _ = _verified_record(path.stem, dirs, check_bytes=False)
-            entries.append(row)
+        for capture_id in ids:
+            row, _ = _verified_record(capture_id, dirs, check_bytes=False)
+            entries.append(_summary(row))
         entries.sort(key=lambda x: (x["created_at"], x["capture_id"]), reverse=True)
         page = []
         for record in entries[offset:offset + limit]:
@@ -183,13 +231,12 @@ def archive_capture(path: Path, filename: str, source: str, *, live: dict | None
     capture_id = artifact["sha256"]
     artifact["byte_size"] = size
     artifact["format"] = "pcapng" if magic == b"\x0a\x0d\x0d\x0a" else "pcap"
-    engine = NULL_VERSION if any(i.get("link_type") == LINK_NULL for i in artifact["interfaces"]) else VERSION
     record = {
         "capture_id": capture_id,
         "project_id": current_scope().project,
         "artifact": artifact,
         "observations": result["observations"],
-        "engine_version": engine,
+        "engine_version": VERSION,
         "source": source,
         "created_at": now(),
         "created_by": current_scope().user,
@@ -201,14 +248,19 @@ def archive_capture(path: Path, filename: str, source: str, *, live: dict | None
     with LOCK:
         dirs = state_dirs()
         output = _record_path(capture_id, dirs)
+        paths=list(dirs["records"].glob("*.json"))
+        ids=_record_ids(paths)
         if _plain(output):
-            return _verified_record(capture_id, dirs)[0]
-        paths = list(dirs["records"].glob("*.json"))
-        for p in paths:
-            _plain(p)
+            previous,_=_verified_record(capture_id,dirs)
+            if previous["engine_version"]==VERSION:
+                return previous
+            # The explicit re-upload derives a fresh analysis of the same
+            # verified bytes. Never replace or re-sign the historical record.
+            output=_record_path(capture_id,dirs,revision=True)
+            record["previous_analysis"]={"engine_version":previous["engine_version"],"signature":previous["integrity"]["signature"]}
         record = _seal("single-capture:" + capture_id, record)
         metadata_size = len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode())
-        if len(paths) >= MAX_RECORDS or metadata_size > MAX_METADATA or sum(p.stat().st_size for p in paths) + metadata_size > MAX_ALL_METADATA:
+        if (capture_id not in ids and len(ids)>=MAX_RECORDS) or len(paths)>=2*MAX_RECORDS or metadata_size>MAX_METADATA or sum(p.stat().st_size for p in paths) + metadata_size > MAX_ALL_METADATA:
             raise HTTPException(507, "Capture metadata quota reached")
         target = _artifact_path(capture_id, dirs)
         exists = _plain(target)
@@ -245,40 +297,16 @@ def frame_row(number, raw, original, interface, timestamp, linktype, endian) -> 
         row["status"] = "truncated"
         return row
     try:
-        if linktype == LINK_NULL:
-            packet = _null_packet(raw, endian)
-        elif linktype == LINK_ETHERNET:
-            eth = dpkt.ethernet.Ethernet(raw)
-            packet = eth.data
-            row["vlan_ids"] = [v.id for v in getattr(eth, "vlan_tags", [])]
-        else:
-            row["status"] = "unsupported"
-            return row
-        if isinstance(packet, dpkt.ip.IP):
-            if packet.v != 4 or packet.hl < 5 or packet.len < packet.hl * 4 or packet.len > len(packet):
-                raise ValueError("Invalid IPv4 packet length")
-            fragmented = bool(packet.mf or packet.offset)
-        elif isinstance(packet, dpkt.ip6.IP6):
-            if packet.v != 6 or packet.plen != len(packet) - 40:
-                raise ValueError("Invalid IPv6 packet length")
-            fragmented = 44 in getattr(packet, "extension_hdrs", {})
-        else:
-            row["status"] = "non_ip" if packet is not None else "unsupported"
-            return row
-        row["source_ip"] = str(ipaddress.ip_address(packet.src))
-        row["destination_ip"] = str(ipaddress.ip_address(packet.dst))
-        if fragmented:
-            row["status"] = "fragment"
-            return row
-        transport = packet.data
-        if isinstance(transport, dpkt.tcp.TCP) and transport.off >= 5 and transport.off * 4 <= len(transport):
-            row["protocol"] = "TCP"
-        elif isinstance(transport, dpkt.udp.UDP) and 8 <= transport.ulen <= len(transport):
-            row["protocol"] = "UDP"
-        else:
-            row["status"] = "unsupported"
-            return row
-        row.update(status="decoded", source_port=transport.sport, destination_port=transport.dport)
+        packet,vlan_ids,status=decode_frame(raw,linktype,endian)
+        row["vlan_ids"]=list(vlan_ids)
+        row["status"]=status
+        if packet is not None:
+            row["source_ip"]=str(ipaddress.ip_address(packet.src))
+            row["destination_ip"]=str(ipaddress.ip_address(packet.dst))
+        if status=="decoded":
+            transport=packet.data
+            row["protocol"]="TCP" if isinstance(transport,dpkt.tcp.TCP) else "UDP"
+            row.update(source_port=transport.sport,destination_port=transport.dport)
     except (dpkt.UnpackError, ValueError, AttributeError, IndexError, TypeError, struct.error):
         row["status"] = "malformed"
     return row
@@ -301,15 +329,20 @@ def capture_frames(capture_id: str, offset: int, limit: int) -> dict:
         if sha256_file(path) != capture_id:
             raise HTTPException(409, "Stored capture changed during decoding")
         return {"capture_id": capture_id, "frames": rows, "total": record["artifact"]["packet_count"],
-                "offset": offset, "limit": limit}
+                "offset": offset, "limit": limit, "frame_decoder_version": VERSION, "stored_engine_version":record["engine_version"]}
 
 
 def capture_traffic(capture_id: str) -> dict:
     record = read_capture(capture_id)
     observations = record["observations"]
+    historical=record["engine_version"] in HISTORICAL_VERSIONS
+    limitations=list(record["limitations"])
+    if historical:
+        limitations.append("Historical stored observations, not fresh validation. Earlier decoder versions could accept inconsistent packet lengths. Re-import the original capture to derive a new current analysis; the signed historical manifest is retained.")
     return {"capture_id": capture_id, "artifact": record["artifact"], "observations": observations,
+            "engine_version":record["engine_version"],"historical":historical,
             "flow_packets_shown": sum(f["packets"] for f in observations["flows"]),
-            "limitations": record["limitations"], "compromised": "unknown"}
+            "limitations": limitations, "compromised": "unknown"}
 
 
 def download_capture(capture_id: str) -> tuple[dict, bytes]:

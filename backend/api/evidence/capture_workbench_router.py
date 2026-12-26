@@ -11,7 +11,7 @@ from starlette.datastructures import UploadFile
 
 from core.access import bounded_upload, validate_project
 from services.capture_workbench import (
-    MAX_CAPTURE, archive_capture, capture_frames, capture_traffic, download_capture,
+    MAX_CAPTURE, archive_capture, capture_frames, capture_history, capture_traffic, download_capture,
     list_captures, read_capture, stage_path,
 )
 from services.bounded_live_capture import (
@@ -98,6 +98,11 @@ def capture(capture_id: str):
 def frames(capture_id: str, offset: int = Query(default=0, ge=0, le=100000),
            limit: int = Query(default=50, ge=1, le=100)):
     return capture_frames(capture_id, offset, limit)
+
+
+@router.get("/captures/{capture_id}/history")
+def history(capture_id: str):
+    return capture_history(capture_id)
 
 
 @router.get("/captures/{capture_id}/traffic")

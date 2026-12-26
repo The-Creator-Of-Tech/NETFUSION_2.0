@@ -9,6 +9,8 @@ const PAGE = 25;
 const FRAME_PAGE = 50;
 const ACTIVE = new Set(["starting", "running", "cancelling"]);
 const HASH = /^[a-f0-9]{64}$/;
+const CURRENT_ENGINE = "netfusion-offline-evidence-v4";
+const RECEIVED_ENGINES = new Set([CURRENT_ENGINE,"netfusion-offline-evidence-v2","netfusion-offline-evidence-v3"]);
 const panel = "nf-panel p-5";
 const muted = "text-xs text-muted";
 type Mode = "pcap" | "traffic" | "live";
@@ -26,15 +28,15 @@ type Artifact = {
   time_range_ns: {earliest: string | null; latest: string | null};
 };
 type Summary = { capture_id: string; artifact: Artifact; source: string; created_at: string; engine_version: string };
-type Detail = Summary & { observations: Observations; limitations: string[]; compromised: string };
-type Traffic = { capture_id: string; artifact: Artifact; observations: Observations; flow_packets_shown: number; limitations: string[]; compromised: string };
+type Detail = Summary & { observations: Observations; limitations: string[]; compromised: string; previous_analysis?: {engine_version:string;signature:string} };
+type Traffic = { capture_id: string; artifact: Artifact; observations: Observations; flow_packets_shown: number; engine_version: string; historical: boolean; limitations: string[]; compromised: string };
 type Frame = {
   frame_number: number; captured_bytes: number; original_bytes: number; timestamp_ns: string | null;
   section: number; interface: number; link_type: number; status: string;
   source_ip: string | null; destination_ip: string | null; protocol: string | null;
   source_port: number | null; destination_port: number | null;
 };
-type FrameSet = { capture_id: string; total: number; offset: number; limit: number; frames: Frame[] };
+type FrameSet = { capture_id: string; total: number; offset: number; limit: number; frames: Frame[]; frame_decoder_version:string; stored_engine_version:string };
 type Interface = { id: string; name: string; scope: string[]; loopback: boolean };
 type Interfaces = { enabled: boolean; interfaces: Interface[]; reason: string | null };
 type LiveSession = {
@@ -54,7 +56,8 @@ function artifact(value: unknown): value is Artifact {
 function summary(value: unknown): value is Summary {
   return object(value) && typeof value.capture_id === "string" && HASH.test(value.capture_id) &&
     artifact(value.artifact) && value.capture_id === value.artifact.sha256 &&
-    typeof value.source === "string" && typeof value.created_at === "string";
+    typeof value.source === "string" && typeof value.created_at === "string" &&
+    typeof value.engine_version === "string" && RECEIVED_ENGINES.has(value.engine_version);
 }
 function observations(value: unknown): value is Observations {
   return object(value) && ["services", "dns", "pending_syn", "flows"].every(key =>
@@ -65,12 +68,17 @@ function detail(value: unknown): value is Detail {
   if (!summary(value)) return false;
   const row = value as Summary & Record<string, unknown>;
   return observations(row.observations) && Array.isArray(row.limitations) &&
-    row.limitations.every(line => typeof line === "string") && row.compromised === "unknown";
+    row.limitations.every(line => typeof line === "string") && row.compromised === "unknown" &&
+    (row.previous_analysis === undefined || (object(row.previous_analysis) &&
+      typeof row.previous_analysis.engine_version === "string" && RECEIVED_ENGINES.has(row.previous_analysis.engine_version) &&
+      typeof row.previous_analysis.signature === "string" && HASH.test(row.previous_analysis.signature)));
 }
 function traffic(value: unknown): value is Traffic {
   return object(value) && typeof value.capture_id === "string" && HASH.test(value.capture_id) &&
     artifact(value.artifact) && value.capture_id === value.artifact.sha256 &&
     observations(value.observations) && typeof value.flow_packets_shown === "number" &&
+    typeof value.engine_version === "string" && RECEIVED_ENGINES.has(value.engine_version) &&
+    value.historical === (value.engine_version !== CURRENT_ENGINE) &&
     Array.isArray(value.limitations) && value.limitations.every(line => typeof line === "string") && value.compromised === "unknown";
 }
 function session(value: unknown): value is LiveSession {
@@ -114,6 +122,8 @@ function PacketRows({ rows }: {rows: Observed[]}) {
 }
 function ObservedTraffic({data}: {data: Traffic}) {
   return <div className="space-y-4">
+    <p className={muted}>Analysis engine: {data.engine_version}</p>
+    {data.historical && <div role="status" className="nf-inline-strip">Historical signed analysis. Earlier decoder versions accepted some inconsistent packet lengths. Re-import the original capture before relying on these observations.</div>}
     <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
       {[
         ["Recorded frames", data.artifact.packet_count],
@@ -139,6 +149,7 @@ function Frames({data, onPage}: {data: FrameSet; onPage: (offset: number) => voi
   return <section className={panel}>
     <div className="flex flex-wrap items-center justify-between mb-3"><h2 className="nf-heading">Packet frame metadata</h2>
       <span className={muted}>{data.total ? data.offset + 1 : 0}–{data.offset + data.frames.length} of {data.total}</span></div>
+    {data.frame_decoder_version !== data.stored_engine_version && <p role="status" className={muted}>Frame table uses current decoder {data.frame_decoder_version}; stored historical observations remain under {data.stored_engine_version}.</p>}
     <p className={muted + " mb-3"}>Only observed headers are displayed. Original packet bytes can be downloaded under the authorized project.</p>
     <div className="overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="text-left border-b border-border">
       {["Frame", "Recorded time", "Source", "Destination", "Protocol", "Captured/original bytes", "Coverage"].map(h => <th key={h} className="p-2">{h}</th>)}
@@ -223,6 +234,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
       {signal: controller.signal}).then(value => {
       if (value.capture_id !== selected || !Array.isArray(value.frames) || typeof value.total !== "number" ||
           typeof value.offset !== "number" || value.total !== record.artifact.packet_count ||
+          value.frame_decoder_version !== CURRENT_ENGINE || value.stored_engine_version !== record.engine_version ||
           value.frames.some(f => !Number.isInteger(f.frame_number))) throw new Error("Invalid frame provenance");
       if (!controller.signal.aborted) setFrames(value);
     }).catch(e => {if (!controller.signal.aborted) fail(e);});
@@ -321,6 +333,8 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
       {mode === "pcap" && record && <><section className={panel}>
         <h2 className="nf-heading break-all">{record.artifact.filename}</h2><p className="text-sm mt-1">{record.artifact.packet_count} recorded frames · {record.artifact.byte_size} bytes · {record.artifact.format} · {record.source}</p>
         <div className="mt-2 break-all font-mono text-xs">SHA-256: {record.capture_id}</div><p className={muted}>{record.engine_version} · {ns(record.artifact.time_range_ns.earliest)} to {ns(record.artifact.time_range_ns.latest)}</p>
+        {record.engine_version !== CURRENT_ENGINE && <div role="status" className="nf-inline-strip mt-2">Historical signed analysis; earlier decoder accepted some inconsistent packet lengths. Download and re-import the original bytes to derive current observations without changing this record.</div>}
+        {record.previous_analysis && <p className={muted}>Prior signed {record.previous_analysis.engine_version} analysis preserved. <a className="text-accent underline" target="_blank" rel="noreferrer" href={base + "/captures/" + record.capture_id + "/history"}>Open immutable analysis history</a>.</p>}
         <div className="flex flex-wrap gap-2 mt-3"><a className="nf-button" href={base + "/captures/" + record.capture_id + "/download"}>Download original verified bytes</a><Link className="nf-primary" href={dashboard + "/traffic?capture=" + record.capture_id}>Inspect observed traffic</Link></div>
         <details className="mt-3"><summary className="cursor-pointer">Capture coverage and limitations</summary><dl className="text-xs mt-3">{Object.entries(record.artifact.coverage).map(([key,value]) => <div className="flex justify-between gap-3" key={key}><dt>{human(key)}</dt><dd>{value}</dd></div>)}</dl><ul className="list-disc ml-4 text-sm text-muted">{record.limitations.map((line,i) => <li key={i}>{line}</li>)}</ul></details>
       </section>{frames ? <Frames data={frames} onPage={setOffset}/> : !error && <p role="status" className={muted}>Verifying frame metadata…</p>}</>}

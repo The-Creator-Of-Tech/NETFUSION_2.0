@@ -104,6 +104,64 @@ class ManagedDatabasePolicy(unittest.TestCase):
                 db.wait_authenticated(33307, child, probe, "fixture", timeout=30)
         probe.assert_called_once()
 
+    def test_mysql_initial_auth_is_durable_before_database_promotion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            secret = "synthetic-initial-password"
+            proc = MagicMock(pid=10)
+            def initialize(args, **kwargs):
+                datadir = next(x.split("=",1)[1] for x in args if str(x).startswith("--datadir="))
+                logfile = next(x.split("=",1)[1] for x in args if str(x).startswith("--log-error="))
+                Path(datadir,"synthetic.fixture").write_text("new initialized database")
+                Path(logfile).write_text("temporary password is generated for root@localhost: " + secret + "\n")
+            def launch(args):
+                self.assertTrue((base / "mysql/synthetic.fixture").exists())
+                self.assertEqual((base / ".mysql-initial-password").read_text(), secret)
+                return proc
+            with patch.object(db,"quiet",side_effect=initialize), patch.object(db,"launch",side_effect=launch), \
+                 patch.object(db,"wait_owned"), patch.object(db,"wait_authenticated"), \
+                 patch.object(db,"mysql_admin",return_value=MagicMock(returncode=0)):
+                self.assertIs(db.establish_mysql(Path("bin"),base,"a"*64,"b"*64),proc)
+            self.assertTrue((base / ".mysql-provisioned").exists())
+            self.assertFalse((base / ".mysql-initial-password").exists())
+
+    def test_mysql_initial_auth_failure_never_promotes_or_launches_database(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            def initialize(args, **kwargs):
+                datadir = next(x.split("=",1)[1] for x in args if str(x).startswith("--datadir="))
+                logfile = next(x.split("=",1)[1] for x in args if str(x).startswith("--log-error="))
+                Path(datadir,"synthetic.fixture").write_text("new initialized database")
+                Path(logfile).write_text("temporary password is generated for root@localhost: fictional\n")
+            with patch.object(db,"quiet",side_effect=initialize), patch.object(db,"launch") as launch, \
+                 patch.object(db.os,"fsync",side_effect=OSError("synthetic interrupted auth write")):
+                with self.assertRaises(OSError):
+                    db.establish_mysql(Path("bin"),base,"a"*64,"b"*64)
+                launch.assert_not_called()
+            self.assertFalse((base / "mysql").exists())
+            self.assertFalse((base / ".mysql-initial-password").exists())
+            self.assertEqual(len(list(base.glob("mysql-initializing-*/data/synthetic.fixture"))),1)
+            self.assertFalse(list(base.glob(".mysql-initial-password.initializing-*")))
+
+    def test_mysql_stale_initial_auth_preserved_and_existing_data_stops_retry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            target = base / ".mysql-initial-password"
+            target.write_text("fictional earlier unpromoted credential")
+            db.publish_initial_mysql_auth(base,"fictional new credential")
+            self.assertEqual(target.read_text(),"fictional new credential")
+            previous = list(base.glob(".mysql-initial-password.previous-*"))
+            self.assertEqual(len(previous),1)
+            self.assertEqual(previous[0].read_text(),"fictional earlier unpromoted credential")
+            (base / "mysql").mkdir()
+            evidence = base / "mysql/synthetic.fixture"
+            evidence.write_bytes(b"retain fictional private data")
+            with self.assertRaisesRegex(RuntimeError,"Existing private MySQL data"):
+                db.publish_initial_mysql_auth(base,"must not overwrite")
+            self.assertEqual(target.read_text(),"fictional new credential")
+            self.assertEqual(evidence.read_bytes(),b"retain fictional private data")
+            self.assertEqual(list(base.glob(".mysql-initial-password.previous-*")),previous)
+
     def test_provisioned_mysql_probes_dedicated_account_before_return(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

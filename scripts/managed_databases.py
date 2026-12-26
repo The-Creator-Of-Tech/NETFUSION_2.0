@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import os
 import re
+import stat
 import subprocess
 import time
 import uuid
@@ -198,6 +199,47 @@ def pg_app_ready(pg, password):
                  input_text="SELECT 1;", timeout=5, check=False).returncode == 0
 
 
+def _move_new_file(source, target):
+    # Windows rename is atomic and refuses an existing target. Keep that
+    # no-replace behavior for disposable POSIX regression tests as well.
+    if os.name == "nt":
+        source.rename(target)
+    else:
+        os.link(source, target)
+        source.unlink()
+
+
+def publish_initial_mysql_auth(base, password):
+    """Publish complete private bootstrap auth before promoting initialized data."""
+    data = base / "mysql"
+    target = base / ".mysql-initial-password"
+    # An existing data directory may depend on these exact bytes. Never alter
+    # that bootstrap credential or data when state is already ambiguous.
+    if os.path.lexists(data):
+        raise RuntimeError("Existing private MySQL data prevents bootstrap credential replacement.")
+    staged = base / (target.name + ".initializing-" + uuid.uuid4().hex)
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(password)
+            file.flush()
+            os.fsync(file.fileno())
+        if os.path.lexists(data):
+            raise RuntimeError("Existing private MySQL data prevents bootstrap credential replacement.")
+        if os.path.lexists(target):
+            info = target.lstat()
+            if (not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400):
+                raise RuntimeError("Unexpected private MySQL bootstrap credential state; existing files were untouched.")
+            # A previous interrupted scratch initialization never reached data
+            # promotion. Preserve its former ordinary credential, not overwrite
+            # it, so the next attempt can start a separate fresh database.
+            prior = base / (target.name + ".previous-" + uuid.uuid4().hex)
+            _move_new_file(target, prior)
+        _move_new_file(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def establish_mysql(mysql, base, app, root_password):
     data = base / "mysql"
     temp_auth = base / ".mysql-initial-password"
@@ -214,12 +256,15 @@ def establish_mysql(mysql, base, app, root_password):
                    f"--basedir={mysql.parent}", f"--datadir={stage_data}", f"--log-error={log}"], timeout=180)
             match = re.search(r"temporary password is generated for root@localhost: ([^\r\n]+)",
                               log.read_text(encoding="utf-8", errors="replace"))
-            if not match or len(match[1]) > 128:
+            if not match or not match[1].strip() or len(match[1]) > 128:
                 raise RuntimeError("Initial private database credential unavailable.")
-            # Protected by app-owned Windows ACL; never exposed. Persist before promotion so interruption is recoverable.
-            temp_auth.write_text(match[1].strip(), encoding="utf-8")
+            # Protected by app-owned Windows ACL; never exposed. Publish fully
+            # flushed credential bytes before promoting initialized data.
+            publish_initial_mysql_auth(base, match[1].strip())
         finally:
             log.unlink(missing_ok=True)
+        if os.path.lexists(data):
+            raise RuntimeError("Existing private MySQL data was not overwritten.")
         stage_data.rename(data)
     p = launch([mysql / "mysqld.exe", "--no-defaults", f"--basedir={mysql.parent}",
                 f"--datadir={data}", f"--port={MYSQL_PORT}", "--bind-address=127.0.0.1",

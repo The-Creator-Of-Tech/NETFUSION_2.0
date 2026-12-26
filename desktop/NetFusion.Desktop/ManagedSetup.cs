@@ -476,7 +476,7 @@ internal static class ManagedSetup
                 try { EntryPath(stage, bad); return false; } catch (InvalidDataException) { }
             }
             if (!Packages.All(p => ValidHash(p.Sha256) && ApprovedRedirect(new Uri(p.Url)))) return false;
-            return SelfTestRuntimeRepair() && SelfTestPostgresProfile() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
+            return SelfTestRuntimeRepair() && SelfTestPostgresProfile() && SelfTestManagedConfig() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
                    !ApprovedRedirect(new Uri("https://nodejs.org.example.org/file")) &&
                    !ApprovedRedirect(new Uri("https://other.example.org/file"));
         }
@@ -693,31 +693,135 @@ internal static class ManagedSetup
             WorkspaceInitializer.Initialize(token);
         if ((File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("Managed workspace is redirected.");
-        string marker = Path.Combine(destination, ".managed-workspace");
-        string revision = WorkspaceInitializer.BundleHash;
-        string cfg = Path.Combine(destination, ".env.native");
-        if (!File.Exists(marker))
-        {
-            if (!File.ReadAllText(cfg).Contains("YOUR_LOCAL_PASSWORD", StringComparison.Ordinal))
-                throw new InvalidOperationException("Unrecognized existing workspace configuration. Refusing to replace its data.");
-            string password() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            string contents = "NF_NATIVE_MYSQL_URL=mysql://netfusion2local:" + password() + "@127.0.0.1:33307/netfusion2_frontend\n"
-                + "NF_NATIVE_POSTGRES_URL=postgresql://netfusion2local:" + password() + "@127.0.0.1:35433/netfusion2_backend?schema=public\n"
-                + "TSHARK_PATH=" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wireshark", "tshark.exe") + "\nNMAP_COMMAND=\n";
-            // Write a marker first; a crash here leaves a retryable placeholder configuration.
-            File.WriteAllText(marker, revision);
-            string temp = cfg + "." + Guid.NewGuid().ToString("N") + ".partial";
-            File.WriteAllText(temp, contents);
-            File.Move(temp, cfg, overwrite:true);
-        }
-        if (!string.Equals(File.ReadAllText(marker), revision, StringComparison.Ordinal))
-            throw new InvalidOperationException("Workspace revision is not the installed package. Existing evidence remains untouched.");
-        if (File.ReadAllText(cfg).Contains("YOUR_LOCAL_PASSWORD", StringComparison.Ordinal))
-        {
-            // No database can have been created against a placeholder. Resume the interrupted configuration write.
-            File.Delete(marker);
-            return PrepareWorkspace(destination, token);
-        }
+        InitializeManagedConfig(destination, WorkspaceInitializer.BundleHash);
         return destination;
     }
+
+    private static bool ExistingPrivateState(string root) =>
+        new[] { ".env", "private-databases", "runtime/evidence", "runtime/legacy.db", "runtime-data" }
+        .Select(relative => Path.Combine(root, relative)).Any(path => File.Exists(path) || Directory.Exists(path));
+
+    private static string ReadPrivateText(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length > 65536 || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Managed configuration is missing or redirected. Existing data was not changed.");
+        return File.ReadAllText(path);
+    }
+
+    private static void PublishPrivateText(string target, string contents, string? expectedPlaceholder = null)
+    {
+        // Complete, flushed same-directory file first. New markers never replace
+        // an existing file. The only permitted replacement is our exact copied
+        // placeholder, and only while initialization is still unused.
+        string staged = target + ".initializing-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var file = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(contents);
+                file.Write(bytes, 0, bytes.Length);
+                file.Flush(flushToDisk: true);
+            }
+            if (expectedPlaceholder is not null && ReadPrivateText(target) != expectedPlaceholder)
+                throw new InvalidOperationException("Managed placeholder changed during setup. Existing configuration was preserved.");
+            File.Move(staged, target, overwrite: expectedPlaceholder is not null);
+        }
+        finally { if (File.Exists(staged)) File.Delete(staged); }
+    }
+
+    // A newly prepared workspace has exactly the packaged placeholder. A
+    // committed marker with that same unused placeholder is the only safe
+    // interrupted initialization to resume. Preserve all other states.
+    private static void InitializeManagedConfig(string destination, string revision)
+    {
+        if (!ValidHash(revision)) throw new InvalidDataException("Invalid managed workspace revision.");
+        string marker = Path.Combine(destination, ".managed-workspace");
+        string cfg = Path.Combine(destination, ".env.native");
+        string current = ReadPrivateText(cfg);
+        bool hasPlaceholder = current.Contains("YOUR_LOCAL_PASSWORD", StringComparison.Ordinal);
+        if (!File.Exists(marker))
+        {
+            if (!hasPlaceholder || current != ReadPrivateText(Path.Combine(destination, ".env.native.example")) || ExistingPrivateState(destination))
+                throw new InvalidOperationException("Unrecognized existing workspace configuration or data. Refusing to replace its data.");
+            // Atomically publish a complete marker before provisioning the
+            // verified placeholder. If interrupted, keep the marker and retry.
+            PublishPrivateText(marker, revision);
+        }
+        if (!string.Equals(ReadPrivateText(marker), revision, StringComparison.Ordinal))
+            throw new InvalidOperationException("Workspace revision is not the installed package. Existing evidence remains untouched.");
+        if (!hasPlaceholder) return; // retain already generated or operator-modified private configuration
+        if (current != ReadPrivateText(Path.Combine(destination, ".env.native.example")) || ExistingPrivateState(destination))
+            throw new InvalidOperationException("Managed configuration is incomplete but data or edits exist. Recover the original credentials; existing data was preserved.");
+        string password() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        string contents = "NF_NATIVE_MYSQL_URL=mysql://netfusion2local:" + password() + "@127.0.0.1:33307/netfusion2_frontend\n"
+            + "NF_NATIVE_POSTGRES_URL=postgresql://netfusion2local:" + password() + "@127.0.0.1:35433/netfusion2_backend?schema=public\n"
+            + "TSHARK_PATH=" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wireshark", "tshark.exe") + "\nNMAP_COMMAND=\n";
+        // Do not remove or rewrite the committed marker on retry. Credentials
+        // are published only over the exact original unused placeholder.
+        if (ExistingPrivateState(destination))
+            throw new InvalidOperationException("Existing private data prevents fresh credential generation.");
+        PublishPrivateText(cfg, contents, current);
+    }
+
+    private static bool SelfTestManagedConfig()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "netfusion-managed-config-test-" + Guid.NewGuid().ToString("N"));
+        PrivateDirectory(root);
+        const string placeholder = "NF_NATIVE_MYSQL_URL=mysql://fixture:YOUR_LOCAL_PASSWORD@127.0.0.1:33307/netfusion2_frontend\n" +
+            "NF_NATIVE_POSTGRES_URL=postgresql://fixture:YOUR_LOCAL_PASSWORD@127.0.0.1:35433/netfusion2_backend?schema=public\n";
+        string revision = new('a', 64);
+        string fixture(string name)
+        {
+            string dir = Path.Combine(root, name);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, ".env.native.example"), placeholder);
+            File.WriteAllText(Path.Combine(dir, ".env.native"), placeholder);
+            return dir;
+        }
+        bool refuses(string dir)
+        {
+            try { InitializeManagedConfig(dir, revision); return false; }
+            catch (InvalidOperationException) { return true; }
+        }
+        try
+        {
+            string clean = fixture("clean");
+            string marker = Path.Combine(clean, ".managed-workspace"), cfg = Path.Combine(clean, ".env.native");
+            InitializeManagedConfig(clean, revision);
+            if (File.ReadAllText(marker) != revision || File.ReadAllText(cfg).Contains("YOUR_LOCAL_PASSWORD")) return false;
+            string original = File.ReadAllText(cfg);
+            InitializeManagedConfig(clean, revision);
+            if (File.ReadAllText(cfg) != original) return false;
+            try { PublishPrivateText(marker, new string('b',64)); return false; }
+            catch (IOException) { if (File.ReadAllText(marker) != revision) return false; }
+
+            string retry = fixture("marker only");
+            string retryMarker = Path.Combine(retry,".managed-workspace");
+            PublishPrivateText(retryMarker, revision);
+            InitializeManagedConfig(retry, revision);
+            if (File.ReadAllText(retryMarker) != revision || File.ReadAllText(Path.Combine(retry,".env.native")).Contains("YOUR_LOCAL_PASSWORD")) return false;
+
+            string partial = fixture("partial marker");
+            File.WriteAllText(Path.Combine(partial,".managed-workspace"), "incomplete");
+            if (!refuses(partial) || File.ReadAllText(Path.Combine(partial,".managed-workspace")) != "incomplete" ||
+                File.ReadAllText(Path.Combine(partial,".env.native")) != placeholder) return false;
+
+            string data = fixture("retained data");
+            PublishPrivateText(Path.Combine(data,".managed-workspace"), revision);
+            Directory.CreateDirectory(Path.Combine(data,"private-databases"));
+            string sentinel = Path.Combine(data,"private-databases","synthetic.fixture");
+            File.WriteAllText(sentinel,"preserve fictional evidence");
+            if (!refuses(data) || File.ReadAllText(sentinel) != "preserve fictional evidence" ||
+                File.ReadAllText(Path.Combine(data,".env.native")) != placeholder) return false;
+
+            string edited = fixture("partly edited placeholder");
+            File.WriteAllText(Path.Combine(edited,".env.native"), placeholder + "# edited\n");
+            if (!refuses(edited) || File.Exists(Path.Combine(edited,".managed-workspace")) ||
+                File.ReadAllText(Path.Combine(edited,".env.native")) != placeholder + "# edited\n") return false;
+            return !Directory.EnumerateFiles(root,"*.initializing-*",SearchOption.AllDirectories).Any();
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
 }

@@ -101,6 +101,13 @@ describe("production honesty and access boundaries",()=>{
   expect(()=>parseDispositions({dispositions:[{...review,integrity:undefined}]},parsed)).toThrow("provenance");
   expect(parseDispositions({dispositions:[review]},parsed)).toHaveLength(1);
  });
+ it("v4 strict decoder retains mandatory signed provenance without rejecting historical v2/v3",()=>{
+  const v4={...comparison,engine_version:"netfusion-offline-evidence-v4"};
+  expect(parseComparison(v4).engine_version).toBe("netfusion-offline-evidence-v4");
+  expect(()=>parseComparison({...v4,integrity:undefined})).toThrow("provenance");
+  expect(parseComparison(comparison).engine_version).toBe("netfusion-offline-evidence-v2");
+  expect(parseComparison({...comparison,engine_version:"netfusion-offline-evidence-v3"}).engine_version).toBe("netfusion-offline-evidence-v3");
+ });
  it("v2 export includes collector provenance, timestamps and reviewer signature, not independent claim",()=>{
   const parsed=parseComparison(comparison),review={finding_id:"f1",status:"benign",note:"Reviewed",updated_at:"2026-12-25T00:00:01Z",actor:"analyst",integrity,previous_signature:""};
   expect(()=>parseDispositions({dispositions:[{...review,integrity:undefined}]},parsed)).toThrow("provenance");

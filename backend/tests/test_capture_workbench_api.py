@@ -350,3 +350,90 @@ def test_actual_local_loopback_capture(setup,monkeypatch):
         assert 1<=row["packet_count"]<=live.MAX_PACKETS
         result=c.get(PREFIX+"/captures/"+row["capture_id"]+"/frames?limit=100",headers=h).json()
         assert all(f["source_ip"]==f["destination_ip"]=="127.0.0.1" and port in (f["source_port"],f["destination_port"]) for f in result["frames"])
+
+
+def malformed_fixture(kind, null=False):
+    packets=golden.frames(False)
+    if kind in ("tcp-offset","ipv4-total","ip-zero","syn-fin"):
+        packets=packets[:3]
+    else:
+        packets=packets[3:5]
+    result=[]
+    for packet in packets:
+        p=bytearray(packet)
+        if kind=="tcp-offset": p[46]=(15<<4)|(p[46]&15)
+        elif kind=="ipv4-total":struct.pack_into("!H",p,16,65500)
+        elif kind=="ip-zero":struct.pack_into("!H",p,16,0)
+        elif kind=="syn-fin":p[47]|=0x03
+        elif kind=="udp-short":struct.pack_into("!H",p,38,8)
+        elif kind=="udp-long":struct.pack_into("!H",p,38,65500)
+        if null:
+            # For the invalid declared IP length preserve the actual IP
+            # payload bytes; never pad to the impossible claimed length.
+            total=struct.unpack_from("!H",packet,16)[0]
+            p=bytearray(struct.pack("<I",2)+p[14:14+total])
+        result.append(bytes(p))
+    content=bytearray(golden.pcap_bytes(result,golden.BASE_TIME))
+    if null:struct.pack_into("<I",content,20,0)
+    return bytes(content),len(result)
+
+
+@pytest.mark.parametrize("kind",["tcp-offset","ipv4-total","ip-zero","syn-fin","udp-short","udp-long"])
+@pytest.mark.parametrize("null",[False,True])
+def test_invalid_declared_headers_abstain_consistently(setup,kind,null):
+    c,h,_=setup
+    body,count=malformed_fixture(kind,null)
+    response=upload(c,h,body)
+    assert response.status_code==200,response.text
+    record=response.json();a=record["artifact"]
+    assert a["packet_count"]==count and a["coverage"]["malformed"]==count
+    assert record["engine_version"]=="netfusion-offline-evidence-v4"
+    assert not any(record["observations"].values())
+    endpoint=PREFIX+"/captures/"+record["capture_id"]
+    table=c.get(endpoint+"/frames",headers=h).json()
+    assert table["frame_decoder_version"]==record["engine_version"]
+    assert all(row["status"]=="malformed" for row in table["frames"])
+    result=c.get(endpoint+"/traffic",headers=h).json()
+    assert result["flow_packets_shown"]==0 and not any(result["observations"].values())
+    assert result["historical"] is False
+    assert c.get(endpoint+"/download",headers=h).content==body
+
+
+def test_explicit_reanalysis_preserves_prior_manifest(setup):
+    from api.evidence.compare_router import _seal
+    from services.offline_evidence import VERSION
+    c,h,root=setup
+    body,_=malformed_fixture("tcp-offset")
+    fresh=upload(c,h,body).json()
+    capture_id=fresh["capture_id"]
+    endpoint=PREFIX+"/captures/"+capture_id
+    path=next(root.glob("capture_workbench/*/records/"+capture_id+".json"))
+    # Simulate an authentic historical record produced by the previous
+    # permissive decoder, with the exact false responder observed on fc710.
+    legacy={k:v for k,v in fresh.items() if k!="integrity"}
+    legacy["engine_version"]="netfusion-offline-evidence-v2"
+    legacy["observations"]["services"]=[{
+        "client_ip":golden.CLIENT,"client_port":51000,"server_ip":golden.SERVER,
+        "server_port":443,"protocol":"TCP","capture_scope":{"section":0,"interface":0,"vlan_ids":[]},
+        "frame_numbers":[1,2,3]}]
+    legacy=_seal("single-capture:"+capture_id,legacy)
+    path.write_text(json.dumps(legacy,ensure_ascii=False),encoding="utf-8")
+    historical_bytes=path.read_bytes()
+    assert c.get(endpoint,headers=h).json()==legacy
+    traffic_result=c.get(endpoint+"/traffic",headers=h).json()
+    assert traffic_result["historical"] is True and traffic_result["engine_version"]==legacy["engine_version"]
+    assert any("Historical stored observations" in text for text in traffic_result["limitations"])
+    assert c.get(endpoint+"/download",headers=h).content==body
+    new=upload(c,h,body).json()
+    assert new["capture_id"]==capture_id and new["engine_version"]==VERSION
+    assert not new["observations"]["services"]
+    assert new["previous_analysis"]=={"engine_version":legacy["engine_version"],"signature":legacy["integrity"]["signature"]}
+    assert path.read_bytes()==historical_bytes
+    assert upload(c,h,body).json()==new
+    assert c.get(PREFIX+"/captures",headers=h).json()["total"]==1
+    assert c.get(endpoint+"/history",headers=h).json()["analyses"]==[legacy,new]
+    assert not c.get(endpoint+"/traffic",headers=h).json()["historical"]
+    revision=path.with_name(capture_id+".v4.json")
+    revision.write_bytes(revision.read_bytes().replace(b'"services":[]',b'"services":[{}]'))
+    assert c.get(endpoint,headers=h).status_code==409
+    assert path.read_bytes()==historical_bytes

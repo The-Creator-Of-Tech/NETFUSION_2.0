@@ -26,6 +26,7 @@ describe("immutable capture workbench gateway",()=>{
   expect(mock.forward).toHaveBeenLastCalledWith("/capture-workbench/captures/"+sha+"/frames?offset=5&limit=10",viewer,expect.objectContaining({method:"GET",body:undefined}));
   expect((await GET(new Request(url("captures/"+sha+"/traffic")),params("captures",sha,"traffic"))).status).toBe(200);
   expect((await GET(new Request(url("captures/"+sha+"/download")),params("captures",sha,"download"))).status).toBe(200);
+  expect((await GET(new Request(url("captures/"+sha+"/history")),params("captures",sha,"history"))).status).toBe(200);
   expect((await GET(new Request(url("captures/"+sha+"/frames?limit=50&limit=100")),params("captures",sha,"frames"))).status).toBe(400);
   expect((await GET(new Request(url("captures/"+sha+"/traffic?projectId=other")),params("captures",sha,"traffic"))).status).toBe(400);
   expect((await GET(new Request(url("captures/"+sha+"/traffic")),params("captures",sha+"/traffic"))).status).toBe(404);

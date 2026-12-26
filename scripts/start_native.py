@@ -115,12 +115,16 @@ if not prepared:
         venv.rename(RUNTIME / ("venv-rejected-" + uuid.uuid4().hex))
     phase("PYTHON")
     if not py.exists(): run([sys.executable, "-B", "-m", "venv", venv], ROOT, build_be)
-    run([py, "-B", "-m", "pip", "install", "-r", "requirements.txt", "-c", "requirements.lock.txt"], BACK, build_be)
+    # The managed runtime always runs with -B and PYTHONDONTWRITEBYTECODE.
+    # Do not manufacture duplicate package .pyc files during installation.
+    run([py, "-B", "-m", "pip", "install", "-r", "requirements.txt", "-c", "requirements.lock.txt", *(["--no-compile"] if managed else [])], BACK, build_be)
     phase("BACKEND")
     run([npm,"ci","--no-audit","--no-fund"],BACK,build_be)
     prisma(BACK, ["generate","--schema","prisma/schema.prisma"],build_be)
     prisma(BACK, ["generate","--schema","schema.sqlite.backup.prisma"],build_be)
     run([npm,"run","build"],BACK,build_be)
+    if managed:
+        frontend_deployment["compact_backend"](ROOT)
     prebuilt = managed and os.path.normcase(str(ROOT)) == os.path.normcase(os.environ.get("NF_PREBUILT_FRONTEND_READY",""))
     if prebuilt:
         frontend_deployment["check_layout"](frontend_deployment["prepared_layout"](ROOT))

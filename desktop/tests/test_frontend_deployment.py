@@ -78,6 +78,60 @@ class LockedClosure(unittest.TestCase):
         except (OSError,NotImplementedError): self.skipTest("symlink unavailable")
         with self.assertRaises(ValueError):
             deploy["_copy_closure"](self.front,Path(self.tmp.name)/"migration",["prisma"])
+class CompactBackend(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name); self.back = self.root/"backend"
+        (self.root/"runtime").mkdir(); self.back.mkdir()
+        packages = {"node_modules/express":{"version":"4.0","dependencies":{"dep":"1.0"}},
+                    "node_modules/dep":{"version":"1.0"},
+                    "node_modules/@prisma/client":{"version":"5.0"},
+                    "node_modules/prisma":{"version":"5.0","dependencies":{"engine":"1.0"}},
+                    "node_modules/engine":{"version":"1.0"},
+                    "node_modules/typescript":{"version":"5.0"}}
+        for relative, data in packages.items():
+            self.file(relative+"/package.json",json.dumps(data))
+            self.file(relative+"/fixture.js")
+        self.file("package.json",json.dumps({"dependencies":{"express":"4.0","@prisma/client":"5.0"},"devDependencies":{"prisma":"5.0","typescript":"5.0"}}))
+        self.file("package-lock.json",json.dumps({"packages":packages}))
+        self.file("node_modules/prisma/build/index.js")
+        executable=self.file("node_modules/engine/native-fixture")
+        if sys.platform!="win32": executable.chmod(0o4700)
+        self.file("dist/index.js"); self.file("dist/pilot-provision.js")
+        self.engine = "query_engine-windows.dll.node" if sys.platform=="win32" else "libquery_engine-linux.so.node"
+        for client in ("node_modules/.prisma/client","src/generated/sqlite-client"):
+            for name in ("index.js","schema.prisma","package.json",self.engine): self.file(client+"/"+name)
+    def file(self,relative,contents="fixture"):
+        p=self.back/relative;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(contents);return p
+    def test_compact_keeps_locked_runtime_cli_and_both_generated_clients(self):
+        deploy["compact_backend"](self.root)
+        for rel in ("node_modules/express/fixture.js","node_modules/dep/fixture.js","node_modules/prisma/build/index.js",
+                    "node_modules/engine/fixture.js","node_modules/@prisma/client/package.json",
+                    "node_modules/.prisma/client/"+self.engine,"src/generated/sqlite-client/"+self.engine):
+            self.assertTrue((self.back/rel).is_file(),rel)
+        self.assertFalse((self.back/"node_modules/typescript").exists())
+        if sys.platform!="win32":
+            mode=(self.back/"node_modules/engine/native-fixture").stat().st_mode
+            self.assertTrue(mode & 0o100)
+            self.assertFalse(mode & 0o4000)
+        kept=list((self.root/"runtime").glob("backend-build-cache-*"))
+        self.assertEqual(len(kept),1)
+        self.assertTrue((kept[0]/"node_modules/typescript/fixture.js").is_file())
+        self.assertEqual(list((self.root/"runtime").glob("backend-stage-*")),[])
+    def test_missing_engine_aborts_before_moving_original(self):
+        (self.back/"src/generated/sqlite-client"/self.engine).unlink()
+        with self.assertRaises(ValueError):deploy["compact_backend"](self.root)
+        self.assertTrue((self.back/"node_modules/typescript/fixture.js").is_file())
+        self.assertEqual(list((self.root/"runtime").glob("backend-stage-*")),[])
+        self.assertEqual(list((self.root/"runtime").glob("backend-build-cache-*")),[])
+    def test_redirected_generated_parent_refused(self):
+        generated=self.back/"node_modules/.prisma"; other=self.back/"outside-generated"
+        generated.rename(other)
+        try: generated.symlink_to(other,target_is_directory=True)
+        except (OSError,NotImplementedError): self.skipTest("symlink unavailable")
+        with self.assertRaises(ValueError):deploy["compact_backend"](self.root)
+        self.assertTrue((self.back/"node_modules/typescript/fixture.js").is_file())
+
 class VendorArchive(unittest.TestCase):
     def test_locked_vendor_verifies_windows_checkout_line_endings(self):
         original = Path(__file__).resolve().parents[2]/"frontend"

@@ -14,11 +14,19 @@ from pathlib import Path
 import struct
 import dpkt
 
-VERSION = "netfusion-offline-evidence-v2"
-NULL_VERSION = "netfusion-offline-evidence-v3"
+VERSION = "netfusion-offline-evidence-v4"
+# Historical engine labels remain accepted on persisted, signed records. The
+# new decoder uses one version for both reviewed link types.
+HISTORICAL_VERSIONS = {"netfusion-offline-evidence-v2", "netfusion-offline-evidence-v3"}
 LINK_NULL, LINK_ETHERNET = 0, 1
 SUPPORTED_LINK_TYPES = {LINK_NULL, LINK_ETHERNET}
 MAX_FRAMES = 100_000
+MAX_PCAPNG_BLOCKS = 200_000
+MAX_PCAPNG_INTERFACES = 256
+MAX_PCAPNG_SECTIONS = 256
+# Ordinary IPv6 payload + headers; unreviewed jumbo/large offload records
+# must not reach dpkt recursive protocol/extension-header decoder.
+MAX_REVIEWED_FRAME_BYTES = 65_535 + 256
 MAX_OBSERVATIONS = 5_000
 MAX_FINDINGS = 2_000
 TCP_WINDOW_NS = 120 * 10**9
@@ -67,7 +75,10 @@ def _pcapng(stream, first_magic):
     endian=None
     number=0
     section=-1
+    block_count=0
     while block_type_bytes:
+        block_count+=1
+        if block_count>MAX_PCAPNG_BLOCKS: raise EvidenceError("PCAPNG block budget exceeded")
         if len(block_type_bytes)!=4: raise EvidenceError("Truncated PCAPNG block type")
         length_bytes=_exact(stream,4)
         if block_type_bytes==b"\x0a\x0d\x0d\x0a":
@@ -81,6 +92,7 @@ def _pcapng(stream, first_magic):
             if version[0]!=1: raise EvidenceError("Unsupported PCAPNG major version")
             interfaces=[]
             section+=1
+            if section>=MAX_PCAPNG_SECTIONS: raise EvidenceError("PCAPNG section budget exceeded")
             block_type=0x0a0d0d0a
         else:
             if endian is None: raise EvidenceError("PCAPNG lacks section header")
@@ -114,6 +126,7 @@ def _pcapng(stream, first_magic):
                 elif code==14:
                     if optlen!=8: raise EvidenceError("Invalid timestamp offset")
                     offset=struct.unpack(endian+"q",value)[0]
+            if len(interfaces)>=MAX_PCAPNG_INTERFACES: raise EvidenceError("PCAPNG interface budget exceeded")
             interfaces.append((snaplen,resolution,offset,linktype))
         elif block_type==6:
             if len(payload)<20: raise EvidenceError("Truncated enhanced packet")
@@ -159,13 +172,40 @@ def _within(start,end,window):
     return start is not None and end is not None and 0<=end-start<=window
 def _service_key(row): return row["server_ip"],row["server_port"],row["protocol"],_row_scope(row)
 
-def _validate_null_transport(transport):
+def _validate_ip_packet(packet):
+    """Require recorded IP bytes to agree with the declared protocol lengths.
+
+    Capture-record completeness is not IP/transport completeness. In particular,
+    dpkt permissively decodes some truncated options and UDP surplus bytes.
+    Abstain on ambiguous/offload/jumbo representations rather than invent an
+    observed handshake or DNS response from them.
+    """
+    if isinstance(packet,dpkt.ip.IP):
+        header=packet.hl*4
+        if packet.v!=4 or header<20 or len(packet.opts)!=header-20 or packet.len!=len(packet) or packet.len<header:
+            raise ValueError("Invalid or ambiguous IPv4 length")
+    elif isinstance(packet,dpkt.ip6.IP6):
+        if packet.v!=6 or packet.plen!=len(packet)-40:
+            raise ValueError("Invalid or ambiguous IPv6 length")
+    else:
+        raise ValueError("Invalid IP packet type")
+
+
+def _validate_transport(transport):
     if isinstance(transport,dpkt.tcp.TCP):
-        if transport.off<5 or transport.off*4>len(transport):
-            raise ValueError("Invalid DLT_NULL TCP header length")
+        header=transport.off*4
+        if header<20 or header>len(transport) or len(transport.opts)!=header-20:
+            raise ValueError("Invalid TCP header length")
+        if transport.flags & dpkt.tcp.TH_SYN and transport.flags & (dpkt.tcp.TH_FIN | dpkt.tcp.TH_RST):
+            raise ValueError("Invalid TCP handshake flags")
     elif isinstance(transport,dpkt.udp.UDP):
-        if transport.ulen<8 or transport.ulen>len(transport):
-            raise ValueError("Invalid DLT_NULL UDP length")
+        # dpkt's UDP unpack keeps all bytes from the enclosing IP payload,
+        # even those beyond ulen. Never parse DNS from those surplus bytes.
+        # Fail closed on both impossible and ambiguous declared lengths.
+        if transport.ulen<8 or transport.ulen!=len(transport):
+            raise ValueError("Invalid or ambiguous UDP length")
+    else:
+        raise ValueError("Truncated or malformed declared TCP/UDP header")
 
 def _null_packet(buf, endian):
     """Decode only Npcap's documented 4-byte host-order AF header (2/24).
@@ -184,7 +224,6 @@ def _null_packet(buf, endian):
         if ihl<20 or total<ihl or total>len(ip):
             raise ValueError("Invalid DLT_NULL IPv4 length")
         packet=dpkt.ip.IP(ip[:total])
-        if not (packet.mf or packet.offset): _validate_null_transport(packet.data)
         return packet
     if family==24:
         if len(ip)<40 or ip[0]>>4!=6:
@@ -194,9 +233,54 @@ def _null_packet(buf, endian):
             raise ValueError("Invalid DLT_NULL IPv6 length")
         if total==40 and len(ip)>40: return None  # IPv6 jumbograms are not reviewed.
         packet=dpkt.ip6.IP6(ip[:total])
-        if 44 not in getattr(packet,"extension_hdrs",{}): _validate_null_transport(packet.data)
         return packet
     return None  # Unreviewed address family: unsupported, never guessed.
+
+def decode_frame(buf,linktype,endian):
+    """Shared reviewed network/transport decode for observations and frame table.
+
+    Returns (packet, vlan_ids, status). Malformed declared IP or TCP/UDP
+    lengths raise ValueError, while non-IP, unreviewed encapsulation, fragments
+    and unsupported protocols are explicit non-observations.
+    """
+    if len(buf)>MAX_REVIEWED_FRAME_BYTES:
+        return None,(),"unsupported"
+    if linktype==LINK_NULL:
+        packet=_null_packet(buf,endian)
+        if packet is None:
+            return None,(),"unsupported"
+        vlan_ids=()
+    elif linktype==LINK_ETHERNET:
+        eth=dpkt.ethernet.Ethernet(buf)
+        vlan_ids=tuple(tag.id for tag in getattr(eth,"vlan_tags",[]))
+        # dpkt heuristically guesses IP behind MPLS labels; their identities
+        # are not represented in the reviewed observation scope. Abstain.
+        if getattr(eth,"mpls_labels",[]):
+            return None,vlan_ids,"unsupported"
+        ether_type=getattr(eth,"_next_type",None) or eth.type
+        if ether_type not in {dpkt.ethernet.ETH_TYPE_IP,dpkt.ethernet.ETH_TYPE_IP6}:
+            return None,vlan_ids,"non_ip"
+        packet=eth.data
+        expected=dpkt.ip.IP if ether_type==dpkt.ethernet.ETH_TYPE_IP else dpkt.ip6.IP6
+        if not isinstance(packet,expected):
+            raise ValueError("Invalid packet for declared Ethernet IP type")
+    else:
+        return None,(),"unsupported"
+    _validate_ip_packet(packet)
+    if isinstance(packet,dpkt.ip.IP):
+        if packet.mf or packet.offset:
+            return packet,vlan_ids,"fragment"
+    elif 44 in getattr(packet,"extension_hdrs",{}):
+        return packet,vlan_ids,"fragment"
+    protocol=getattr(packet,"p",None)
+    expected={dpkt.ip.IP_PROTO_TCP:dpkt.tcp.TCP,dpkt.ip.IP_PROTO_UDP:dpkt.udp.UDP}.get(protocol)
+    if expected is None:
+        return packet,vlan_ids,"unsupported"
+    if not isinstance(packet.data,expected):
+        raise ValueError("Truncated or malformed declared TCP/UDP header")
+    _validate_transport(packet.data)
+    return packet,vlan_ids,"decoded"
+
 
 def analyze(path: Path, filename: str):
     # Keep only metadata, not packet payloads.
@@ -207,6 +291,9 @@ def analyze(path: Path, filename: str):
     dns_results=[]
     flows=Counter()
     flow_frames={}
+    def check_observation_budget():
+        if len(states)+len(services)+len(dns_requests)+len(dns_results)+len(flows)>MAX_OBSERVATIONS:
+            raise EvidenceError("Capture has too many distinct observations for bounded comparison")
     count=0
     time_start=time_end=None
     scopes_seen=set()
@@ -224,33 +311,24 @@ def analyze(path: Path, filename: str):
             coverage["truncated"]+=1
             continue
         try:
-            if linktype==LINK_NULL:
-                packet=_null_packet(buf,endian)
-                if packet is None:
-                    coverage["unsupported"]+=1;continue
-                vlan_ids=()
-            else:
-                eth=dpkt.ethernet.Ethernet(buf)
-                packet=eth.data
-                vlan_ids=tuple(tag.id for tag in getattr(eth,"vlan_tags",[]))
-            if isinstance(packet,dpkt.ip.IP):
-                if packet.mf or packet.offset:
-                    coverage["fragments"]+=1;continue
-            elif isinstance(packet,dpkt.ip6.IP6):
-                if 44 in getattr(packet,"extension_hdrs",{}):
-                    coverage["fragments"]+=1;continue
-            else:
+            packet,vlan_ids,status=decode_frame(buf,linktype,endian)
+            if status=="fragment":
+                coverage["fragments"]+=1;continue
+            if status=="non_ip":
                 coverage["non_ip"]+=1;continue
-            src,dst=_addr(packet.src),_addr(packet.dst)
-            coverage["decoded_ip"]+=1
-            transport=packet.data
-            if not isinstance(transport,(dpkt.tcp.TCP,dpkt.udp.UDP)):
+            if packet is not None:
+                coverage["decoded_ip"]+=1
+            if status!="decoded":
                 coverage["unsupported"]+=1;continue
+            src,dst=_addr(packet.src),_addr(packet.dst)
+            transport=packet.data
             scope=(*interface,vlan_ids,linktype)
             key=(*_endpoint(src,transport.sport,dst,transport.dport),scope)
             flow=(src,dst,"TCP" if isinstance(transport,dpkt.tcp.TCP) else "UDP",scope)
             flows[flow]+=1
             flow_frames.setdefault(flow,[frame_no,frame_no])[1]=frame_no
+            # Enforce even when a later unsupported DNS or RST branch continues.
+            check_observation_budget()
             if isinstance(transport,dpkt.tcp.TCP):
                 flags=transport.flags
                 syn,ack=bool(flags&dpkt.tcp.TH_SYN),bool(flags&dpkt.tcp.TH_ACK)
@@ -317,10 +395,11 @@ def analyze(path: Path, filename: str):
                         dns_results.append({"name":name,"qtype":qtype,"qclass":qclass,"capture_scope":_scope_dict(scope),"status":status,"answers":answers,"rcode":int(dns.rcode),"frame_numbers":[first,frame_no]})
                 except (dpkt.UnpackError,ValueError,AttributeError,struct.error):
                     coverage["malformed"]+=1
-        except (dpkt.UnpackError,ValueError,AttributeError,struct.error):
+        except EvidenceError:
+            raise
+        except (dpkt.UnpackError,ValueError,AttributeError,IndexError,TypeError,struct.error):
             coverage["malformed"]+=1
-        if len(states)+len(services)+len(dns_requests)+len(dns_results)+len(flows)>MAX_OBSERVATIONS:
-            raise EvidenceError("Capture has too many distinct observations for bounded comparison")
+        check_observation_budget()
     if not count: raise EvidenceError("Empty capture has no observable evidence")
     pending=[{**_service(key),"frame_numbers":val["refs"]} for key,val in states.items() if val["server_seq"] is None]
     partial_handshakes=sum(1 for val in states.values() if val["server_seq"] is not None)
@@ -338,6 +417,7 @@ LIMITATIONS=[
     "Only Ethernet IPv4/IPv6 nonfragmented TCP/UDP metadata is considered. Truncated, unsupported and malformed frames are represented in coverage.",
     "Unanswered SYN means no matching SYN/ACK was observed in this capture; it does not prove a port is closed or a device is attacking.",
     "TCP and DNS correlations require timestamps within 120/30 seconds respectively and the same section, interface, VLAN and transport endpoints. Capture-local interface IDs are not physical identity; compare equivalent observation points.",
+    "Declared IP and TCP/UDP length mismatches, ambiguous UDP surplus bytes, and unreviewed encapsulations are excluded from observations.",
     "Protocol fields and chronology are untrusted capture evidence; clocks, capture point, packet loss and spoofing can affect interpretation."
 ]
 
@@ -345,7 +425,7 @@ def compare_results(baseline,current):
     ba,cu=baseline["artifact"],current["artifact"]
     bo,co=baseline["observations"],current["observations"]
     has_null=any(i.get("link_type",LINK_ETHERNET)==LINK_NULL for artifact in (ba,cu) for i in artifact["interfaces"])
-    engine_version=NULL_VERSION if has_null else VERSION
+    engine_version=VERSION
     comparison_id=hashlib.sha256(f"{engine_version}:{ba['sha256']}:{cu['sha256']}".encode()).hexdigest()
     findings=[]
     def emit(kind,title,severity,explanation,row):
