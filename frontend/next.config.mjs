@@ -1,6 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // Next 15.5.31 promotes immutable prerender seeds into scoped
+  // .next/server/route-cache files when disk flushing is enabled. That
+  // mutates the verified desktop deployment during ordinary /login and
+  // favicon requests. Keep the framework's bounded in-memory ISR cache,
+  // but do not write generated route responses into the immutable build.
+  // The pinned framework passes this setting to FileSystemCache.flushToDisk;
+  // both writes and seed promotion honor it. Never exclude .next/server
+  // or trust unexpected cache bytes in the desktop integrity receipt.
+  experimental: { isrFlushToDisk: false },
   async headers() {
     return [
       { source: "/:path*", headers: [

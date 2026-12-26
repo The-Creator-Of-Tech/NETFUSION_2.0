@@ -158,3 +158,19 @@ This is a private extraction profile of the user-downloaded vendor archive, not
 a redistributable repackaged PostgreSQL installer. Actual Windows private
 initialization, owner authentication, backup/restore, shutdown/restart and
 evidence workflow checks remain mandatory before approval.
+
+### Prepared deployment and Next route cache
+
+The exact locked Next.js 15.5.31 implementation accepts
+`experimental.isrFlushToDisk: false`; its server passes that option to the
+filesystem incremental cache, and both generated response writes and immutable
+seed promotion honor it. The managed desktop uses bounded in-memory response
+caching instead of creating mutable response files beneath the verified
+`.next/server` tree. The integrity receipt still hashes that complete tree,
+including any unexpected files; it never exempts HTML, RSC or response-cache
+payloads. The Windows service-only CI fixture now exercises real public landing,
+login, favicon and authenticated/unauthenticated health/evidence routes before
+and after restart, validates the complete actual prepared receipt after each
+stop, confirms the cache-hit startup marker, detects any replacement venv and
+checks unchanged receipt/evidence. This is separate from the mandatory licensed
+Npcap native desktop integration gate.
