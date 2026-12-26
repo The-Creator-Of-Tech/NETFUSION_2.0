@@ -200,6 +200,7 @@ internal static class ManagedSetup
             token.ThrowIfCancellationRequested();
             string archive = Path.Combine(cache, p.Key + (p.Tar ? ".tar.gz" : ".zip"));
             string target = Path.Combine(runtimes, p.Key + "-" + p.Sha256[..12]);
+            progress.Report("Verifying " + p.Name + " cached vendor archive…");
             await Download(archive, p, progress, token);
             // Repair only the app-owned, versioned runtime tree. Download has
             // verified the vendor archive (cached unless actually corrupt).
@@ -218,7 +219,7 @@ internal static class ManagedSetup
         Environment.SetEnvironmentVariable("PYTHONDONTWRITEBYTECODE", "1");
     }
 
-    private static bool PrivateTreeMatches(string target, Package p, CancellationToken token)
+    private static bool PrivateTreeMatches(string target, Package p, CancellationToken token, IProgress<string>? progress = null)
     {
         var info = new DirectoryInfo(target);
         if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0) return false;
@@ -228,7 +229,7 @@ internal static class ManagedSetup
             (markerInfo.Attributes & FileAttributes.ReparsePoint) != 0 ||
             !File.Exists(Path.Combine(target, p.RelativeExecutable))) return false;
         string expected = File.ReadAllText(marker);
-        return ValidHash(expected) && string.Equals(expected, TreeDigest(target, token), StringComparison.Ordinal);
+        return ValidHash(expected) && string.Equals(expected, TreeDigest(target, token, p.Name, progress), StringComparison.Ordinal);
     }
 
     // Never repair by deleting unexpected individual files or blessing a changed
@@ -241,7 +242,8 @@ internal static class ManagedSetup
         // another package might sit behind a reparse point.
         if (existing && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("Private runtime directory is redirected; no files were changed.");
-        if (existing && await Task.Run(() => PrivateTreeMatches(target, p, token), token))
+        if (existing) progress.Report("Verifying " + p.Name + " private runtime files…");
+        if (existing && await Task.Run(() => PrivateTreeMatches(target, p, token, progress), token))
             return;
         progress.Report(existing ? "Repairing " + p.Name + " from its verified archive…" : "Verifying and unpacking " + p.Name + "…");
         // Keep an explicit integrity check here too, so this routine cannot be
@@ -254,9 +256,12 @@ internal static class ManagedSetup
             await Task.Run(() => Extract(archive, stage, p.Tar, token), token);
             if (!File.Exists(Path.Combine(stage, p.RelativeExecutable)))
                 throw new InvalidDataException("Runtime archive is incomplete.");
-            await Task.Run(() => File.WriteAllText(Path.Combine(stage, ".runtime-integrity"), TreeDigest(stage, token)), token);
-            if (!await Task.Run(() => PrivateTreeMatches(stage, p, token), token))
-                throw new InvalidDataException("Staged runtime failed integrity verification.");
+            // The stage is our new private extraction of the SHA-verified vendor
+            // archive. Hash every staged file exactly once, record that digest,
+            // then atomically promote this same directory without executing or
+            // modifying its contents. A subsequent launch still checks all files.
+            await Task.Run(() => File.WriteAllText(Path.Combine(stage, ".runtime-integrity"),
+                TreeDigest(stage, token, p.Name, progress)), token);
             token.ThrowIfCancellationRequested();
             if (existing)
             {
@@ -286,6 +291,9 @@ internal static class ManagedSetup
             void prepare() => PrepareVerifiedTreeAsync(archive, package, target, progress, CancellationToken.None).GetAwaiter().GetResult();
             prepare();
             string tool = Path.Combine(target, package.RelativeExecutable);
+            // Known digest from the original ordered metadata + file SHA-256
+            // format, independently constructed (not the optimized implementation).
+            if (TreeDigest(target, CancellationToken.None) != "A0A3F01636E93349975E895148D703242BABD7DE3EBD7DC2F8D5BA4021611A2F") return false;
             if (File.ReadAllText(tool) != "synthetic fixture" || !PrivateTreeMatches(target, package, CancellationToken.None)) return false;
             // Real first-run regression: a newly created Python bytecode file is
             // unexpected even if all original package bytes are unchanged.
@@ -331,9 +339,13 @@ internal static class ManagedSetup
 
     // Digest all entries and paths, not just the launch executables. Same-account deliberate edits
     // are outside the protection of this per-user, non-admin product; no administrative execution is involved.
-    private static string TreeDigest(string root, CancellationToken token)
+    private static string TreeDigest(string root, CancellationToken token, string? nameForProgress = null, IProgress<string>? progress = null)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var fileHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[128 * 1024];
+        var timing = Stopwatch.StartNew();
+        long files = 0, nextProgress = 5000;
         foreach (var item in new DirectoryInfo(root).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly).OrderBy(x => x.Name, StringComparer.Ordinal))
             Add(item, "");
         return Convert.ToHexString(hash.GetHashAndReset());
@@ -348,8 +360,27 @@ internal static class ManagedSetup
                 foreach (var child in dir.EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal)) Add(child, name + "/");
             else
             {
-                using var file = File.OpenRead(item.FullName);
-                hash.AppendData(SHA256.HashData(file));
+                // Keep the original ordered aggregate and per-file SHA-256
+                // format. Stream every byte to EOF; sharing rules match the
+                // original File.OpenRead (no optimistic timestamp shortcut).
+                using var file = new FileStream(item.FullName, FileMode.Open, FileAccess.Read,
+                    FileShare.Read, 4096, FileOptions.SequentialScan);
+                int count;
+                while ((count = file.Read(buffer, 0, buffer.Length)) != 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    fileHash.AppendData(buffer, 0, count);
+                }
+                Span<byte> digest = stackalloc byte[32];
+                if (!fileHash.TryGetHashAndReset(digest, out int written) || written != digest.Length)
+                    throw new CryptographicException("Runtime file digest failed.");
+                hash.AppendData(digest);
+                files++;
+                if (progress is not null && timing.ElapsedMilliseconds >= nextProgress)
+                {
+                    progress.Report($"Verifying {nameForProgress} private files — {files:N0} files, {timing.Elapsed.TotalSeconds:N0}s…");
+                    nextProgress = timing.ElapsedMilliseconds + 5000;
+                }
             }
         }
     }

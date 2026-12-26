@@ -120,3 +120,18 @@ packages, backend/frontend package builds, receipt, schemas or services).
 If the first launch is interrupted, click **Start NetFusion** to retry. The
 managed startup deadline is 45 minutes; you can cancel at any time. No raw
 installer output, secrets or connection strings are copied into status messages.
+
+### Full-content verification performance candidate
+
+On every launch, the managed application verifies each official cached runtime
+archive, then reads and hashes each extracted file in the immutable runtime
+trees and all prepared application dependency files. No timestamp, file length,
+antivirus exclusion, or assumed prior launch replaces the full-content hashes.
+The receipt's deterministic ordered directory/file digest format is unchanged.
+A performance candidate uses one reusable streaming buffer per traversal and
+Windows directory enumeration metadata only to recognize file type. It displays
+per-runtime and prepared-file counts and elapsed seconds during verification.
+Parallel verification is benchmark-only pending evidence of a real Windows
+speedup. The Windows packaging workflow includes a synthetic, complete-content
+digest-equivalence benchmark; its measurements do not establish the laptop's
+actual restart duration.

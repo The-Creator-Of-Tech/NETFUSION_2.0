@@ -1,4 +1,6 @@
 import importlib.util
+import hashlib
+import stat
 import os
 from pathlib import Path
 import tempfile
@@ -51,6 +53,38 @@ class PreparedDependencies(unittest.TestCase):
         cache.write_receipt(self.root,self.receipt,self.version)
         (self.root/"backend/dist/fixture").unlink()
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+    def test_original_ordered_full_content_digest_is_unchanged(self):
+        # Independent original implementation, including directory names and
+        # full file hashes; not another call to the optimized implementation.
+        def legacy(path, digest, rel, skip):
+            info=path.lstat()
+            if path.is_symlink() or getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400):
+                raise ValueError("redirected")
+            digest.update(rel.encode("utf-8")); digest.update(b"\0")
+            if stat.S_ISDIR(info.st_mode):
+                digest.update(b"D")
+                for child in sorted(path.iterdir(),key=lambda x:x.name):
+                    childrel=rel+"/"+child.name
+                    if childrel not in skip: legacy(child,digest,childrel,skip)
+            elif stat.S_ISREG(info.st_mode):
+                digest.update(b"F")
+                with path.open("rb") as stream: digest.update(hashlib.file_digest(stream,"sha256").digest())
+            else: raise ValueError("special")
+        self.file("frontend/.next/中文/first.txt","text")
+        self.file("frontend/.next/Z/empty","")
+        self.file("frontend/.next/cache/ignored","mutable")
+        self.file("runtime/venv/large.bin","x" * (1024*1024+19))
+        skip={"frontend/.next/cache","frontend/.next/trace","frontend/.next/diagnostics"}
+        expected=hashlib.sha256()
+        for rel in ("runtime/venv","backend/node_modules","backend/dist","frontend/node_modules","frontend/.next"):
+            legacy(self.root/rel,expected,rel,skip)
+        self.assertEqual(expected.hexdigest(),cache.prepared_fingerprint(self.root))
+        self.assertTrue(cache.prepared_fingerprint(self.root, lambda: None))
+    def test_redirected_artifact_refused(self):
+        link=self.root/"frontend/node_modules/redirected"
+        try: link.symlink_to(self.root/"runtime/venv/fixture")
+        except (OSError, NotImplementedError): self.skipTest("symlink creation unavailable")
+        with self.assertRaises(ValueError): cache.prepared_fingerprint(self.root)
     def test_no_actual_secrets_in_build(self):
         secret="test-secret-should-never-be-in-build"
         env=cache.build_environment({**{k:secret for k in

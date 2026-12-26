@@ -91,6 +91,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Managed database ownership regression failed" }
           python ./desktop/tests/test_prepared_dependencies.py
           if ($LASTEXITCODE -ne 0) { throw "Prepared dependency cache regression failed" }
+      - name: Informational exact-content hash performance benchmark (Windows synthetic fixture)
+        run: |
+          python -B ./desktop/tests/hash-verification-benchmark.py
+          if ($LASTEXITCODE -ne 0) { throw "Full-content verification digest regression failed" }
       - name: Independent synthetic lifecycle and actual driver prerequisite fail-closed tests
         run: |
           $repo = "$PWD"

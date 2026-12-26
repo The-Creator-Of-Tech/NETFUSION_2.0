@@ -245,7 +245,18 @@ public sealed class Lifecycle : IAsyncDisposable
                     {
                         if (!overflow)
                         {
-                            switch (line.ToString().TrimEnd('\r'))
+                            string marker = line.ToString().TrimEnd('\r');
+                            if ((startupPhase == "verifying locally prepared dependencies" || startupPhase == "recording verified prepared dependencies") &&
+                                marker.StartsWith("NF_DESKTOP:HASH_PROGRESS:", StringComparison.Ordinal))
+                            {
+                                string[] values = marker.Split(':');
+                                if (values.Length == 4 &&
+                                    int.TryParse(values[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int files) &&
+                                    int.TryParse(values[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int elapsed) &&
+                                    files >= 0 && elapsed >= 0)
+                                    Status($"NetFusion setup: {startupPhase} ({files:N0} files, {elapsed:N0}s) …");
+                            }
+                            switch (marker)
                             {
                                 case "NF_DESKTOP:HANDSHAKE_OK":
                                     Status("Private startup handshake acknowledged; checking installed TShark…"); break;
