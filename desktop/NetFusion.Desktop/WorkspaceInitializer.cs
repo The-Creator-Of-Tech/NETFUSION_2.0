@@ -5,8 +5,17 @@ namespace NetFusion.Desktop;
 
 internal static class WorkspaceInitializer
 {
-    internal static string Destination => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetFusion2", "Workspace");
+    internal static string Destination => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetFusion2", "Managed", "Workspaces", BundleHash[..24]);
+    internal static string BundleHash
+    {
+        get
+        {
+            string value = File.ReadAllText(Manifest).Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0];
+            if (value.Length != 64 || !value.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Invalid bundled workspace checksum.");
+            return value.ToLowerInvariant();
+        }
+    }
     private static string Archive => Path.Combine(AppContext.BaseDirectory, "resources", "NetFusion-2.0-Workspace.zip");
     private static string Manifest => Path.Combine(AppContext.BaseDirectory, "resources", "Workspace-SHA256.txt");
     internal static bool Available => File.Exists(Archive) && File.Exists(Manifest);

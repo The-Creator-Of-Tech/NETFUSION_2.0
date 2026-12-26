@@ -86,6 +86,7 @@ public sealed class Lifecycle : IAsyncDisposable
                 RedirectStandardError = true,
             };
             psi.ArgumentList.Add("-I");
+            psi.ArgumentList.Add("-B");
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(Path.Combine(root, "scripts", "start_desktop_native.py"));
             process = Process.Start(psi) ?? throw new InvalidOperationException("Python could not start.");
@@ -186,7 +187,7 @@ public sealed class Lifecycle : IAsyncDisposable
             catch (Exception) { /* Job close below is the bounded fallback. */ }
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
                 await child.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
             }
             catch (Exception) { /* Job close below still terminates descendants. */ }
@@ -250,6 +251,8 @@ public sealed class Lifecycle : IAsyncDisposable
                                 case "NF_DESKTOP:TSHARK_REQUIRED":
                                     tsharkFailed = true;
                                     Status("TShark required: installed decoder missing or version probe failed."); break;
+                                case "NF_DESKTOP:MANAGED_DB":
+                                    Status("Preparing dedicated local database storage…"); break;
                                 case "NF_DESKTOP:RUN_NATIVE":
                                     Status("Installing/verifying local dependencies and starting services. First launch may take several minutes…"); break;
                             }
@@ -396,6 +399,7 @@ public sealed class Lifecycle : IAsyncDisposable
                 };
                 if (Path.GetFileName(candidate).Equals("py.exe", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add("-3.12");
                 info.ArgumentList.Add("-I");
+                info.ArgumentList.Add("-B");
                 info.ArgumentList.Add("-c");
                 info.ArgumentList.Add("import sys; assert sys.version_info[:2] == (3,12); print(sys.executable)");
                 using var child = Process.Start(info);

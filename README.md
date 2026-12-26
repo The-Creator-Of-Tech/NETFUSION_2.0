@@ -1,5 +1,8 @@
 # NetFusion 2.0
 
+> **Windows installer candidate:** For the guided setup design see [Managed Windows installation](docs/MANAGED_WINDOWS_INSTALL.md). The prior verified pilot release remains unchanged until the newer candidate passes clean Windows installation tests.
+
+
 ## Download for Windows
 
 **[⬇ Download NetFusion 2.0 Desktop Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**

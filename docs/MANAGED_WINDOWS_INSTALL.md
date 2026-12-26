@@ -1,0 +1,103 @@
+# Guided Windows installer (candidate; release not yet certified)
+
+Double-click **NetFusion-2.0-Desktop-Setup-x64.exe** from the verified GitHub
+release rather than "Download ZIP" on the source page. Finish Setup and leave
+"Launch NetFusion" selected. NetFusion opens its own desktop window and
+automatically prepares a private runtime and two dedicated local databases.
+It does not require Docker, a database administrator, Python/Node global PATH
+changes or manual editing of .env.native. First start must download approximately
+800 MB plus application package dependencies, and needs several GB of free disk.
+A normal non-administrator Windows x64 account is the supported mode.
+
+## Vendor consent and mandatory capture drivers
+
+Click Continue to approve the application-private downloads under the publishers'
+terms. WebView2 is Microsoft's Evergreen runtime, often already installed.
+If unavailable, setup directs you to the official Microsoft download and resumes
+on Start. Some stock Windows machines may also need Microsoft's x64 Visual C++
+Redistributable (official download: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+
+If Wireshark/TShark is missing, NetFusion downloads and verifies the pinned
+official Wireshark installer; you complete its normal EULA and Windows prompts
+with TShark selected. Npcap **is mandatory**: it is a separately licensed
+kernel driver and NetFusion cannot bundle it, accept its terms on your behalf,
+perform an unattended Free-license install, or change an organization's
+driver-access policy. If missing, install it interactively from the vendor's
+official download page under your applicable Free/OEM terms, then click Start.
+A valid registration alone is insufficient: startup checks the running driver,
+actual capture library, and TShark native interface enumeration. Capture does
+not start merely because you open NetFusion. Nmap remains optional.
+
+If Windows prompts for elevation or restart for a vendor installer, follow the
+vendor's supported process; do not elevate NetFusion itself. Setup cancellation
+does not enable capture or expose a listener.
+
+The first successful startup generates private local sign-in credentials. Reveal
+them only when needed under Help > Show local sign-in credentials and copy them
+into the sign-in form. Keep them private.
+
+## Runtime supply chain
+
+All four private runtime packages are downloaded from publishers, not distributed
+by NetFusion. Managed package identifiers and SHA256 pins are compiled into the
+application. The download client accepts only HTTPS publisher or GitHub asset
+hosts, enforces time and size bounds, verifies bytes before atomic promotion,
+and extracts without traversing parent directories, reparse points, device
+names, alternate streams, collisions or symbolic links.
+
+| Component | Version and evidence |
+|---|---|
+| Node.js | 24.22.3 win-x64 ZIP; SHA256 e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f, official [release checksums](https://nodejs.org/dist/v24.22.3/SHASUMS256.txt). |
+| CPython | 3.12.16 Astral standalone Windows x64 install-only 20261215; SHA256 b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81; official [release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215), extracted layout independently inspected. This is Astral's portable build, not the older Python.org 3.12.10 binary or the unsupported embeddable pip package. |
+| MySQL Community Server | 8.4.9 Windows ZIP; SHA256 5795ba250e89290f7507ed3bcc6a655be373616abb58b877acdea71e1b8f4e8c measured from [official archive](https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.9-winx64.zip). Detached signature verified with refreshed official [Oracle release key](https://repo.mysql.com/RPM-GPG-KEY-mysql-2025), fingerprint BCA4 3417 C3B4 85DD 128E C6D4 B7B3 B788 A8D3 785C (expires October 2027), independently checked against [vendor documentation](https://dev.mysql.com/doc/refman/8.4/en/checking-gpg-signature.html). |
+| PostgreSQL | EDB 17.12-4 Windows x64 binaries ZIP; SHA256 a8cc32b7b87f849fe02f53a07a08f5f3fea1941bd607d347f1454e0502806a08 from official [checksum](https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip.sha256). |
+| Wireshark | 4.6.11 x64 official installer; existing pinned release SHA256 d86fc02ed255ef0b6bd337711da04d8c9195cdefa4e288704cc7c8e39b69a6fb. See [vendor installation guide](https://www.wireshark.org/docs/wsug_html_chunked/ChBuildInstallWinInstall.html). |
+
+Other vendor references: [Npcap guide](https://npcap.com/guide/index.html),
+[Npcap OEM terms](https://npcap.com/oem/), [Node license](https://nodejs.org/en/about),
+[Astral standalone distributions](https://github.com/astral-sh/python-build-standalone/blob/main/docs/distributions.rst),
+[MySQL Windows ZIP installation](https://dev.mysql.com/doc/refman/8.4/en/windows-installation.html),
+[MySQL data initialization](https://dev.mysql.com/doc/refman/8.4/en/data-directory-initialization.html),
+[PostgreSQL Windows downloads](https://www.postgresql.org/download/windows/).
+Publisher pins must be reviewed against security advisories and bumped by a
+new release. This candidate does not independently attest each downstream npm
+or pip artifact beyond the existing application dependency locks.
+
+## Storage, privacy and cleanup
+
+The managed root resides in per-user local application data, under
+NetFusion2/Managed; its ACL grants current Windows account, SYSTEM, and local
+administrators access. Runtimes and download caches are private; downloaded
+archives are reverified, and extracted file-tree digests are rechecked on each
+start. Same-account intentional modification is not prevented by ACLs. Only
+the desktop process and its children receive the private PATH. MySQL and
+PostgreSQL run under the existing Windows Job at 127.0.0.1:33307 and
+127.0.0.1:35433; no global services, no public listener, and no privileged
+DSN used by the web app. Generated credentials are randomly created in the
+ACL-restricted workspace .env files; changing them manually is unsupported.
+A port already used by another process is refused, never stopped.
+
+Each workspace uses a prefix of the bundled archive SHA256 plus a full marker,
+and the previous unversioned Workspace is never automatically selected or
+overwritten. A new application revision gets a clean workspace; evidence in
+the old workspace remains but is not automatically migrated. Upgrading and
+recovering an existing evidence database require a reviewed migration or
+backup/restore operation, not silent copying.
+
+On exit private database shutdown authenticates or targets only owned processes;
+the Job is the final cleanup fallback, preserving data. Uninstall removes the
+application, not shared drivers, managed caches, previous workspaces, evidence,
+or unrelated applications. To intentionally reset data, back it up and remove
+only the specific managed workspace after stopping the application; never
+delete a shared driver or unrelated database.
+
+## Verification gate
+
+This is a candidate source implementation. Required before publishing a stable
+installer: Windows clean-account install from built EXE, no existing runtime
+PATH, actual vendor prerequisites, initialization and native login, reopen and
+data preservation, cancel/retry and tamper verification, unrelated-port
+collision, app shutdown with no lingering owned listeners, uninstall and
+reinstall preservation, and isolated authorized Npcap capture/analysis regression.
+Cross-target compilation and unit tests do not prove that all Windows vendors'
+runtime dependencies, database initialization or GUI behavior work end to end.
