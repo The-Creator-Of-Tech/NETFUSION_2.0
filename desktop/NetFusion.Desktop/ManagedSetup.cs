@@ -461,14 +461,16 @@ internal static class ManagedSetup
         // the desktop's production Home, a user workspace or an existing DB.
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" || !OperatingSystem.IsWindows()) return false;
-        string? runner = Environment.GetEnvironmentVariable("RUNNER_TEMP");
+        // Match the production per-user LocalApplicationData parent, but require
+        // a new dedicated QA sibling, never the actual production NetFusion2 Home.
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string? checkout = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE");
         string? pythonDir = Environment.GetEnvironmentVariable("pythonLocation");
-        if (runner is null || checkout is null || pythonDir is null || !Path.IsPathFullyQualified(runner) ||
+        if (checkout is null || pythonDir is null || !Path.IsPathFullyQualified(profile) ||
             !Path.IsPathFullyQualified(checkout) || !Path.IsPathFullyQualified(pythonDir)) return false;
         root = Path.GetFullPath(root);
-        if (!string.Equals(Path.GetDirectoryName(root), Path.TrimEndingDirectorySeparator(Path.GetFullPath(runner)), StringComparison.OrdinalIgnoreCase) ||
-            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(root), @"^netfusion-managed-db-[a-f0-9]{32}$") ||
+        if (!string.Equals(Path.GetDirectoryName(root), Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile)), StringComparison.OrdinalIgnoreCase) ||
+            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(root), @"^NetFusion2-Managed-DB-QA-[a-f0-9]{32}$") ||
             Directory.Exists(root) || File.Exists(root)) return false;
         string python = Path.Combine(pythonDir, "python.exe");
         string script = Path.Combine(checkout, "desktop", "tests", "managed-db-vendor-smoke.py");

@@ -38,7 +38,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required.' }
-          $root = Join-Path $env:RUNNER_TEMP ('netfusion-managed-db-' + [Guid]::NewGuid().ToString('N'))
+          # Real per-user profile parent, isolated from the production NetFusion2 Home.
+          $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          $root = Join-Path $profile ('NetFusion2-Managed-DB-QA-' + [Guid]::NewGuid().ToString('N'))
           $exe = Join-Path $env:RUNNER_TEMP 'netfusion-managed-db-publish\NetFusion.Desktop.exe'
           $process = Start-Process -FilePath $exe -ArgumentList @('--managed-db-smoke', ('"' + $root + '"')) -PassThru -WindowStyle Hidden
           if (-not $process.WaitForExit(2700000)) { $process.Kill(); throw 'Hosted managed database acceptance timed out.' }
@@ -56,9 +58,12 @@ jobs:
                   $exitClass = if ($proof.exit_class -in @('exit-1','exit-2','exit-3','dll-missing','dll-init','access-violation')) { $proof.exit_class } else { 'other' }
                   $pgInitClasses = @($proof.pg_init_categories | Where-Object { $_ -in @('privileged-token','permission-denied','path-too-long','missing-file','child-postgres-failed','directory-create','directory-not-empty','password-file','locale','shared-memory','bootstrap-failed','dll-load') }) -join ','
                   if (-not $pgInitClasses) { $pgInitClasses = 'none' }
+                  $pgPermissionDetail = @($proof.pg_permission_detail | Where-Object { $_ -cmatch '^(open-file|open-read|open-write|access-file|read-file|write-file|create-directory|access-directory|change-permissions|execute-child|remove-path|restricted-reexec|bare-permission):(password-file|data-path|staging-parent|vendor-bin|vendor-share|vendor-lib|vendor-root|database-parent|workspace|fixture-root|fixture-parent|unknown-path)$' }) -join ','
+                  if (-not $pgPermissionDetail) { $pgPermissionDetail = 'none' }
+                  $pgProgress = if ($proof.pg_progress -cin @('before-owner-check','owner-check','data-directory','data-subdirectories','dynamic-shared-memory','max-connections','shared-buffers','time-zone','configuration-files','bootstrap','post-bootstrap','sync')) { $proof.pg_progress } else { 'unknown' }
                   $kind = if ($proof.error_type -in @('RuntimeError','CalledProcessError','TimeoutExpired','OSError','FileNotFoundError','PermissionError','UnicodeDecodeError','ValueError','KeyError','TypeError')) { $proof.error_type } else { 'other' }
                   $reason = if ($proof.reason -in @('startup-exited','startup-timeout','listener-owner-refused','listener-owner-changed','mysql-admin-init','mysql-provision','mysql-init-incomplete','mysql-init-credential','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness')) { $proof.reason } else { 'unspecified' }
-                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $operation / $kind / $reason / $exitClass / $pgInitClasses."
+                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $component / $origin / $operation / $kind / $reason / $exitClass / $pgInitClasses / $pgPermissionDetail / $pgProgress."
                 }
               }
             }

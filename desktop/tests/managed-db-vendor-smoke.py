@@ -72,7 +72,80 @@ def pg_init_categories(data):
                   if any(pattern in lowered for pattern in patterns))
 
 
-def intercept_pg_initdb(run):
+PG_PROGRESS = {
+    b"the files belonging to this database system": "owner-check",
+    b"creating directory": "data-directory",
+    b"fixing permissions on existing directory": "data-directory",
+    b"creating subdirectories": "data-subdirectories",
+    b"selecting dynamic shared memory implementation": "dynamic-shared-memory",
+    b"selecting default max_connections": "max-connections",
+    b"selecting default shared_buffers": "shared-buffers",
+    b"selecting default time zone": "time-zone",
+    b"creating configuration files": "configuration-files",
+    b"running bootstrap script": "bootstrap",
+    b"performing post-bootstrap initialization": "post-bootstrap",
+    b"syncing data to disk": "sync"
+}
+PG_PERMISSION_OPERATIONS = {
+    b"could not open file": "open-file",
+    b"could not access file": "access-file",
+    b"could not read": "read-file",
+    b"could not write": "write-file",
+    b"could not create directory": "create-directory",
+    b"could not access directory": "access-directory",
+    b"could not change permissions": "change-permissions",
+    b"could not execute": "execute-child",
+    b"could not start process": "execute-child",
+    b"could not remove": "remove-path",
+    b"could not re-execute": "restricted-reexec",
+}
+
+
+def pg_permission_detail(data, args):
+    # Compare only fixed path kinds from the actual fixture invocation. No raw
+    # path or vendor line is retained or reported. Normalize Windows separators.
+    def norm(value):
+        return value.lower().replace(b"\\", b"/")
+    def path_bytes(value):
+        return norm(str(value).encode("utf-8", errors="replace"))
+    pgdata = PureWindowsPath(args[args.index("-D") + 1])
+    password = PureWindowsPath(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--pwfile=")))
+    vendor = PureWindowsPath(args[0]).parent.parent
+    kinds = [
+        (path_bytes(password), "password-file"),
+        (path_bytes(pgdata), "data-path"),
+        (path_bytes(pgdata.parent), "staging-parent"),
+        (path_bytes(vendor / "bin"), "vendor-bin"),
+        (path_bytes(vendor / "share"), "vendor-share"),
+        (path_bytes(vendor / "lib"), "vendor-lib"),
+        (path_bytes(vendor), "vendor-root"),
+        (path_bytes(pgdata.parent.parent), "database-parent"),
+        (path_bytes(pgdata.parent.parent.parent), "workspace"),
+        (path_bytes(pgdata.parent.parent.parent.parent), "fixture-root"),
+        (path_bytes(pgdata.parent.parent.parent.parent.parent), "fixture-parent"),
+    ]
+    details = set()
+    progress = "before-owner-check"
+    lowered = norm(data)
+    for marker, label in PG_PROGRESS.items():
+        if marker in lowered:
+            progress = label
+    for line in lowered.splitlines():
+        if not any(marker in line for marker in PG_INIT_CLASSES["permission-denied"]):
+            continue
+        operation = next((label for marker, label in PG_PERMISSION_OPERATIONS.items() if marker in line), "bare-permission")
+        if operation == "open-file":
+            if b"for reading" in line:
+                operation = "open-read"
+            elif b"for writing" in line:
+                operation = "open-write"
+        # Specific fields first, broad ancestors last. Never emit the value.
+        location = next((label for value, label in kinds if value and value in line), "unknown-path")
+        details.add(operation + ":" + location)
+    return sorted(details), progress
+
+
+def intercept_pg_initdb(run, root):
     def wrapped(args, **kwargs):
         # Only the production helper's exact PostgreSQL initialization. Keep
         # all original invocation args/env/check/timeouts/ownership; only route
@@ -81,13 +154,15 @@ def intercept_pg_initdb(run):
             return run(args, **kwargs)
         if kwargs.get("stdout") != subprocess.DEVNULL or kwargs.get("stderr") != subprocess.DEVNULL:
             return run(args, **kwargs)
-        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        with tempfile.TemporaryFile(dir=root) as stdout, tempfile.TemporaryFile(dir=root) as stderr:
             try:
                 return run(args, **dict(kwargs, stdout=stdout, stderr=stderr))
             except subprocess.CalledProcessError as exc:
                 stdout.seek(0)
                 stderr.seek(0)
-                exc.pg_init_categories = pg_init_categories(stdout.read(65536) + b"\n" + stderr.read(65536))
+                data = stdout.read(65536) + b"\n" + stderr.read(65536)
+                exc.pg_init_categories = pg_init_categories(data)
+                exc.pg_permission_detail, exc.pg_progress = pg_permission_detail(data, args)
                 raise
     return wrapped
 
@@ -130,6 +205,8 @@ def failure_diagnostic(exc):
                   0xC0000142: "dll-init", 0xC0000005: "access-violation"}.get(code, "other")
     return {"component": component, "origin": origin, "operation": operation, "error_type": kind if kind in EXCEPTION_TYPES else "other",
             "exit_class": exit_class, "pg_init_categories": getattr(exc, "pg_init_categories", []),
+            "pg_permission_detail": getattr(exc, "pg_permission_detail", []),
+            "pg_progress": getattr(exc, "pg_progress", "unknown"),
             "reason": SAFE_ERRORS.get(str(exc), "unspecified") if type(exc) is RuntimeError else "unspecified"}
 
 ROW = "NetFusion managed database synthetic acceptance row"
@@ -145,8 +222,8 @@ def fixture_root():
             os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and len(sys.argv) == 3 and
             sys.argv[2] in {"cold", "repeat"}, "Hosted Windows test only")
     root = Path(sys.argv[1]).resolve(strict=True)
-    runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    require(root.parent == runner and re.fullmatch(r"netfusion-managed-db-[a-f0-9]{32}", root.name) and root.is_dir(),
+    profile = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
+    require(root.parent == profile and re.fullmatch(r"NetFusion2-Managed-DB-QA-[a-f0-9]{32}", root.name) and root.is_dir(),
             "A private hosted fixture root is required")
     # The production desktop wrapper intentionally waits on the same private
     # pipe before the process is permitted to launch local services.
@@ -246,7 +323,7 @@ def exercise(root, phase):
         my, post = probes(db, mysql, pg, native)
         step = "database-startup"
         started = time.monotonic()
-        with patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run)), db["managed_databases"](workspace):
+        with patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run, root)), db["managed_databases"](workspace):
             ready_seconds = round(time.monotonic() - started, 3)
             step = "mysql-version"
             require(my("SELECT VERSION();").startswith("8.4.9"), "Unexpected pinned MySQL version")
