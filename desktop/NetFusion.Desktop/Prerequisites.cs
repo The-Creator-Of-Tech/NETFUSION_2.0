@@ -255,33 +255,45 @@ internal static class PrerequisiteInventory
         version.Major == 5 && version.Build >= 0
             ? new Version(version.Minor,version.Build) : null;
 
-    private static Version? ReadNpcapVersion(string path)
+    private static Version? ReadNativeFileVersion(string path)
     {
         if (!File.Exists(path)) return null;
         var info = FileVersionInfo.GetVersionInfo(path);
-        return DecodeNpcapFileVersion(new Version(info.FileMajorPart, info.FileMinorPart,
-            info.FileBuildPart, info.FilePrivatePart));
+        return new Version(info.FileMajorPart, info.FileMinorPart,
+            info.FileBuildPart, info.FilePrivatePart);
     }
 
+    // Npcap's driver and Packet.dll advertise the Npcap release (5.x format).
+    // Official Npcap 1.90's wpcap.dll instead advertises libpcap 1.10.7.0.
+    // The latter is separate metadata, not an Npcap release number.
+    // Runtime readiness still independently verifies the loaded DLL API,
+    // registered/running kernel driver, TShark banner and native interfaces.
     internal static PrerequisiteState ClassifyNpcap(bool serviceRegistered, bool driverPresent,
-        bool captureLibrariesPresent, Version? driverVersion, Version? libraryVersion)
+        bool captureLibrariesPresent, Version? driverVersion, Version? packetVersion, Version? wpcapFileVersion)
     {
         if (!serviceRegistered && !driverPresent && !captureLibrariesPresent)
             return PrerequisiteState.Missing;
         if (!serviceRegistered || !driverPresent || !captureLibrariesPresent ||
-            driverVersion is null || libraryVersion is null || driverVersion != libraryVersion)
+            driverVersion is null || packetVersion is null || driverVersion != packetVersion ||
+            wpcapFileVersion is null || wpcapFileVersion.Build < 0 || wpcapFileVersion.Revision < 0)
+            return PrerequisiteState.Unknown;
+        var encodedWpcap = DecodeNpcapFileVersion(wpcapFileVersion);
+        bool reviewedLibpcapMetadata = wpcapFileVersion.Major == 1 &&
+            (wpcapFileVersion.Minor > 10 ||
+                (wpcapFileVersion.Minor == 10 && wpcapFileVersion.Build >= 7));
+        if (encodedWpcap is not null ? encodedWpcap != driverVersion : !reviewedLibpcapMetadata)
             return PrerequisiteState.Unknown;
         var def = PrerequisiteCatalog.Definitions.Single(d => d.Key == "npcap");
         return PrerequisiteCatalog.IsCompatible(def,driverVersion)
             ? PrerequisiteState.Ready : PrerequisiteState.Incompatible;
     }
 
+    internal const string NpcapServiceRegistryKey = @"SYSTEM\CurrentControlSet\Services\" + "npcap";
+
     private static PrerequisiteResult Npcap(PrerequisiteDefinition def)
     {
-        const string serviceKey = @"SYSTEM\CurrentControlSet\Services
-pcap";
         using var registry = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
-        using var service = registry.OpenSubKey(serviceKey);
+        using var service = registry.OpenSubKey(NpcapServiceRegistryKey);
         string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         string driver = Path.Combine(system,"drivers","npcap.sys");
         string libraryDir = Path.Combine(system,"Npcap");
@@ -289,18 +301,20 @@ pcap";
         string packet = Path.Combine(libraryDir,"Packet.dll");
         bool hasDriver = File.Exists(driver);
         bool hasLibraries = File.Exists(wpcap) && File.Exists(packet);
-        Version? driverVersion = ReadNpcapVersion(driver);
-        Version? libraryVersion = ReadNpcapVersion(wpcap);
-        Version? packetVersion = ReadNpcapVersion(packet);
-        if (libraryVersion != packetVersion) libraryVersion = null;
-        var state = ClassifyNpcap(service is not null,hasDriver,hasLibraries,driverVersion,libraryVersion);
+        Version? driverRaw = ReadNativeFileVersion(driver);
+        Version? packetRaw = ReadNativeFileVersion(packet);
+        Version? wpcapRaw = ReadNativeFileVersion(wpcap);
+        Version? driverVersion = driverRaw is null ? null : DecodeNpcapFileVersion(driverRaw);
+        Version? packetVersion = packetRaw is null ? null : DecodeNpcapFileVersion(packetRaw);
+        var state = ClassifyNpcap(service is not null,hasDriver,hasLibraries,driverVersion,packetVersion,wpcapRaw);
         // Detect partial installation even if neither complete pair is present.
         if (state == PrerequisiteState.Missing && (File.Exists(wpcap) || File.Exists(packet)))
             state = PrerequisiteState.Unknown;
         string evidence = $"Npcap driver registration: {(service is null ? "not detected" : "detected")}; " +
-            $"driver version: {driverVersion?.ToString() ?? "unverified"}; capture DLL version: {libraryVersion?.ToString() ?? "unverified"}. ";
+            $"driver release: {driverVersion?.ToString() ?? "unverified"}; Packet.dll release: {packetVersion?.ToString() ?? "unverified"}; " +
+            $"wpcap.dll file metadata: {wpcapRaw?.ToString() ?? "unverified"}. ";
         return new(def,state,evidence +
-            "Install/repair Npcap 1.90+ manually from its official vendor page under applicable Free/OEM license. " +
+            "Compatible installation metadata does not prove capture readiness. Install/repair Npcap 1.90+ manually from its official vendor page under applicable Free/OEM license. " +
             "Startup separately checks service and actual capture availability; no driver is installed or started by inventory.");
     }
 

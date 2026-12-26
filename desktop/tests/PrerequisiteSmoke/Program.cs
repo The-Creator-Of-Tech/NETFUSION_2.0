@@ -122,20 +122,30 @@ internal static class Program
         Check(PrerequisiteInventory.DecodeNpcapFileVersion(new Version(4, 1, 3, 0)) is null &&
               PrerequisiteInventory.DecodeNpcapFileVersion(new Version(5, 1)) is null,
             "Legacy WinPcap or incomplete binary version accepted as Npcap.");
-        Check(PrerequisiteInventory.ClassifyNpcap(false, false, false, null, null) == PrerequisiteState.Missing,
+        var actualLibpcap = new Version(1, 10, 7, 0);
+        var encodedGood = new Version(5, 1, 90, 1020);
+        Check(PrerequisiteInventory.NpcapServiceRegistryKey == @"SYSTEM\CurrentControlSet\Services\" + "npcap",
+            "Npcap service key must contain exact registry separators (no embedded line break).");
+        Check(PrerequisiteInventory.ClassifyNpcap(false, false, false, null, null, null) == PrerequisiteState.Missing,
             "Absent Npcap inventory not reported missing.");
         foreach (var evidence in new[] {
             (false, true, true), (true, false, true), (true, true, false), (true, false, false), (false, true, false), (false, false, true)
-        }) Check(PrerequisiteInventory.ClassifyNpcap(evidence.Item1, evidence.Item2, evidence.Item3, good, good) == PrerequisiteState.Unknown,
+        }) Check(PrerequisiteInventory.ClassifyNpcap(evidence.Item1, evidence.Item2, evidence.Item3, good, good, actualLibpcap) == PrerequisiteState.Unknown,
             "Partial Npcap inventory accepted as ready/missing.");
-        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, null, good) == PrerequisiteState.Unknown &&
-              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, null) == PrerequisiteState.Unknown &&
-              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, old) == PrerequisiteState.Unknown,
-            "Unverified or mismatched Npcap versions accepted.");
-        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, old, old) == PrerequisiteState.Incompatible,
+        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, null, good, actualLibpcap) == PrerequisiteState.Unknown &&
+              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, null, actualLibpcap) == PrerequisiteState.Unknown &&
+              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, old, actualLibpcap) == PrerequisiteState.Unknown,
+            "Unverified or mismatched Npcap driver/Packet.dll versions accepted.");
+        foreach (Version? invalidWpcap in new Version?[] { null, new Version(4, 1, 3, 0), new Version(1, 10, 6, 0),
+            new Version(0, 0, 0, 0), new Version(1, 11), new Version(5, 1, 89, 1020), new Version(2, 0, 0, 0) })
+            Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, good, good, invalidWpcap) == PrerequisiteState.Unknown,
+                "Missing, legacy, unreviewed or mismatched wpcap.dll metadata accepted.");
+        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, old, old, actualLibpcap) == PrerequisiteState.Incompatible,
             "Outdated matching Npcap classified as compatible.");
-        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, good, good) == PrerequisiteState.Ready,
-            "Complete matching Npcap installation records incorrectly rejected.");
+        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, good, good, actualLibpcap) == PrerequisiteState.Ready &&
+              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, good, encodedGood) == PrerequisiteState.Ready,
+            "Actual official Npcap 1.90 with libpcap 1.10.7 metadata, or matching encoded metadata, rejected.");
+
         Console.WriteLine("PASS: synthetic Npcap version, partial/missing/incompatible installation states and no automated download; service/capture runtime not proven by inventory.");
     }
 
