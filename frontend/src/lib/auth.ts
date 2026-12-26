@@ -2,7 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { allowLoginAttempt } from "./login-limit";
+import { allowLoginAttempt, recordSuccessfulLogin } from "./login-limit";
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
@@ -37,6 +37,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
         if (!passwordMatch) return null;
 
+        recordSuccessfulLogin(credentials.email);
         return {
           id: user.id,
           email: user.email,

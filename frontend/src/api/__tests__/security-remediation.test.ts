@@ -3,7 +3,7 @@ const findUnique=vi.hoisted(()=>vi.fn());
 vi.mock("@/lib/prisma",()=>({prisma:{project:{findUnique}}}));
 import { projectRole, guardProject, canAccessProject } from "@/lib/project-access";
 import { authorizeAgent, agentURL, boundedBody, readBoundedJson, gatewayFailure, scopedFetch, serviceHeaders, validatePayloadScope, rejectCrossOrigin } from "@/lib/agent-gateway";
-import { allowLoginAttempt } from "@/lib/login-limit";
+import { allowLoginAttempt, recordSuccessfulLogin } from "@/lib/login-limit";
 describe("project isolation, service handoff and safe defaults",()=>{
  beforeEach(()=>{findUnique.mockReset();vi.stubEnv("NETFUSION_PROJECT_ID","pilot");vi.stubEnv("NETFUSION_BACKEND_URL","http://agent:8000");vi.stubEnv("NETFUSION_SERVICE_TOKEN","a".repeat(32));});
  afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -54,6 +54,18 @@ describe("project isolation, service handoff and safe defaults",()=>{
  it("rejects cross-origin writes",()=>{
   vi.stubEnv("AUTH_URL","http://localhost");
   expect(()=>rejectCrossOrigin(new Request("http://localhost",{method:"POST",headers:{Origin:"https://evil.example"}}))).toThrow("Cross-origin");
+ });
+ it("allows repeated verified logins without weakening the failed-attempt cap",()=>{
+  const owner="verified@example.com", other="other@example.com";
+  // More than ten successful logins in one window must remain possible.
+  for(let i=0;i<20;i++){
+   expect(allowLoginAttempt(owner,1_000)).toBe(true);
+   recordSuccessfulLogin(" VERIFIED@example.com ");
+  }
+  // A successful login for another identity cannot clear the failed budget.
+  for(let i=0;i<10;i++)expect(allowLoginAttempt(other,1_000)).toBe(true);
+  recordSuccessfulLogin(owner);
+  expect(allowLoginAttempt(other,1_000)).toBe(false);
  });
  it("does not permit unlimited login attempts",()=>{
   for(let i=0;i<10;i++)expect(allowLoginAttempt("audit@example.com",1000)).toBe(true);
