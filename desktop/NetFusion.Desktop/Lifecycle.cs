@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
@@ -25,7 +26,7 @@ public sealed class Lifecycle : IAsyncDisposable
     private Process? process;
     private JobHandle? job;
     private Task? outputDrain, errorDrain;
-    private volatile bool ownsProcess, isRunning;
+    private volatile bool ownsProcess, isRunning, tsharkFailed;
     private string? projectRoot;
 
     public event Action<string>? StatusChanged;
@@ -57,13 +58,16 @@ public sealed class Lifecycle : IAsyncDisposable
                 if (stopRequested) linked.Cancel();
             }
             linked.Token.ThrowIfCancellationRequested();
+            tsharkFailed = false;
             root = ValidateRoot(root);
             Status("Checking trusted workspace and local prerequisites…");
             ValidateConfig(root);
             if (Listeners().Any(x => Ports.Contains(x.Port)))
                 throw new InvalidOperationException("A required local port (3000, 4000 or 8000) is already in use. Stop the other application yourself, or use its existing browser session.");
             VerifyWritable(root);
+            Status("Resolving the installed Python 3.12 runtime…");
             var python = await FindPythonAsync(linked.Token).ConfigureAwait(false);
+            Status("Python 3.12 runtime verified; establishing private process ownership…");
             linked.Token.ThrowIfCancellationRequested();
             if (Listeners().Any(x => Ports.Contains(x.Port)))
                 throw new InvalidOperationException("A required local port became occupied. No existing service was stopped.");
@@ -76,6 +80,7 @@ public sealed class Lifecycle : IAsyncDisposable
                 CreateNoWindow = true,
                 UseShellExecute = false,
                 RedirectStandardInput = true,
+                StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
@@ -83,8 +88,8 @@ public sealed class Lifecycle : IAsyncDisposable
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(Path.Combine(root, "scripts", "start_desktop_native.py"));
             process = Process.Start(psi) ?? throw new InvalidOperationException("Python could not start.");
-            outputDrain = DrainAsync(process.StandardOutput);
-            errorDrain = DrainAsync(process.StandardError);
+            outputDrain = DrainAsync(process.StandardOutput, acceptMarkers: true);
+            errorDrain = DrainAsync(process.StandardError, acceptMarkers: false);
             // The isolated wrapper waits on stdin until this succeeds, so no
             // native service is ever launched outside the desktop-owned Job.
             if (!Native.AssignProcessToJobObject(job, process.Handle))
@@ -96,7 +101,7 @@ public sealed class Lifecycle : IAsyncDisposable
             projectRoot = root;
             await process.StandardInput.WriteLineAsync("START").ConfigureAwait(false);
             await process.StandardInput.FlushAsync().ConfigureAwait(false);
-            Status("Installing/verifying local dependencies and starting services. First launch may take several minutes…");
+            Status("Private startup handshake sent; waiting for decoder and native services…");
             await WaitForOwnFrontendAsync(linked.Token).ConfigureAwait(false);
             lock (stateLock)
             {
@@ -209,15 +214,50 @@ public sealed class Lifecycle : IAsyncDisposable
         if (owned) Status("Desktop session stopped. Local data preserved.");
     }
 
-    private static async Task DrainAsync(StreamReader reader)
+    private async Task DrainAsync(StreamReader reader, bool acceptMarkers)
     {
-        // Existing dependency tools can emit credentials in errors. Do not
-        // propagate, retain, or print their output. Service-specific runtime
-        // logs are already written by the existing launcher.
+        // Existing dependency tools can emit credentials in errors. Never
+        // propagate or retain their text; only four exact wrapper markers are
+        // accepted from stdout. Discard overlong lines so memory stays bounded.
         try
         {
             var buffer = new char[4096];
-            while (await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false) != 0) { }
+            var line = new StringBuilder(96);
+            bool overflow = false;
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) != 0)
+            {
+                if (!acceptMarkers) continue;
+                for (int i = 0; i < count; i++)
+                {
+                    var c = buffer[i];
+                    if (c == '\n')
+                    {
+                        if (!overflow)
+                        {
+                            switch (line.ToString().TrimEnd('\r'))
+                            {
+                                case "NF_DESKTOP:HANDSHAKE_OK":
+                                    Status("Private startup handshake acknowledged; checking installed TShark…"); break;
+                                case "NF_DESKTOP:TSHARK_OK":
+                                    Status("TShark version probe passed; preparing native workspace…"); break;
+                                case "NF_DESKTOP:TSHARK_REQUIRED":
+                                    tsharkFailed = true;
+                                    Status("TShark required: installed decoder missing or version probe failed."); break;
+                                case "NF_DESKTOP:RUN_NATIVE":
+                                    Status("Installing/verifying local dependencies and starting services. First launch may take several minutes…"); break;
+                            }
+                        }
+                        line.Clear();
+                        overflow = false;
+                    }
+                    else if (!overflow)
+                    {
+                        if (line.Length < 96) line.Append(c);
+                        else { line.Clear(); overflow = true; }
+                    }
+                }
+            }
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
@@ -328,10 +368,17 @@ public sealed class Lifecycle : IAsyncDisposable
 
     private static async Task<string> FindPythonAsync(CancellationToken token)
     {
-        foreach (var candidate in FindOnPath("py.exe").Concat(FindOnPath("python.exe")).Distinct(StringComparer.OrdinalIgnoreCase))
+        var configured = Environment.GetEnvironmentVariable("pythonLocation");
+        var explicitRuntime = !string.IsNullOrWhiteSpace(configured) && Path.IsPathFullyQualified(configured)
+            ? new[] { Path.Combine(configured, "python.exe") } : Array.Empty<string>();
+        foreach (var candidate in explicitRuntime.Concat(FindOnPath("python.exe")).Concat(FindOnPath("py.exe")).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
+                if (!File.Exists(candidate) || candidate.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) ||
+                    candidate.StartsWith(@"\\", StringComparison.Ordinal) ||
+                    new DriveInfo(Path.GetPathRoot(candidate) ?? "").DriveType is not (DriveType.Fixed or DriveType.Removable))
+                    continue;
                 var info = new ProcessStartInfo
                 {
                     FileName = candidate,
@@ -378,15 +425,43 @@ public sealed class Lifecycle : IAsyncDisposable
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
         try
         {
+            int lastMask = -1;
+            bool loginFailureReported = false;
             while (true)
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 if (process is null || process.HasExited)
+                {
+                    // A short bounded drain ensures the fixed failure marker is
+                    // visible before reporting an exited wrapper.
+                    if (outputDrain is not null)
+                    {
+                        try { await outputDrain.WaitAsync(TimeSpan.FromSeconds(1), timeout.Token).ConfigureAwait(false); }
+                        catch (TimeoutException) { }
+                    }
+                    if (tsharkFailed)
+                        throw new InvalidOperationException("TShark is required for offline evidence decoding. Install a supported patched stable decoder (4.6.11+ in the 4.6 series, or 5.0.1+ in the 5.0 series) from wireshark.org and configure TSHARK_PATH in .env.native.");
                     throw new InvalidOperationException("Native startup stopped. Check Node.js 24, Python 3.12, dedicated databases, internet access for first-time dependencies and the workspace runtime logs.");
+                }
                 var current = Listeners().Where(x => Ports.Contains(x.Port)).ToArray();
                 if (current.Any(x => !x.LoopbackV4 || !Native.Owns(job!, x.Pid)))
                     throw new InvalidOperationException("A required port is listening outside this desktop process group. Startup refused; unrelated services were not stopped.");
-                if (Ports.All(p => current.Any(x => x.Port == p)))
+                int mask = 0;
+                for (int i = 0; i < Ports.Length; i++)
+                    if (current.Any(x => x.Port == Ports[i])) mask |= 1 << i;
+                if (mask != lastMask)
+                {
+                    lastMask = mask;
+                    // Fixed port labels only; never log paths, credentials, PIDs
+                    // or arbitrary child output. Helps distinguish missing listener
+                    // from a failed HTTP probe without extending the test deadline.
+                    Status("Desktop-owned listeners ready: " +
+                        ((mask & 1) != 0 ? "frontend " : "") +
+                        ((mask & 2) != 0 ? "gateway " : "") +
+                        ((mask & 4) != 0 ? "collector" : "") +
+                        (mask == 0 ? "none yet" : ""));
+                }
+                if (mask == 7)
                 {
                     try
                     {
@@ -395,9 +470,28 @@ public sealed class Lifecycle : IAsyncDisposable
                         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
                         if (response.StatusCode == HttpStatusCode.OK && VerifyOwnedListeners())
                             return;
+                        if (!loginFailureReported)
+                        {
+                            loginFailureReported = true;
+                            Status("Owned listeners ready, but the frontend login probe did not confirm readiness.");
+                        }
                     }
-                    catch (HttpRequestException) { }
-                    catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
+                    catch (HttpRequestException)
+                    {
+                        if (!loginFailureReported)
+                        {
+                            loginFailureReported = true;
+                            Status("Owned listeners ready, but the frontend login probe could not connect.");
+                        }
+                    }
+                    catch (OperationCanceledException) when (!timeout.IsCancellationRequested)
+                    {
+                        if (!loginFailureReported)
+                        {
+                            loginFailureReported = true;
+                            Status("Owned listeners ready, but the frontend login probe timed out.");
+                        }
+                    }
                 }
                 await Task.Delay(500, timeout.Token).ConfigureAwait(false);
             }

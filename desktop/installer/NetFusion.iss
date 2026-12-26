@@ -57,6 +57,14 @@ begin
       Result := 'executable found on PATH (version not yet checked)';
 end;
 
+function TSharkHint: String;
+begin
+  if FileExists(ExpandConstant('{pf}\Wireshark\tshark.exe')) then
+    Result := 'Wireshark decoder found at common location (version not yet checked)'
+  else
+    Result := PathHint('tshark.exe');
+end;
+
 function RuntimeHint: String;
 var
   RuntimeKey, Pv: String;
@@ -83,6 +91,9 @@ begin
     'Python (python.exe): ' + PathHint('python.exe') + #13#10 +
     'MySQL client: ' + PathHint('mysql.exe') + #13#10 +
     'PostgreSQL client: ' + PathHint('psql.exe') + #13#10 +
+    'Wireshark/TShark decoder (required): ' + TSharkHint + #13#10 +
+    'Nmap (optional): ' + PathHint('nmap.exe') + #13#10 +
+    'Npcap live-capture driver: optional; not installed by Setup' + #13#10 +
     'WinGet: ' + PathHint('winget.exe') + #13#10#13#10 +
     'These are read-only hints, not installation or version validation.' + #13#10 +
     'After Setup, the desktop prerequisite wizard performs more detailed checks. ' +

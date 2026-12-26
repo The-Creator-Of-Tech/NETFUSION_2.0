@@ -7,7 +7,7 @@
   installed database services, never uses Docker, and never attaches to a
   process already listening on one of the selected ports. It runs the real
   local account/authorization smoke test and the independent raw telemetry
-  pivot oracle. All evidence and credentials are synthetic/disposable.
+  pivot oracle and real offline PCAP decoder. All evidence and credentials are synthetic/disposable.
   See https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md
   and the MySQL 8.4 "Initializing the Data Directory" documentation.
 #>
@@ -157,6 +157,8 @@ $pgCtl = Join-Path (Split-Path -Parent $initDb) 'pg_ctl.exe'
 $psql = Join-Path (Split-Path -Parent $initDb) 'psql.exe'
 $python = Find-Python312
 $node = Find-Binary 'node.exe' @()
+$tshark = Find-Binary 'tshark.exe' @((Join-Path $env:ProgramFiles 'Wireshark/tshark.exe'))
+Invoke-Checked $tshark @('--version')
 foreach ($tool in @($mysql, $mysqlAdmin, $psql, $pgCtl)) {
     if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "DB utility missing: $([IO.Path]::GetFileName($tool))" }
 }
@@ -242,7 +244,8 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     }
     $native = @(
         "NF_NATIVE_MYSQL_URL=mysql://netfusion_ci_${tag}:${mysqlPassword}@127.0.0.1:${mysqlPort}/netfusion2_frontend",
-        "NF_NATIVE_POSTGRES_URL=postgresql://netfusion_ci_${tag}:${pgPassword}@127.0.0.1:${pgPort}/netfusion2_backend?schema=public"
+        "NF_NATIVE_POSTGRES_URL=postgresql://netfusion_ci_${tag}:${pgPassword}@127.0.0.1:${pgPort}/netfusion2_backend?schema=public",
+        "TSHARK_PATH=$tshark"
     )
     [IO.File]::WriteAllLines((Join-Path $repo '.env.native'), $native, [Text.Encoding]::ASCII)
 
@@ -288,8 +291,10 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     foreach ($port in @(3000,4000,8000)) { Assert-LocalListeners $port }
 
     # Real HTTP acceptance, authenticated to the fresh local owner, using
-    # fictional telemetry. No packet capture, scan, external API, or Docker.
+    # fictional telemetry and golden saved packet captures. No live packet capture,
+    # scan, external API, or Docker. No tests silently skipped.
     Invoke-Checked $python @('scripts/smoke.py')
+    Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')
     Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
     # Stop through the actual lifecycle API, not an external port-based kill.
     [IO.File]::WriteAllText("$readyMarker.stop", 'stop', [Text.Encoding]::ASCII)
@@ -304,7 +309,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # DB fixtures are independent of the desktop job and must stay reachable.
     Wait-Loopback $mysqlPort 'Independent MySQL fixture' $mysqlChild
     Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
-    Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, independent evidence pivot, clean app-owned shutdown, external DBs retained.'
+    Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, golden PCAP comparison, independent evidence pivot, clean app-owned shutdown, external DBs retained.'
 } catch {
     if ($appChild -and $appChild.Process.HasExited) {
         Show-Redacted ($appChild.Out.GetAwaiter().GetResult())

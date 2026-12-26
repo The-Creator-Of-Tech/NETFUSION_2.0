@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using NetFusion.Desktop;
 
@@ -58,8 +59,44 @@ internal static class Program
         File.WriteAllText(Path.Combine(root, "frontend", "package.json"), "{}\n");
         File.WriteAllText(Path.Combine(root, "backend", "package.json"), "{}\n");
         File.WriteAllText(Path.Combine(root, ".env"), $"NETFUSION_PORT={envPort}\nTEST_MARKER=fictional\n");
-        File.WriteAllText(Path.Combine(root, ".env.native"), native ?? TestNative);
+        string installedTshark = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wireshark", "tshark.exe");
+        Check(File.Exists(installedTshark), "Install the official required TShark decoder before launching lifecycle tests (no capture driver needed).");
+        File.WriteAllText(Path.Combine(root, ".env.native"), (native ?? TestNative) + "TSHARK_PATH=" + installedTshark + "\n");
         return root;
+    }
+
+    private static async Task StartWithDiagnostics(Lifecycle life, string root, CancellationToken token)
+    {
+        // Production status contains only fixed non-sensitive messages. This
+        // tracks current listener visibility independently using Windows IP APIs.
+        var statuses = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        life.StatusChanged += value => { if (statuses.Count < 40) statuses.Enqueue(value); };
+        string snapshot = "not sampled", lastNonEmpty = "none";
+        Task starting = life.StartAsync(root, token);
+        while (!starting.IsCompleted) {
+            try {
+                var listeners = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+                    .Where(x => Ports.Contains(x.Port)).Select(x => x.Port + ":" +
+                        (IPAddress.IsLoopback(x.Address) ? (x.AddressFamily == AddressFamily.InterNetwork ? "IPv4-loopback" : "IPv6-loopback") : "non-loopback"));
+                snapshot = string.Join(",", listeners.Order());
+                if (snapshot.Length > 0) lastNonEmpty = snapshot;
+            } catch (NetworkInformationException) { snapshot = "unavailable"; }
+            await Task.WhenAny(starting, Task.Delay(500));
+        }
+        try { await starting; }
+        catch {
+            Console.Error.WriteLine($"Lifecycle diagnostic: statuses={string.Join(" | ", statuses)}; current listeners={snapshot}; last nonempty={lastNonEmpty}");
+            foreach (string role in new[] { "parent", "child" }) {
+                string trace = Path.Combine(root, role + "-trace.fixture");
+                // Only these fixed synthetic stages can be emitted; no private
+                // application logs, credentials, paths or process args.
+                var known = new HashSet<string>(["entry", "child-spawned", "child-spawn-failed", "child-ready", "child-exited-before-ready", "login-request",
+                    "bound-3000", "bound-4000", "bound-8000", "bind-failed-3000", "bind-failed-4000", "bind-failed-8000"]);
+                var events = File.Exists(trace) ? string.Join(",", File.ReadLines(trace).Where(known.Contains).Distinct()) : "no marker";
+                Console.Error.WriteLine($"Synthetic {role}: {events}");
+            }
+            throw;
+        }
     }
 
     private static async Task ExpectRejected(string root)
@@ -183,7 +220,12 @@ internal static class Program
                 native: TestNative.Replace("127.0.0.1:3306", "192.0.2.1:3306"));
             await ExpectRejected(badPort);
             await ExpectRejected(badDsn);
-            Console.WriteLine("PASS: invalid configured port and non-loopback database rejected; configuration preserved.");
+            string badTshark = MakeFixture(parent, "invalid analyzer", repository);
+            string analyzerConfig = Path.Combine(badTshark, ".env.native");
+            File.WriteAllText(analyzerConfig, TestNative + "TSHARK_PATH=" + Path.Combine(badTshark, "absent", "tshark.exe") + "\n");
+            await ExpectRejected(badTshark);
+            Check(!File.Exists(Path.Combine(badTshark, "started.fixture")), "Invalid configured analyzer unexpectedly started native services.");
+            Console.WriteLine("PASS: invalid configured port, non-loopback database and missing explicit TShark rejected; configuration preserved.");
 
             // Reserve an actual owned listener. StartAsync must refuse and not
             // kill it. A TCP connection afterward independently proves that.
@@ -201,7 +243,7 @@ internal static class Program
             string nativeHash = Hash(Path.Combine(normal, ".env.native"));
             await using (var life = new Lifecycle()) {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
-                await life.StartAsync(normal, cts.Token);
+                await StartWithDiagnostics(life, normal, cts.Token);
                 Check(life.IsRunning && life.OwnsProcess, "Owned fixture not reported running.");
                 foreach (int port in Ports)
                     Check(await PortIsOpen(port), $"Owned fixture missing loopback listener {port}.");
@@ -233,7 +275,7 @@ internal static class Program
                 var loss = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 life.SessionLost += () => loss.TrySetResult(true);
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
-                await life.StartAsync(lostRoot, cts.Token);
+                await StartWithDiagnostics(life, lostRoot, cts.Token);
                 Check(life.HasTrustedFrontend(), "Startup did not establish trusted listener ownership.");
                 string childFile = Path.Combine(lostRoot, "child.fixture");
                 for (int i = 0; i < 20 && !File.Exists(childFile); i++) await Task.Delay(50);

@@ -62,6 +62,53 @@ internal static class Program
             "Unapproved version accepted.");
     }
 
+    private static void CheckDirectWireshark()
+    {
+        // Independent exact release metadata from official Wireshark archive
+        // and release announcement 16 Dec 2026 (File Hashes, x64 EXE):
+        // https://lists.wireshark.org/archives/wireshark-announce/202612/msg00002.html
+        // https://www.wireshark.org/download/win64/all-versions/
+        const string name = "Wireshark-4.6.11-x64.exe";
+        const string sha = "d86fc02ed255ef0b6bd337711da04d8c9195cdefa4e288704cc7c8e39b69a6fb";
+        const long size = 97950680L;
+        const string official = "https://www.wireshark.org/download/win64/all-versions/" + name;
+        const string mirror = "https://2.na.dl.wireshark.org/win64/all-versions/" + name;
+        Check(WiresharkDownload.FileName == name && WiresharkDownload.ExpectedLength == size &&
+              WiresharkDownload.ExpectedSha256.Equals(sha, StringComparison.OrdinalIgnoreCase) &&
+              WiresharkDownload.InitialUri.AbsoluteUri == official,
+              "Wireshark direct package release metadata does not match vendor announcement.");
+        Check(WiresharkDownload.IsAllowedUri(new Uri(official)) && WiresharkDownload.IsAllowedUri(new Uri(mirror)),
+            "Expected official download or exact approved mirror URI rejected.");
+        foreach (var uri in new[] {
+            official.Replace("https:", "http:"),
+            official.Replace("www.wireshark.org", "example.invalid"),
+            official.Replace("www.wireshark.org", "www.wireshark.org.example.invalid"),
+            official.Replace("www.wireshark.org", "synthetic-user@www.wireshark.org"),
+            official.Replace("www.wireshark.org", "www.wireshark.org:8443"),
+            official.Replace(name, "Wireshark-4.6.10-x64.exe"),
+            official.Replace(name, "Wireshark-4.6.11-arm64.exe"),
+            official.Replace(name, "Wireshark-4.6.11-x64.msi"),
+            official.Replace("/download/win64/", "/win64/"),
+            mirror.Replace("/win64/", "/download/win64/"),
+            official + "?redirect=example.invalid", official + "#fragment"
+        }) Check(!WiresharkDownload.IsAllowedUri(new Uri(uri)), "Unsafe or different direct download URI accepted.");
+        Check(!WiresharkDownload.IsAllowedUri(new Uri(name, UriKind.Relative)), "Relative installer URI accepted.");
+        byte[] hash = Convert.FromHexString(sha);
+        Check(WiresharkDownload.MatchesPayload(size, hash), "Official expected checksum and size rejected.");
+        Check(!WiresharkDownload.MatchesPayload(0, hash) &&
+              !WiresharkDownload.MatchesPayload(size - 1, hash) &&
+              !WiresharkDownload.MatchesPayload(size + 1, hash) &&
+              !WiresharkDownload.MatchesPayload(size, hash.AsSpan(0, 31)),
+            "Zero, truncated, oversized payload or invalid digest length accepted.");
+        hash[31] ^= 1;
+        Check(!WiresharkDownload.MatchesPayload(size, hash), "Correct-size altered payload digest accepted.");
+        ExpectRefused(() => WiresharkDownload.DownloadAsync("relative-directory").GetAwaiter().GetResult(),
+            "Direct downloader accepted a relative destination.");
+        // No valid destination passed: never contacts network nor executes any
+        // executable. Real signed official package is separately installed in CI.
+        Console.WriteLine("PASS: direct Wireshark release URL/redirect allowlist, SHA256 and exact size, unsafe destination refusal; no download executed.");
+    }
+
     public static int Main()
     {
         if (!OperatingSystem.IsWindows()) {
@@ -79,8 +126,7 @@ internal static class Program
                 ["Python.Python.3.12"] = "3.12.10",
                 ["Oracle.MySQL"] = "8.4.9",
                 ["PostgreSQL.PostgreSQL.16"] = "16.16-4",
-                ["Microsoft.EdgeWebView2Runtime"] = null, // Evergreen rolling runtime
-                ["WiresharkFoundation.Wireshark"] = "4.6.10"
+                ["Microsoft.EdgeWebView2Runtime"] = null // Evergreen rolling runtime
             };
             var downloadable = catalog.Where(d => d.WingetId is not null).ToArray();
             Check(downloadable.Length == approved.Count && downloadable.Select(d => d.WingetId).Distinct().Count() == approved.Count,
@@ -93,13 +139,20 @@ internal static class Program
             var mysql = downloadable.Single(d => d.WingetId == "Oracle.MySQL");
             var pg = downloadable.Single(d => d.WingetId == "PostgreSQL.PostgreSQL.16");
             var web = downloadable.Single(d => d.WingetId == "Microsoft.EdgeWebView2Runtime");
-            var wire = downloadable.Single(d => d.WingetId == "WiresharkFoundation.Wireshark");
-            Check(node.Required && python.Required && mysql.Required && pg.Required && web.Required && !wire.Required,
+            var wire = catalog.Single(d => d.Key == "tshark");
+            Check(wire.WingetId is null && wire.WingetVersion is null && PrerequisiteCatalog.CanDownload(wire),
+                "Required TShark must use the fixed direct vendor release, not outdated WinGet packaging.");
+            Check(node.Required && python.Required && mysql.Required && pg.Required && web.Required && wire.Required && catalog.Count(d => d.Required) == 6,
                 "Required vs optional prerequisite classification wrong.");
             CheckCompatibility(node, new Version(24, 22, 3), new Version(26, 13, 0));
             CheckCompatibility(python, new Version(3, 12, 10), new Version(3, 13, 0));
             CheckCompatibility(mysql, new Version(8, 4, 9), new Version(8, 0, 44));
             CheckCompatibility(pg, new Version(16, 16), new Version(15, 10));
+            CheckCompatibility(wire, new Version(4, 6, 11), new Version(4, 6, 10));
+            CheckCompatibility(wire, new Version(5, 0, 1), new Version(5, 0, 0));
+            Check(PrerequisiteCatalog.IsCompatible(wire, new Version(4, 6, 12, 0)), "Newer supported 4.6 patch rejected.");
+            Check(PrerequisiteCatalog.IsCompatible(wire, new Version(5, 0, 2, 0)), "Newer supported 5.0 patch rejected.");
+            Check(!PrerequisiteCatalog.IsCompatible(wire, new Version(4, 4, 99)), "Outdated decoder family accepted.");
             Check(PrerequisiteCatalog.IsCompatible(pg, new Version(17, 1)), "Supported PostgreSQL 17 rejected.");
             Check(PrerequisiteCatalog.Classify(python, [new Version(3, 12, 16)]) == PrerequisiteState.Ready,
                 "Newer compatible Python patch rejected.");
@@ -123,12 +176,23 @@ internal static class Program
             Check(!PrerequisiteCatalog.PlanDownloads(allReady, catalog.Select(d => d.Key)).Any(), "Already installed prerequisites planned downloads.");
             Check(PrerequisiteCatalog.PlanDownloads(allMissing, [node.Key, node.Key]).Select(d => d.Key).SequenceEqual([node.Key]),
                 "Selected missing package not planned exactly once, or unselected packages included.");
+            Check(PrerequisiteCatalog.PlanDownloads(allMissing, [wire.Key]).SequenceEqual([wire]),
+                "Required missing TShark did not plan exactly its approved Wireshark download.");
+            Check(!PrerequisiteCatalog.PlanDownloads(allReady, [wire.Key]).Any(), "Installed TShark planned a download.");
+            Check(!PrerequisiteCatalog.PlanDownloads(allMissing, [node.Key]).Contains(wire),
+                "Missing but unselected TShark planned a download.");
             var mixed = allMissing.Where(r => r.Definition.Key != python.Key && r.Definition.Key != mysql.Key)
                 .Append(Row(python, PrerequisiteState.Incompatible))
                 .Append(Row(mysql, PrerequisiteState.Unknown));
             Check(!PrerequisiteCatalog.PlanDownloads(mixed, [python.Key, mysql.Key]).Any(),
                 "Incompatible/unknown prerequisites planned automatic download.");
-            var vendorOnly = catalog.Where(d => d.WingetId is null).Select(d => d.Key);
+            foreach (var state in new[] { PrerequisiteState.Unknown, PrerequisiteState.Incompatible }) {
+                Check(!PrerequisiteCatalog.PlanDownloads([Row(wire, state)], [wire.Key]).Any(),
+                    "Unverified/outdated explicit analyzer planned a download automatically.");
+            }
+            Check(!PrerequisiteCatalog.PlanDownloads([Row(wire with { VendorUrl = "https://example.invalid/" }, PrerequisiteState.Missing)], [wire.Key]).Any(),
+                "Altered direct vendor definition bypassed allowlist.");
+            var vendorOnly = catalog.Where(d => !PrerequisiteCatalog.CanDownload(d)).Select(d => d.Key);
             Check(!PrerequisiteCatalog.PlanDownloads(allMissing, vendorOnly).Any(), "Vendor-only prerequisite planned an automatic download.");
             Check(!PrerequisiteCatalog.PlanDownloads([Row(node with { WingetId = "Not.Approved" }, PrerequisiteState.Missing)], [node.Key]).Any(),
                 "Altered inventory definition bypassed allowlist.");
@@ -165,6 +229,9 @@ internal static class Program
             Check(!Directory.Exists(destination), "Disposable test path unexpectedly already exists.");
             foreach (var d in catalog.Where(d => d.WingetId is not null))
                 CheckDownloadArguments(d, destination);
+            ExpectRefused(() => PrerequisiteCatalog.BuildDownloadArguments(wire, destination),
+                "Direct-only Wireshark unexpectedly allowed through WinGet.");
+            CheckDirectWireshark();
             Check(!Directory.Exists(destination), "Pure download planning created a directory.");
             Console.WriteLine("PASS: synthetic compatibility and exact argv safety; no download/installer executed.");
 
@@ -192,6 +259,34 @@ internal static class Program
                 Check(File.ReadAllText(Path.Combine(probeDir, ".env.native")) == marker &&
                       actual.All(x => !x.Details.Contains(marker, StringComparison.Ordinal)),
                     "Read-only inventory leaked or altered workspace configuration.");
+                // The configured decoder is authoritative, even if a different
+                // working TShark exists in PATH or Program Files. No executable
+                // is launched to inspect these intentionally invalid paths.
+                string fakeTshark = Path.Combine(probeDir, "tshark.exe");
+                File.WriteAllText(fakeTshark, "fictional non-executable decoder canary");
+                foreach (string configured in new[] {
+                    "TSHARK_PATH=tshark.exe",
+                    "TSHARK_PATH=" + Path.Combine(probeDir, "absent", "tshark.exe"),
+                    "TSHARK_PATH=" + fakeWinget,
+                    "TSHARK_PATH=" + fakeTshark,
+                    "TSHARK_PATH=" + fakeTshark + "\nTSHARK_PATH=" + fakeTshark
+                }) {
+                    File.WriteAllText(Path.Combine(probeDir, ".env.native"), configured);
+                    var configuredResult = PrerequisiteInventory.Check(probeDir).Single(x => x.Definition.Key == wire.Key);
+                    Check(configuredResult.State == PrerequisiteState.Unknown,
+                        "Invalid explicit TSHARK_PATH silently accepted or replaced by fallback.");
+                    Check(File.ReadAllText(Path.Combine(probeDir, ".env.native")) == configured,
+                        "TShark inventory modified the explicit configuration.");
+                    Check(!PrerequisiteCatalog.PlanDownloads([configuredResult], [wire.Key]).Any(),
+                        "Unverified explicit analyzer planned an automatic download.");
+                }
+                string installedTshark = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Wireshark", "tshark.exe");
+                if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") {
+                    Check(File.Exists(installedTshark), "CI required signed TShark prerequisite missing.");
+                    File.WriteAllText(Path.Combine(probeDir, ".env.native"), "TSHARK_PATH=" + installedTshark);
+                    var configuredResult = PrerequisiteInventory.Check(probeDir).Single(x => x.Definition.Key == wire.Key);
+                    Check(configuredResult.State == PrerequisiteState.Ready, "Provisioned official TShark not recognized by production inventory.");
+                }
             } finally {
                 Environment.SetEnvironmentVariable("PATH", oldPath);
                 Directory.Delete(probeDir, true);

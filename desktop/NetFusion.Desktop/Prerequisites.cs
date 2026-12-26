@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -32,8 +33,8 @@ internal static class PrerequisiteCatalog
             "Oracle.MySQL", "8.4.9", "https://dev.mysql.com/downloads/mysql/8.4.html"),
         new PrerequisiteDefinition("postgres", "PostgreSQL 16 / 17", true, 16, null,
             "PostgreSQL.PostgreSQL.16", "16.16-4", "https://www.postgresql.org/download/windows/"),
-        new PrerequisiteDefinition("tshark", "TShark / Wireshark", false, 0, null,
-            "WiresharkFoundation.Wireshark", "4.6.10", "https://www.wireshark.org/download.html"),
+        new PrerequisiteDefinition("tshark", "TShark / Wireshark", true, 0, null,
+            null, null, "https://www.wireshark.org/download.html"),
         // The Nmap catalog listing checked contains only outdated 7.60/7.80.
         // Do not silently download an obsolete installer or packet driver.
         new PrerequisiteDefinition("nmap", "Nmap", false, 0, null,
@@ -43,6 +44,8 @@ internal static class PrerequisiteCatalog
     internal static bool IsCompatible(PrerequisiteDefinition def, Version version)
     {
         if (version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0) return false;
+        if (def.Key == "tshark") return (version.Major == 4 && version.Minor == 6 && version.Build >= 11)
+            || (version.Major == 5 && version.Minor == 0 && version.Build >= 1);
         if (def.Key == "postgres") return version.Major is 16 or 17;
         return (def.Major == 0 || version.Major == def.Major)
             && (def.Minor is null || version.Minor == def.Minor);
@@ -57,12 +60,15 @@ internal static class PrerequisiteCatalog
         return found.Length > 0 ? PrerequisiteState.Incompatible : PrerequisiteState.Missing;
     }
 
+    internal static bool CanDownload(PrerequisiteDefinition def) =>
+        Definitions.Contains(def) && (def.WingetId is not null || def.Key == "tshark");
+
     internal static IReadOnlyList<PrerequisiteDefinition> PlanDownloads(
         IEnumerable<PrerequisiteResult> results, IEnumerable<string> selected)
     {
         var keys = selected.ToHashSet(StringComparer.Ordinal);
         var rows = results.ToArray();
-        return Definitions.Where(d => d.WingetId is not null && keys.Contains(d.Key)
+        return Definitions.Where(d => CanDownload(d) && keys.Contains(d.Key)
             && rows.Count(r => r.Definition.Key == d.Key) == 1
             && rows.Any(r => r.Definition == d && r.State == PrerequisiteState.Missing)).ToArray();
     }
@@ -237,9 +243,46 @@ internal static class PrerequisiteInventory
         catch { return new(null, "version unavailable — " + path, onPath); }
     }
 
-    private static PrerequisiteResult Inspect(PrerequisiteDefinition def)
+    // A selected workspace may explicitly name the required analyzer.
+    // Inventory reads only file version metadata, never starts the configured
+    // executable. Invalid explicit configuration cannot fall back to another binary.
+    private static PrerequisiteResult? ConfiguredTshark(PrerequisiteDefinition def, string? workspace)
+    {
+        if (string.IsNullOrWhiteSpace(workspace)) return null;
+        if (!LocalPath(workspace))
+            return new(def, PrerequisiteState.Unknown, "Choose a trusted local workspace to verify TShark configuration.");
+        var config = Path.Combine(workspace, ".env.native");
+        try
+        {
+            if (!File.Exists(config)) return null;
+            if (new FileInfo(config).Length > 65536)
+                return new(def, PrerequisiteState.Unknown, "Workspace configuration exceeds the supported size.");
+            string[] configured = File.ReadLines(config)
+                .Where(line => line.StartsWith("TSHARK_PATH=", StringComparison.Ordinal))
+                .Select(line => line["TSHARK_PATH=".Length..]).ToArray();
+            if (configured.Length == 0 || (configured.Length == 1 && configured[0].Length == 0)) return null;
+            if (configured.Length != 1 || !LocalPath(configured[0])
+                || !Path.GetFileName(configured[0]).Equals("tshark.exe", StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(configured[0]))
+                return new(def, PrerequisiteState.Unknown,
+                    "Invalid configured TSHARK_PATH. Use an absolute local path to installed tshark.exe, without quotes.");
+            var observation = Inspect(configured[0], false);
+            var state = observation.Version is null ? PrerequisiteState.Unknown
+                : PrerequisiteCatalog.IsCompatible(def, observation.Version)
+                    ? PrerequisiteState.Ready : PrerequisiteState.Incompatible;
+            return new(def, state, "Configured analyzer: " + observation.Detail +
+                ". Startup verifies executable behavior. Npcap is optional for live capture.");
+        }
+        catch
+        {
+            return new(def, PrerequisiteState.Unknown, "Could not verify workspace TShark configuration.");
+        }
+    }
+
+    private static PrerequisiteResult Inspect(PrerequisiteDefinition def, string? workspace)
     {
         if (def.Key == "webview") return WebView(def);
+        if (def.Key == "tshark" && ConfiguredTshark(def, workspace) is { } configured) return configured;
         string filename = def.Key switch {
             "node" => "node.exe", "python" => "python.exe", "mysql" => "mysqld.exe",
             "postgres" => "postgres.exe", "tshark" => "tshark.exe", "nmap" => "nmap.exe", _ => throw new InvalidOperationException()
@@ -273,12 +316,24 @@ internal static class PrerequisiteInventory
             : registry.Length > 0 ? "Product registration found but required executable was not located."
             : registrationInaccessible ? "Some product registrations were inaccessible; component state cannot be verified."
             : "Not detected in local PATH, standard install locations or product registrations.";
+        if (def.Key == "tshark" && state == PrerequisiteState.Ready)
+        {
+            // Match native wrapper: first PATH candidate, else native Program Files.
+            var resolved = onPath.FirstOrDefault() ?? Path.Combine(ProgramFolders[0], "Wireshark", "tshark.exe");
+            var activeTshark = File.Exists(resolved) ? Inspect(resolved, true).Version : null;
+            if (activeTshark is null) state = PrerequisiteState.Unknown;
+            else if (!PrerequisiteCatalog.IsCompatible(def, activeTshark)) state = PrerequisiteState.Incompatible;
+            if (state != PrerequisiteState.Ready)
+                detail += " Configure the patched analyzer using an absolute TSHARK_PATH in .env.native.";
+        }
         if (def.Key == "node" && state == PrerequisiteState.Unknown)
             detail += " Check the active PATH; restart this app after changing it.";
         if (def.Key == "python")
             detail += " Windows Store execution aliases are not counted as installed interpreters. 3.12.10 is the last official binary installer; later 3.12 security fixes can be source-only. Compatibility is not patch assurance.";
         if (def.Key is "mysql" or "postgres")
             detail += " Server installation is separate from service and dedicated database configuration.";
+        if (def.Key == "tshark")
+            detail += " Required for packet analysis (reviewed stable 4.6.11+ or 5.0.1+ branches). Select TShark in the Wireshark installer; Npcap is optional for live capture. Startup verifies executable behavior.";
         return new(def,state,detail);
     }
 
@@ -288,9 +343,91 @@ internal static class PrerequisiteInventory
         // by the production lifecycle and never copied into an installer request.
         return PrerequisiteCatalog.Definitions.Select(def =>
         {
-            try { return Inspect(def); }
+            try { return Inspect(def, workspace); }
             catch { return new PrerequisiteResult(def,PrerequisiteState.Unknown,"Local inventory could not verify this component."); }
         }).ToArray();
+    }
+}
+
+/// <summary>Download a single fixed patched official Wireshark x64 installer; never execute it.</summary>
+internal static class WiresharkDownload
+{
+    internal const string FileName = "Wireshark-4.6.11-x64.exe";
+    internal const long ExpectedLength = 97950680;
+    internal const string ExpectedSha256 = "d86fc02ed255ef0b6bd337711da04d8c9195cdefa4e288704cc7c8e39b69a6fb";
+    internal static readonly Uri InitialUri = new("https://www.wireshark.org/download/win64/all-versions/" + FileName);
+    internal static bool IsAllowedUri(Uri uri) =>
+        uri.IsAbsoluteUri && uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0
+        && uri.Query.Length == 0 && uri.Fragment.Length == 0
+        && ((uri.Host == "www.wireshark.org" && uri.AbsolutePath == "/download/win64/all-versions/" + FileName)
+            || (uri.Host == "2.na.dl.wireshark.org" && uri.AbsolutePath == "/win64/all-versions/" + FileName));
+
+    internal static bool MatchesPayload(long length, ReadOnlySpan<byte> sha256) =>
+        length == ExpectedLength && sha256.Length == 32
+        && CryptographicOperations.FixedTimeEquals(sha256,Convert.FromHexString(ExpectedSha256));
+
+    internal static async Task DownloadAsync(string directory)
+    {
+        if (!Path.IsPathFullyQualified(directory) || (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Invalid download directory.");
+        string destination = Path.Combine(directory, FileName);
+        if (File.Exists(destination) || Directory.Exists(destination))
+            throw new InvalidOperationException("Installer destination already exists.");
+        string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".partial");
+        bool created = false;
+        try
+        {
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = System.Net.DecompressionMethods.None };
+            using var client = new HttpClient(handler);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            Uri current = InitialUri;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                if (!IsAllowedUri(current)) throw new InvalidOperationException("Rejected installer redirect.");
+                using var response = await client.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if ((int)response.StatusCode is >= 300 and < 400)
+                {
+                    var location = response.Headers.Location ?? throw new InvalidOperationException("Missing installer redirect.");
+                    current = location.IsAbsoluteUri ? location : new Uri(current,location);
+                    continue;
+                }
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is long size && size != ExpectedLength)
+                    throw new InvalidOperationException("Installer length mismatch.");
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                await using (var file = new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))
+                {
+                    created = true;
+                    await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
+                    byte[] buffer = new byte[65536];
+                    long total = 0;
+                    while (true)
+                    {
+                        int read = await input.ReadAsync(buffer,timeout.Token);
+                        if (read == 0) break;
+                        total += read;
+                        if (total > ExpectedLength) throw new InvalidOperationException("Installer exceeds expected length.");
+                        hash.AppendData(buffer,0,read);
+                        await file.WriteAsync(buffer.AsMemory(0,read),timeout.Token);
+                    }
+                    if (!MatchesPayload(total,hash.GetHashAndReset()))
+                        throw new InvalidOperationException("Installer checksum or length mismatch.");
+                    await file.FlushAsync(timeout.Token);
+                }
+                // Retain internet-origin marking for normal Windows security
+                // prompts. Failure to mark a downloaded installer fails closed.
+                await File.WriteAllTextAsync(temporary + ":Zone.Identifier",
+                    "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=" + InitialUri.AbsoluteUri + "\r\n",timeout.Token);
+                File.Move(temporary,destination,overwrite:false);
+                created = false;
+                return;
+            }
+            throw new InvalidOperationException("Too many installer redirects.");
+        }
+        finally
+        {
+            if (created) try { File.Delete(temporary); } catch { }
+        }
     }
 }
 

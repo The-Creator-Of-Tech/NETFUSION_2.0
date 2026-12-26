@@ -15,7 +15,7 @@ internal sealed class PrerequisitesForm : Form
     private readonly Button download = new() { Text = "Download selected missing installers", AutoSize = true };
     private readonly Button vendor = new() { Text = "Official vendor page", AutoSize = true };
     private readonly Button folder = new() { Text = "Open download folder", AutoSize = true, Enabled = false };
-    private readonly Button close = new() { Text = "Continue / Close", AutoSize = true };
+    private readonly Button close = new() { Text = "Close checklist", AutoSize = true };
     private readonly Label status = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly Label configuration = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private bool busy, filling;
@@ -32,13 +32,13 @@ internal sealed class PrerequisitesForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 1, RowCount = 6 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        foreach (var row in new[] { 42F, 64F, 0F, 62F, 62F, 58F })
+        foreach (var row in new[] { 42F, 88F, 0F, 62F, 62F, 58F })
             layout.RowStyles.Add(row == 0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,row));
         var title = new Label { Dock = DockStyle.Fill, Font = new Font("Segoe UI",18F,FontStyle.Bold),
             Text = "Check this Windows workstation" };
         var intro = new Label { Dock = DockStyle.Fill, Text =
-            "Read-only version inventory. Review required missing packages (preselected); optional tools are unchecked. " +
-            "Downloads use Microsoft WinGet, not installation. Installers are not executed and license prompts are yours. " +
+            "Read-only version inventory. TShark is required; select it when installing Wireshark. Nmap and the Npcap driver for live capture are optional. Required missing packages are preselected. " +
+            "Downloads use Microsoft WinGet or a fixed checksum-verified Wireshark installer, not installation. Installers are not executed and license prompts are yours. " +
             "Verified catalog pins can lag current vendor security patches; use official vendor pages for newer releases." };
         inventory.Columns.Add("Component",280);
         inventory.Columns.Add("Required?",95);
@@ -63,7 +63,7 @@ internal sealed class PrerequisitesForm : Form
         inventory.ItemCheck += (_, e) => {
             if (filling) return;
             if (busy || e.Index >= results.Count || results[e.Index].State != PrerequisiteState.Missing
-                || results[e.Index].Definition.WingetId is null)
+                || !PrerequisiteCatalog.CanDownload(results[e.Index].Definition))
                 e.NewValue = e.CurrentValue;
         };
         FormClosing += (_,e) => { if (busy) e.Cancel = true; };
@@ -112,7 +112,7 @@ internal sealed class PrerequisitesForm : Form
                 {
                     var d = result.Definition;
                     var row = new ListViewItem(d.Name) {
-                        ToolTipText = result.Details + (d.WingetId is null ? " Vendor page only." : "")
+                        ToolTipText = result.Details + (!PrerequisiteCatalog.CanDownload(d) ? " Vendor page only." : "")
                     };
                     row.SubItems.Add(d.Required ? "Required" : "Optional");
                     row.SubItems.Add(result.State switch {
@@ -122,7 +122,7 @@ internal sealed class PrerequisitesForm : Form
                         _ => "Needs verification"
                     });
                     row.SubItems.Add(result.Details);
-                    row.Checked = d.Required && d.WingetId is not null && result.State == PrerequisiteState.Missing;
+                    row.Checked = d.Required && PrerequisiteCatalog.CanDownload(d) && result.State == PrerequisiteState.Missing;
                     if (result.State == PrerequisiteState.Incompatible) row.ForeColor = Color.DarkRed;
                     inventory.Items.Add(row);
                 }
@@ -170,17 +170,13 @@ internal sealed class PrerequisitesForm : Form
             var latest = await Task.Run(() => PrerequisiteInventory.Check(workspace));
             var plan = PrerequisiteCatalog.PlanDownloads(latest, selected);
             if (plan.Count == 0) { status.Text = "No selected item remains eligible. Recheck the inventory."; return; }
-            string? winget = TrustedWinGet.Resolve();
-            if (winget is null)
+            string? winget = null;
+            bool needsWinGet = plan.Any(item => item.WingetId is not null);
+            if (needsWinGet)
             {
-                status.Text = "Registered Microsoft App Installer / WinGet was not found. Select a component and use its official vendor page.";
-                return;
-            }
-            status.Text = "Verifying Microsoft's default WinGet source…";
-            if (!await VerifySourceAsync(winget))
-            {
-                status.Text = "Official WinGet source could not be verified. No download started; use the official vendor pages.";
-                return;
+                winget = TrustedWinGet.Resolve();
+                status.Text = "Verifying Microsoft's default WinGet source…";
+                if (winget is not null && !await VerifySourceAsync(winget)) winget = null;
             }
 
             string baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NetFusion2");
@@ -194,10 +190,26 @@ internal sealed class PrerequisitesForm : Form
             downloadDirectory = Path.Combine(parent, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(downloadDirectory);
             var outcomes = new List<string>();
-            foreach (var item in plan)
+            foreach (var item in plan.OrderByDescending(item => item.Key == "tshark"))
             {
                 string itemFolder = Path.Combine(downloadDirectory,item.Key);
                 Directory.CreateDirectory(itemFolder);
+                if (item.Key == "tshark")
+                {
+                    status.Text = "Downloading official Wireshark 4.6.11 x64; verifying SHA256 and size (up to five minutes).";
+                    try
+                    {
+                        await WiresharkDownload.DownloadAsync(itemFolder);
+                        outcomes.Add(item.Name + ": downloaded; exact size and SHA256 verified");
+                    }
+                    catch { outcomes.Add(item.Name + ": download or verification failed; use official vendor page"); }
+                    continue;
+                }
+                if (winget is null)
+                {
+                    outcomes.Add(item.Name + ": official WinGet source unavailable; use official vendor page");
+                    continue;
+                }
                 var info = new ProcessStartInfo(winget) {
                     UseShellExecute = true, WorkingDirectory = itemFolder,
                     WindowStyle = ProcessWindowStyle.Normal
