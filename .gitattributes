@@ -1,0 +1,4 @@
+# Canonical bytes for the checked, deterministic local HSL npm archive.
+frontend/vendor/netfusion-local-hsl/* text eol=lf
+frontend/vendor/build-local-hsl.py text eol=lf
+frontend/vendor/netfusion-local-hsl.tgz -text

@@ -18,7 +18,15 @@ def make_archive():
     plain = io.BytesIO()
     with tarfile.open(fileobj=plain, mode="w", format=tarfile.USTAR_FORMAT) as archive:
         for name in names:
-            data = (source / name).read_bytes()
+            # Git for Windows may apply CRLF checkout conversion (also when
+            # creating a source archive). These four known UTF-8 text files
+            # have canonical LF bytes; normalize only platform line endings.
+            # Any other byte change must still fail the exact archive check.
+            raw = (source / name).read_bytes()
+            data = raw.replace(b"\r\n", b"\n")
+            data.decode("utf-8", errors="strict")
+            if b"\r" in data:
+                raise SystemExit("Unexpected lone carriage return in vendor source.")
             info = tarfile.TarInfo("package/" + name)
             info.size = len(data)
             info.mode = 0o644

@@ -4,6 +4,9 @@ import hashlib
 import zipfile
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -75,4 +78,22 @@ class LockedClosure(unittest.TestCase):
         except (OSError,NotImplementedError): self.skipTest("symlink unavailable")
         with self.assertRaises(ValueError):
             deploy["_copy_closure"](self.front,Path(self.tmp.name)/"migration",["prisma"])
+class VendorArchive(unittest.TestCase):
+    def test_locked_vendor_verifies_windows_checkout_line_endings(self):
+        original = Path(__file__).resolve().parents[2]/"frontend"
+        with tempfile.TemporaryDirectory() as td:
+            front = Path(td)/"frontend"; front.mkdir()
+            shutil.copy2(original/"package-lock.json",front/"package-lock.json")
+            shutil.copytree(original/"vendor",front/"vendor")
+            for source in (front/"vendor/netfusion-local-hsl").iterdir():
+                data=source.read_bytes().replace(b"\r\n", b"\n")
+                source.write_bytes(data.replace(b"\n", b"\r\n"))
+            script=front/"vendor/build-local-hsl.py"
+            good=subprocess.run([sys.executable,str(script)],capture_output=True)
+            self.assertEqual(good.returncode,0,good.stderr.decode(errors="replace"))
+            source=front/"vendor/netfusion-local-hsl/index.js"
+            source.write_bytes(source.read_bytes()+b"// modified content\r\n")
+            bad=subprocess.run([sys.executable,str(script)],capture_output=True)
+            self.assertNotEqual(bad.returncode,0)
+
 if __name__=="__main__": unittest.main(verbosity=2)
