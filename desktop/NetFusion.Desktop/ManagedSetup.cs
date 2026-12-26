@@ -438,6 +438,31 @@ internal static class ManagedSetup
         finally { Directory.Delete(parent, true); }
     }
 
+#if DESKTOP_SMOKE
+    // Test-only entry point in the separately compiled CI executable; the
+    // shipping desktop does not expose a runtime download/extraction override.
+    internal static async Task<bool> PostgresProfileVendorSmokeAsync(string root)
+    {
+        root = Path.GetFullPath(root);
+        if (Directory.Exists(root) || File.Exists(root))
+            throw new InvalidOperationException("Choose a fresh disposable test folder.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        var token = timeout.Token;
+        PrivateDirectory(root);
+        Package p = Packages.Single(x => x.Profile == PostgresProfile);
+        string archive = Path.Combine(root, p.Key + ".zip");
+        string target = Path.Combine(root, RuntimeDirectoryName(p));
+        var progress = new QuietProgress();
+        await Download(archive, p, progress, token);
+        await PrepareVerifiedTreeAsync(archive, p, target, progress, token);
+        // Test the complete vendor package—not just a synthetic ZIP—and verify
+        // the same prepared extracted runtime tree again before running SQL.
+        if (!PrivateTreeMatches(target, p, token)) return false;
+        await VerifyArchive(archive, p, token);
+        return !Directory.GetDirectories(root, "*.rejected-*").Any();
+    }
+#endif
+
     internal static bool SelfTest()
     {
         try
