@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {useCallback,useEffect,useState,type FormEvent,type ReactNode} from "react";
+import {cloneElement,useCallback,useEffect,useId,useState,type FormEvent,type ReactElement} from "react";
 
 type Mode="dashboard"|"playbooks"|"rules"|"automation"|"executions";
 type Approval={actor:string,at:string,revision:number,digest:string};
@@ -19,7 +19,12 @@ type Overview={playbooks:number,approved_playbooks:number,rules:number,automatio
 const titles:Record<Mode,string>={dashboard:"Workflow Center",playbooks:"Playbooks",rules:"Rules",automation:"Automation",executions:"Execution Monitor"};
 const kinds=[["all_findings","All observations"],["new_service","Newly observed TCP responder"],["new_dns_resolution","New observed DNS answer"],["dns_failure","DNS response error"],["unanswered_syn","Unanswered SYN"]];
 const InputStyle="w-full rounded border border-border bg-surface px-3 py-2 text-sm";
-function Field({label,children}:{label:string,children:ReactNode}){return <label className="text-sm block space-y-1"><span className="font-medium">{label}</span>{children}</label>;}
+function Field({label,children}:{label:string,children:ReactElement<{id?:string}>}) {
+  // Explicitly associate only the label text with the input. A wrapping label
+  // around a select can include every dynamic option in its accessible name.
+  const id=useId();
+  return <div className="text-sm block space-y-1"><label htmlFor={id} className="font-medium block">{label}</label>{cloneElement(children,{id})}</div>;
+}
 function Digest({children}:{children:string}){return <code className="break-all text-xs">{children}</code>;}
 function AuditList({events}:{events:Audit[]}){
   return <ul className="space-y-2">{events.length===0?<li className="text-muted text-sm">No audit events yet.</li>:events.map(event=><li key={event.seq} className="nf-inline-strip p-3 text-sm">
