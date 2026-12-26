@@ -134,7 +134,10 @@ prisma(BACK, ["db","push","--schema","schema.sqlite.backup.prisma","--skip-gener
 run([node,"dist/pilot-provision.js"],BACK,be)
 if managed:
     standalone, migration = frontend_deployment["check_layout"](frontend_deployment["prepared_layout"](ROOT))
-    prisma(migration, ["migrate","deploy", "--schema", str(FRONT/"prisma/schema.prisma")], fe)
+    # Prisma uses jiti for configuration discovery. Its default filesystem cache
+    # can create node_modules/.cache inside the immutable prepared closure.
+    # Disable that cache (not receipt verification) for managed migration only.
+    prisma(migration, ["migrate","deploy", "--schema", str(FRONT/"prisma/schema.prisma")], {**fe, "JITI_FS_CACHE":"false"})
     run([node,standalone/"bootstrap.cjs"],standalone,fe)
 else:
     prisma(FRONT, ["migrate","deploy"],fe)
