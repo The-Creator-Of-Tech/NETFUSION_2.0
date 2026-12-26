@@ -1,6 +1,6 @@
 """Bounded, deterministic capture comparison. Never opens network connections.
 
-Classic PCAP and PCAPNG Ethernet packet records are validated before dpkt
+Classic PCAP and PCAPNG Ethernet and Npcap DLT_NULL packet records are validated before dpkt
 decodes observed IPv4/IPv6, complete TCP handshakes and paired UDP DNS results.
 All observations cite the absolute capture frame numbers; no inference of
 vulnerabilities, attacker intent, compromise or service absence is made.
@@ -15,6 +15,9 @@ import struct
 import dpkt
 
 VERSION = "netfusion-offline-evidence-v2"
+NULL_VERSION = "netfusion-offline-evidence-v3"
+LINK_NULL, LINK_ETHERNET = 0, 1
+SUPPORTED_LINK_TYPES = {LINK_NULL, LINK_ETHERNET}
 MAX_FRAMES = 100_000
 MAX_OBSERVATIONS = 5_000
 MAX_FINDINGS = 2_000
@@ -31,7 +34,7 @@ def _exact(f, count: int) -> bytes:
     return value
 
 def frames(path: Path):
-    """Yield frame number, bytes, original length, section/interface, timestamp ns."""
+    """Yield original frame, length, section/interface, timestamp, link type and file byte order."""
     with path.open("rb") as stream:
         magic = _exact(stream,4)
         if magic == b"\x0a\x0d\x0d\x0a":
@@ -42,8 +45,9 @@ def frames(path: Path):
             if not endian:
                 raise EvidenceError("Unsupported capture format")
             major,minor,_,_,snaplen,network=struct.unpack(endian+"HHIIII",_exact(stream,20))
-            if (major,minor)!=(2,4) or snaplen==0 or (network & 0xffff)!=1:
-                raise EvidenceError("Only classic PCAP v2.4 Ethernet captures are supported")
+            linktype=network & 0xffff
+            if (major,minor)!=(2,4) or snaplen==0 or linktype not in SUPPORTED_LINK_TYPES or (linktype==LINK_NULL and network>>16):
+                raise EvidenceError("Only classic PCAP v2.4 Ethernet or Npcap DLT_NULL captures are supported")
             number=0
             while header := stream.read(16):
                 if len(header)!=16: raise EvidenceError("Truncated capture packet header")
@@ -55,7 +59,7 @@ def frames(path: Path):
                 data=_exact(stream,captured)
                 number+=1
                 if number>MAX_FRAMES: raise EvidenceError("Capture has too many frames for this comparison")
-                yield number,data,original,(0,0),sec*10**9+frac*(10**9//resolution)
+                yield number,data,original,(0,0),sec*10**9+frac*(10**9//resolution),linktype,endian
 
 def _pcapng(stream, first_magic):
     block_type_bytes=first_magic
@@ -92,7 +96,7 @@ def _pcapng(stream, first_magic):
         if block_type==1:
             if len(payload)<8: raise EvidenceError("Truncated interface description")
             linktype,_,snaplen=struct.unpack_from(endian+"HHI",payload)
-            if linktype!=1: raise EvidenceError("Only Ethernet PCAPNG interfaces are supported")
+            if linktype not in SUPPORTED_LINK_TYPES: raise EvidenceError("Only Ethernet or Npcap DLT_NULL PCAPNG interfaces are supported")
             # if_tsresol (9), if_tsoffset (14) are PCAPNG IDB options.
             resolution=10**6
             offset=0
@@ -110,14 +114,14 @@ def _pcapng(stream, first_magic):
                 elif code==14:
                     if optlen!=8: raise EvidenceError("Invalid timestamp offset")
                     offset=struct.unpack(endian+"q",value)[0]
-            interfaces.append((snaplen,resolution,offset))
+            interfaces.append((snaplen,resolution,offset,linktype))
         elif block_type==6:
             if len(payload)<20: raise EvidenceError("Truncated enhanced packet")
             interface,hi,lo,captured,original=struct.unpack_from(endian+"IIIII",payload)
             if interface>=len(interfaces) or captured>original or (interfaces[interface][0] and captured>interfaces[interface][0]) or (captured+3)//4*4>len(payload)-20:
                 raise EvidenceError("Invalid enhanced packet length/interface")
             captured_data=payload[20:20+captured]
-            _,resolution,offset=interfaces[interface]
+            _,resolution,offset,_=interfaces[interface]
             timestamp=((hi<<32)|lo)*10**9//resolution+offset*10**9
         elif block_type==3:
             if len(payload)<4 or not interfaces: raise EvidenceError("Invalid simple packet")
@@ -131,7 +135,7 @@ def _pcapng(stream, first_magic):
         if captured_data is not None:
             number+=1
             if number>MAX_FRAMES: raise EvidenceError("Capture has too many frames for this comparison")
-            yield number,captured_data,original,(section,interface),timestamp
+            yield number,captured_data,original,(section,interface),timestamp,interfaces[interface][3],endian
         block_type_bytes=stream.read(4)
 
 def sha256_file(path: Path) -> str:
@@ -144,14 +148,55 @@ def _addr(raw): return str(ipaddress.ip_address(raw))
 def _endpoint(src,sport,dst,dport): return src,int(sport),dst,int(dport)
 def _reverse(key): return key[2],key[3],key[0],key[1],key[4]
 def _scope_dict(scope):
-    return {"section":scope[0],"interface":scope[1],"vlan_ids":list(scope[2])}
+    result={"section":scope[0],"interface":scope[1],"vlan_ids":list(scope[2])}
+    if scope[3] != LINK_ETHERNET: result["link_type"]=scope[3]
+    return result
 def _service(key): return {"client_ip":key[0],"client_port":key[1],"server_ip":key[2],"server_port":key[3],"protocol":"TCP","capture_scope":_scope_dict(key[4])}
 def _row_scope(row):
     scope=row["capture_scope"]
-    return scope["section"],scope["interface"],tuple(scope["vlan_ids"])
+    return scope["section"],scope["interface"],tuple(scope["vlan_ids"]),scope.get("link_type",LINK_ETHERNET)
 def _within(start,end,window):
     return start is not None and end is not None and 0<=end-start<=window
 def _service_key(row): return row["server_ip"],row["server_port"],row["protocol"],_row_scope(row)
+
+def _validate_null_transport(transport):
+    if isinstance(transport,dpkt.tcp.TCP):
+        if transport.off<5 or transport.off*4>len(transport):
+            raise ValueError("Invalid DLT_NULL TCP header length")
+    elif isinstance(transport,dpkt.udp.UDP):
+        if transport.ulen<8 or transport.ulen>len(transport):
+            raise ValueError("Invalid DLT_NULL UDP length")
+
+def _null_packet(buf, endian):
+    """Decode only Npcap's documented 4-byte host-order AF header (2/24).
+    The original frame bytes and absolute frame numbers remain unchanged.
+    https://npcap.com/guide/npcap-devguide.html
+    """
+    if len(buf)<5:
+        raise ValueError("Truncated DLT_NULL header")
+    family=struct.unpack_from(endian+"I",buf)[0]
+    ip=buf[4:]
+    if family==2:
+        if len(ip)<20 or ip[0]>>4!=4:
+            raise ValueError("DLT_NULL IPv4 family/header mismatch")
+        ihl=(ip[0]&15)*4
+        total=struct.unpack_from("!H",ip,2)[0]
+        if ihl<20 or total<ihl or total>len(ip):
+            raise ValueError("Invalid DLT_NULL IPv4 length")
+        packet=dpkt.ip.IP(ip[:total])
+        if not (packet.mf or packet.offset): _validate_null_transport(packet.data)
+        return packet
+    if family==24:
+        if len(ip)<40 or ip[0]>>4!=6:
+            raise ValueError("DLT_NULL IPv6 family/header mismatch")
+        total=40+struct.unpack_from("!H",ip,4)[0]
+        if total>len(ip):
+            raise ValueError("Invalid DLT_NULL IPv6 length")
+        if total==40 and len(ip)>40: return None  # IPv6 jumbograms are not reviewed.
+        packet=dpkt.ip6.IP6(ip[:total])
+        if 44 not in getattr(packet,"extension_hdrs",{}): _validate_null_transport(packet.data)
+        return packet
+    return None  # Unreviewed address family: unsupported, never guessed.
 
 def analyze(path: Path, filename: str):
     # Keep only metadata, not packet payloads.
@@ -167,9 +212,9 @@ def analyze(path: Path, filename: str):
     scopes_seen=set()
     coverage["frames_without_timestamp"]=0
     coverage["unmatched_dns_responses"]=0
-    for frame_no,buf,original,interface,timestamp in frames(path):
+    for frame_no,buf,original,interface,timestamp,linktype,endian in frames(path):
         count=frame_no
-        scopes_seen.add(interface)
+        scopes_seen.add((*interface,linktype))
         if timestamp is None:
             coverage["frames_without_timestamp"]+=1
         else:
@@ -179,8 +224,15 @@ def analyze(path: Path, filename: str):
             coverage["truncated"]+=1
             continue
         try:
-            eth=dpkt.ethernet.Ethernet(buf)
-            packet=eth.data
+            if linktype==LINK_NULL:
+                packet=_null_packet(buf,endian)
+                if packet is None:
+                    coverage["unsupported"]+=1;continue
+                vlan_ids=()
+            else:
+                eth=dpkt.ethernet.Ethernet(buf)
+                packet=eth.data
+                vlan_ids=tuple(tag.id for tag in getattr(eth,"vlan_tags",[]))
             if isinstance(packet,dpkt.ip.IP):
                 if packet.mf or packet.offset:
                     coverage["fragments"]+=1;continue
@@ -194,7 +246,7 @@ def analyze(path: Path, filename: str):
             transport=packet.data
             if not isinstance(transport,(dpkt.tcp.TCP,dpkt.udp.UDP)):
                 coverage["unsupported"]+=1;continue
-            scope=(*interface,tuple(tag.id for tag in getattr(eth,"vlan_tags",[])))
+            scope=(*interface,vlan_ids,linktype)
             key=(*_endpoint(src,transport.sport,dst,transport.dport),scope)
             flow=(src,dst,"TCP" if isinstance(transport,dpkt.tcp.TCP) else "UDP",scope)
             flows[flow]+=1
@@ -274,7 +326,7 @@ def analyze(path: Path, filename: str):
     partial_handshakes=sum(1 for val in states.values() if val["server_seq"] is not None)
     coverage["partial_tcp_handshakes"]=partial_handshakes
     coverage["dns_queries_without_observed_response"]=len(dns_requests)
-    return {"artifact":{"sha256":sha256_file(path),"filename":filename,"packet_count":count,"coverage":coverage,"time_range_ns":{"earliest":str(time_start) if time_start is not None else None,"latest":str(time_end) if time_end is not None else None},"interfaces":[{"section":i[0],"interface":i[1]} for i in sorted(scopes_seen)]},
+    return {"artifact":{"sha256":sha256_file(path),"filename":filename,"packet_count":count,"coverage":coverage,"time_range_ns":{"earliest":str(time_start) if time_start is not None else None,"latest":str(time_end) if time_end is not None else None},"interfaces":[{"section":i[0],"interface":i[1],**({"link_type":i[2]} if i[2]!=LINK_ETHERNET else {})} for i in sorted(scopes_seen)]},
             "observations":{"services":list(services.values()),"dns":dns_results,"pending_syn":pending,
                             "flows":[{"source_ip":src,"destination_ip":dst,"protocol":proto,"capture_scope":_scope_dict(scope),"packets":n,"frame_numbers":list(dict.fromkeys(flow_frames[(src,dst,proto,scope)]))}
                                      for (src,dst,proto,scope),n in flows.most_common(100)]}}
@@ -292,7 +344,9 @@ LIMITATIONS=[
 def compare_results(baseline,current):
     ba,cu=baseline["artifact"],current["artifact"]
     bo,co=baseline["observations"],current["observations"]
-    comparison_id=hashlib.sha256(f"{VERSION}:{ba['sha256']}:{cu['sha256']}".encode()).hexdigest()
+    has_null=any(i.get("link_type",LINK_ETHERNET)==LINK_NULL for artifact in (ba,cu) for i in artifact["interfaces"])
+    engine_version=NULL_VERSION if has_null else VERSION
+    comparison_id=hashlib.sha256(f"{engine_version}:{ba['sha256']}:{cu['sha256']}".encode()).hexdigest()
     findings=[]
     def emit(kind,title,severity,explanation,row):
         payload=json.dumps([comparison_id,kind,row],sort_keys=True,separators=(",",":"))
@@ -318,6 +372,10 @@ def compare_results(baseline,current):
     for row in co["pending_syn"]:
         emit("unanswered_syn",f"No matching SYN/ACK observed: {row['server_ip']}:{row['server_port']}","info","SYN observed without a matching responder in supplied window; this is not a confirmed service.",row)
     if len(findings)>MAX_FINDINGS: raise EvidenceError("Too many comparison findings; use a narrower capture")
-    return {"comparison_id":comparison_id,"source":"offline-pcap","engine_version":VERSION,
+    limitations=LIMITATIONS if not has_null else [
+        line.replace("Only Ethernet IPv4/IPv6", "Only Ethernet or Npcap DLT_NULL IPv4/IPv6")
+            .replace("interface, VLAN and transport", "interface, link type, VLAN and transport") for line in LIMITATIONS
+    ]+["Npcap DLT_NULL frames use the recorded file byte order and reviewed address families 2 (IPv4) and 24 (IPv6); link type does not establish physical capture identity."]
+    return {"comparison_id":comparison_id,"source":"offline-pcap","engine_version":engine_version,
             "baseline":ba,"current":cu,"findings":findings,
-            "observations":{"baseline":bo,"current":co},"limitations":LIMITATIONS,"compromised":"unknown"}
+            "observations":{"baseline":bo,"current":co},"limitations":limitations,"compromised":"unknown"}
