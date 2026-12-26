@@ -1,7 +1,7 @@
 export type CollectorIntegrity={scheme:"HMAC-SHA256-v1";signature:string};
 export type ReviewStatus = "unreviewed" | "benign" | "needs_investigation";
 export type EvidenceRef = { artifact_sha256: string; frame_numbers: number[]; source: "baseline" | "current" };
-export type Artifact = { sha256: string; packet_count: number; filename: string; coverage: Record<string, unknown>;time_range_ns?:{earliest:string|null;latest:string|null};interfaces?:{section:number;interface:number}[] };
+export type Artifact = { sha256: string; packet_count: number; filename: string; coverage: Record<string, unknown>;time_range_ns?:{earliest:string|null;latest:string|null};interfaces?:{section:number;interface:number;link_type?:0|1}[] };
 export type ObservationKind = "new_service" | "new_dns_resolution" | "dns_failure" | "unanswered_syn";
 export type Observation = { id: string; kind: ObservationKind; title: string; severity: "info" | "review"; status: "observed"; explanation: string; evidence: EvidenceRef[]; details: Record<string, unknown> };
 export type ObservationSet = { services: Record<string, unknown>[]; dns: Record<string, unknown>[]; pending_syn: Record<string, unknown>[]; flows?: Record<string, unknown>[] };
@@ -18,9 +18,10 @@ const sha=(x:unknown):x is string=>typeof x==="string"&&/^[a-f0-9]{64}$/i.test(x
 const date=(x:unknown):x is string=>typeof x==="string"&&Number.isFinite(Date.parse(x));
 const integer=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;
 const string=(x:unknown):x is string=>typeof x==="string";
+const signedEngine=(x:unknown)=>x==="netfusion-offline-evidence-v2"||x==="netfusion-offline-evidence-v3";
 function integrity(x:unknown):x is CollectorIntegrity{return record(x)&&x.scheme==="HMAC-SHA256-v1"&&sha(x.signature);}
 function timestamp(x:unknown){return x===null||typeof x==="string"&&/^-?\d{1,24}$/.test(x);}
-function artifact(x:unknown):x is Artifact{return record(x)&&sha(x.sha256)&&integer(x.packet_count)&&string(x.filename)&&record(x.coverage)&&(x.time_range_ns===undefined||record(x.time_range_ns)&&timestamp(x.time_range_ns.earliest)&&timestamp(x.time_range_ns.latest))&&(x.interfaces===undefined||Array.isArray(x.interfaces)&&x.interfaces.every(i=>record(i)&&integer(i.section)&&integer(i.interface)));}
+function artifact(x:unknown):x is Artifact{return record(x)&&sha(x.sha256)&&integer(x.packet_count)&&string(x.filename)&&record(x.coverage)&&(x.time_range_ns===undefined||record(x.time_range_ns)&&timestamp(x.time_range_ns.earliest)&&timestamp(x.time_range_ns.latest))&&(x.interfaces===undefined||Array.isArray(x.interfaces)&&x.interfaces.every(i=>record(i)&&integer(i.section)&&integer(i.interface)&&(i.link_type===undefined||i.link_type===0||i.link_type===1)));}
 /** Exact nanoseconds remain in the evidence source. This presents a UTC timestamp at millisecond precision plus raw epoch ns. */
 export function timestampLabel(value:string|null|undefined):string{
  if(value===null||value===undefined)return "Not recorded";
@@ -30,7 +31,7 @@ function observationSet(x:unknown):x is ObservationSet{return record(x)&&["servi
 export function parseComparison(value:unknown):Comparison {
  if(!record(value)||!validEvidenceID(value.comparison_id)||!date(value.created_at)||value.source!=="offline-pcap"||!artifact(value.baseline)||!artifact(value.current)||value.compromised!=="unknown"||!Array.isArray(value.findings)||!Array.isArray(value.limitations)||!value.limitations.every(string)||!record(value.observations)||!observationSet(value.observations.baseline)||!observationSet(value.observations.current)) throw new Error("Invalid or unsupported evidence response. Nothing was inferred.");
  if(value.integrity!==undefined&&!integrity(value.integrity))throw new Error("Invalid collector integrity metadata.");
- if(value.engine_version==="netfusion-offline-evidence-v2"&&(!integrity(value.integrity)||!string(value.created_by)||!value.baseline.time_range_ns||!value.current.time_range_ns))throw new Error("Signed collector provenance is missing from this v2 comparison.");
+ if(signedEngine(value.engine_version)&&(!integrity(value.integrity)||!string(value.created_by)||!value.baseline.time_range_ns||!value.current.time_range_ns))throw new Error("Signed collector provenance is missing from this comparison.");
  const baseline=value.baseline,current=value.current;
  const seen=new Set<string>();
  for(const finding of value.findings){
@@ -55,7 +56,7 @@ export function parseDispositions(value:unknown,comparison:Comparison):Dispositi
  if(!Array.isArray(list))throw new Error("Invalid analyst review response.");
  const ids=new Set(comparison.findings.map(x=>x.id));
  if(!list.every(x=>record(x)&&validEvidenceID(x.finding_id)&&ids.has(x.finding_id)&&STATES.has(x.status as ReviewStatus)&&string(x.note)&&date(x.updated_at)&&string(x.actor)&&(x.integrity===undefined||integrity(x.integrity))&&(x.previous_signature===undefined||x.previous_signature===""||sha(x.previous_signature))))throw new Error("Invalid or out-of-scope analyst review.");
- if(comparison.engine_version==="netfusion-offline-evidence-v2"&&list.some(x=>!integrity(x.integrity)||x.previous_signature===undefined))throw new Error("Signed collector review provenance is missing.");
+ if(signedEngine(comparison.engine_version)&&list.some(x=>!integrity(x.integrity)||x.previous_signature===undefined))throw new Error("Signed collector review provenance is missing.");
  const latest=new Map<string,Disposition>();
  for(const x of list as Disposition[])if(!latest.has(x.finding_id)||Date.parse(x.updated_at)>=Date.parse(latest.get(x.finding_id)!.updated_at))latest.set(x.finding_id,x);
  return [...latest.values()];

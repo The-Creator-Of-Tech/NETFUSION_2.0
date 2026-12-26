@@ -89,6 +89,18 @@ describe("production honesty and access boundaries",()=>{
   expect(()=>parseComparison({...comparison,integrity:undefined})).toThrow("provenance");
   expect(()=>parseComparison({...comparison,current:{...artifact,time_range_ns:undefined}})).toThrow("provenance");
  });
+ it("v3 Npcap evidence retains mandatory signed comparison and review provenance",()=>{
+  const loopback={...artifact,interfaces:[{section:0,interface:0,link_type:0}]};
+  const v3={...comparison,engine_version:"netfusion-offline-evidence-v3",baseline:loopback,current:loopback};
+  const parsed=parseComparison(v3);
+  expect(parsed.current.interfaces?.[0].link_type).toBe(0);
+  expect(()=>parseComparison({...v3,integrity:undefined})).toThrow("provenance");
+  expect(()=>parseComparison({...v3,current:{...loopback,time_range_ns:undefined}})).toThrow("provenance");
+  expect(()=>parseComparison({...v3,current:{...loopback,interfaces:[{section:0,interface:0,link_type:99}]}})).toThrow();
+  const review={finding_id:"f1",status:"benign",note:"Reviewed synthetic capture",updated_at:"2026-12-25T00:00:01Z",actor:"analyst",integrity,previous_signature:""};
+  expect(()=>parseDispositions({dispositions:[{...review,integrity:undefined}]},parsed)).toThrow("provenance");
+  expect(parseDispositions({dispositions:[review]},parsed)).toHaveLength(1);
+ });
  it("v2 export includes collector provenance, timestamps and reviewer signature, not independent claim",()=>{
   const parsed=parseComparison(comparison),review={finding_id:"f1",status:"benign",note:"Reviewed",updated_at:"2026-12-25T00:00:01Z",actor:"analyst",integrity,previous_signature:""};
   expect(()=>parseDispositions({dispositions:[{...review,integrity:undefined}]},parsed)).toThrow("provenance");

@@ -235,3 +235,114 @@ def test_non_object_metadata_returns_integrity_conflict_on_all_paths(api,fixture
     finally:
         path.write_bytes(original)
     assert c.get("/evidence/compare/"+cid,headers=h).json()==result
+
+
+def _null_frame(ethernet, endian="<"):
+    # Unit-only fixture, not a rewriting path in production.
+    return struct.pack(endian+"I",2)+ethernet[14:]
+
+
+def _classic_link_frames(packets, linktype, endian="<"):
+    raw=struct.pack(endian+"IHHIIII",0xa1b2c3d4,2,4,0,0,65535,linktype)
+    for i,packet in enumerate(packets):
+        raw+=struct.pack(endian+"IIII",1700000000+i,0,len(packet),len(packet))+packet
+    return raw
+
+
+def _link_pcapng(packets, interfaces, links, endian="<"):
+    def block(kind,payload):
+        pad=b"\0"*((-len(payload))%4);size=12+len(payload)+len(pad)
+        return struct.pack(endian+"II",kind,size)+payload+pad+struct.pack(endian+"I",size)
+    raw=block(0x0a0d0d0a,struct.pack(endian+"IHHq",0x1a2b3c4d,1,0,-1))
+    for link in links: raw+=block(1,struct.pack(endian+"HHI",link,0,65535))
+    for i,(packet,interface) in enumerate(zip(packets,interfaces)):
+        tick=(i+1)*1000000
+        raw+=block(6,struct.pack(endian+"IIIII",interface,tick>>32,tick&0xffffffff,len(packet),len(packet))+packet)
+    return raw
+
+
+@pytest.mark.parametrize("endian",["<",">"])
+@pytest.mark.parametrize("container",["pcap","pcapng"])
+def test_npcap_null_ipv4_metadata_and_raw_hash(tmp_path, endian, container):
+    from tests.golden_pcap import frames
+    packets=[_null_frame(x,endian) for x in frames()]
+    raw=_classic_link_frames(packets,0,endian) if container=="pcap" else _link_pcapng(packets,[0]*len(packets),[0],endian)
+    path=tmp_path/("loopback."+container)
+    path.write_bytes(raw)
+    parsed=analyze(path,path.name)
+    assert parsed["artifact"]["sha256"]==hashlib.sha256(raw).hexdigest()
+    assert parsed["artifact"]["packet_count"]==5
+    assert parsed["artifact"]["interfaces"]==[{"section":0,"interface":0,"link_type":0}]
+    assert parsed["observations"]["services"][0]["frame_numbers"]==[1,2,3]
+    assert parsed["observations"]["services"][0]["capture_scope"]=={"section":0,"interface":0,"vlan_ids":[],"link_type":0}
+    assert parsed["observations"]["dns"][0]["frame_numbers"]==[4,5]
+    assert compare_results(parsed,parsed)["engine_version"]=="netfusion-offline-evidence-v3"
+
+
+def test_null_scope_does_not_merge_ethernet_and_null(tmp_path):
+    from tests.golden_pcap import frames
+    ep=frames()[:3]
+    path=tmp_path/"mixed.pcapng"
+    path.write_bytes(_link_pcapng([ep[0],_null_frame(ep[1]),ep[2]],[0,1,0],[1,0]))
+    assert analyze(path,path.name)["observations"]["services"]==[]
+    eth=tmp_path/"ethernet.pcap";null=tmp_path/"loopback.pcap"
+    eth.write_bytes(_classic_link_frames(ep,1));null.write_bytes(_classic_link_frames([_null_frame(x) for x in ep],0))
+    before=analyze(eth,eth.name);after=analyze(null,null.name)
+    comparison=compare_results(before,after)
+    assert comparison["engine_version"]=="netfusion-offline-evidence-v3"
+    assert [x["kind"] for x in comparison["findings"]]==["new_service"]
+    assert comparison["findings"][0]["details"]["capture_scope"]["link_type"]==0
+    v2=compare_results(before,before)
+    sha=before["artifact"]["sha256"]
+    assert v2["engine_version"]=="netfusion-offline-evidence-v2"
+    assert v2["comparison_id"]==hashlib.sha256(f"netfusion-offline-evidence-v2:{sha}:{sha}".encode()).hexdigest()
+    assert v2["findings"]==[]
+
+
+def test_null_unknown_family_mismatch_and_invalid_linktype(tmp_path):
+    from tests.golden_pcap import frames
+    pkt=frames()[0][14:]
+    path=tmp_path/"invalid.pcap"
+    path.write_bytes(_classic_link_frames([struct.pack("<I",99)+pkt,struct.pack("<I",24)+pkt,b"\x02\x00"],0))
+    result=analyze(path,path.name)
+    assert result["artifact"]["coverage"]["unsupported"]==1
+    assert result["artifact"]["coverage"]["malformed"]==2
+    assert not result["observations"]["services"] and not result["observations"]["pending_syn"]
+    for link in (108,147,1<<16):
+        path.write_bytes(_classic_link_frames([pkt],link))
+        with pytest.raises(EvidenceError):analyze(path,path.name)
+
+
+def test_npcap_null_ipv6_family_24(tmp_path):
+    import dpkt, socket
+    af=struct.pack("<I",24)
+    ip6=socket.inet_pton(socket.AF_INET6,"::1")
+    def pkt(src,dst,seq,ack,flags):
+        transport=dpkt.tcp.TCP(sport=src,dport=dst,seq=seq,ack=ack,flags=flags,off=5)
+        packet=dpkt.ip6.IP6(src=ip6,dst=ip6,nxt=6,hlim=64,plen=len(transport),data=transport)
+        return af+bytes(packet)
+    packets=[pkt(50123,12345,10,0,dpkt.tcp.TH_SYN),pkt(12345,50123,20,11,dpkt.tcp.TH_SYN|dpkt.tcp.TH_ACK),pkt(50123,12345,11,21,dpkt.tcp.TH_ACK)]
+    path=tmp_path/"v6.pcap";path.write_bytes(_classic_link_frames(packets,0))
+    result=analyze(path,path.name)
+    assert result["artifact"]["coverage"]["decoded_ip"]==3
+    assert result["observations"]["services"][0]["server_ip"]=="::1"
+    assert result["observations"]["services"][0]["frame_numbers"]==[1,2,3]
+
+
+def test_null_api_upload_idempotence_and_review(api,tmp_path):
+    from tests.golden_pcap import frames
+    c,h,data=api
+    out=tmp_path/"null-fixture";out.mkdir()
+    pkts=[_null_frame(x) for x in frames()]
+    one=_classic_link_frames(pkts[:3],0);two=_classic_link_frames(pkts,0)
+    (out/"baseline.pcap").write_bytes(one);(out/"current.pcap").write_bytes(two)
+    result=_upload(c,h,out)
+    assert result.status_code==200
+    body=result.json();assert body["engine_version"]=="netfusion-offline-evidence-v3"
+    assert body["integrity"]["scheme"]=="HMAC-SHA256-v1"
+    assert body["current"]["sha256"]==hashlib.sha256(two).hexdigest()
+    assert _upload(c,h,out).json()==body
+    cid=body["comparison_id"];fid=body["findings"][0]["id"]
+    assert c.put(f"/evidence/compare/{cid}/dispositions/{fid}",headers=h,json={"status":"needs_investigation","note":"Review Npcap fixture"}).status_code==200
+    assert c.get(f"/evidence/compare/{cid}/dispositions",headers=h).json()["dispositions"][0]["status"]=="needs_investigation"
+    assert c.get(f"/evidence/compare/{cid}",headers=h).json()==body

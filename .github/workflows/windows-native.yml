@@ -1,0 +1,59 @@
+name: NetFusion 2.0 Windows Native Integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+jobs:
+  windows-service-offline:
+    # Separate, existing CLI service entrypoint, no desktop wrapper and no Npcap
+    # validation claim. Hosted runners do not provide a licensed Npcap driver.
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install signed pinned Wireshark for offline PCAP decoding
+        shell: pwsh
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Existing standalone Windows CLI offline services, authenticated evidence tests (not desktop or capture)
+        shell: pwsh
+        run: ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline
+  windows-native:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.405"
+      - name: Install signed pinned Wireshark for offline PCAP decoding
+        shell: pwsh
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Require existing licensed Npcap and prove isolated loopback capture
+        shell: pwsh
+        run: python ./desktop/tests/windows-npcap-loopback.py --authorized-disposable-host
+      - name: Fresh Windows native desktop lifecycle, real authenticated evidence replay
+        shell: pwsh
+        run: ./desktop/tests/windows-native-stack.ps1

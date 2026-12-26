@@ -1,4 +1,4 @@
-# Evidence trust boundary (offline engine v2)
+# Evidence trust boundary (offline engines v2 and v3)
 
 Signed manifests cover entire canonical comparison metadata, source hashes,
 engine version, creator, time, and findings, and bind to configured project
@@ -26,13 +26,21 @@ are needed for rollback resistance and forensic custody.
 Unsigned v1 comparisons are not retroactively signed: the list reports a
 count of excluded v1 comparisons, and direct access returns 409. Preserve old
 files and notes independently; re-import the original baseline/current capture
-bytes to obtain new v2 comparison identities. Do not automatically transfer
+bytes to obtain signed v2 Ethernet or v3 Npcap loopback comparison identities. Do not automatically transfer
 unverified dispositions. New revisions remain compatible with prior UI fields
 and add integrity/checkpoint metadata. A crash between review append and
 checkpoint replacement fails closed (restore a coordinated verified snapshot;
 do not automatically repair an unverified log).
 
-PCAPNG matching now uses capture-local section/interface and VLAN identity.
+Classic PCAP and PCAPNG support Ethernet and the reviewed Npcap DLT_NULL
+format. Windows Npcap loopback uses a four-byte host-order address family:
+2 for IPv4 and 24 for IPv6 ([Npcap developer guide](https://npcap.com/guide/npcap-devguide.html)).
+The original file is never rewritten; SHA-256 and absolute frame numbers refer
+to the exact uploaded capture. Unsupported address families are counted, and
+malformed headers/lengths are not interpreted as observations. Ethernet-only
+results retain their existing v2 identity and signed provenance. Comparisons
+with NULL packet records use v3 and separate link type in observation scope.
+PCAPNG matching uses capture-local section/interface, link type and VLAN identity.
 TCP requires ordered sequence/ACK and timestamps inside 120 seconds; DNS
 requires ordered timestamps inside 30 seconds and reversed transport tuple,
 transaction ID, normalized question name/type/class/opcode. A/AAAA response

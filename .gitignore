@@ -20,3 +20,10 @@
 **/tmp_test_runs/
 **/dist/
 runtime/
+
+# Windows desktop build outputs (never commit executable or installer artifacts)
+desktop/NetFusion.Desktop/bin/
+desktop/NetFusion.Desktop/obj/
+desktop/dist/
+desktop/**/bin/
+desktop/**/obj/
