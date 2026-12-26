@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import uuid
+import zipfile
 
 LAYOUT = "frontend-standalone-v1"
 PRISMA = "node_modules/prisma/build/index.js"
@@ -26,7 +27,7 @@ def _ordinary(path):
     return info
 
 
-def _copy_tree(source, target, *, skip_nested_modules=False):
+def _copy_tree(source, target, *, skip_nested_modules=False, exclude=None, relative=""):
     info = _ordinary(source)
     if stat.S_ISDIR(info.st_mode):
         if target.exists():
@@ -37,9 +38,11 @@ def _copy_tree(source, target, *, skip_nested_modules=False):
         with os.scandir(source) as entries:
             children = sorted(entries, key=lambda item: item.name)
         for item in children:
-            if skip_nested_modules and item.name == "node_modules":
+            childrel = relative + "/" + item.name if relative else item.name
+            if (skip_nested_modules and item.name == "node_modules") or (exclude and exclude(childrel)):
                 continue
-            _copy_tree(Path(item.path), target/item.name, skip_nested_modules=skip_nested_modules)
+            _copy_tree(Path(item.path), target/item.name, skip_nested_modules=skip_nested_modules,
+                       exclude=exclude, relative=childrel)
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists() and not stat.S_ISREG(_ordinary(target).st_mode):
@@ -117,6 +120,67 @@ def _copy_closure(front, target, names):
         _copy_tree(front/relative, target/relative, skip_nested_modules=True)
 
 
+def _omit_image_optimizer(rel):
+    # Only these independent optional packages on the desktop's positively
+    # verified unoptimized-image build. All ordinary static assets retained.
+    path = rel.replace("\\","/")
+    return path == "node_modules/sharp" or (
+        path.startswith("node_modules/@img/sharp-") and path.count("/") == 2)
+
+
+def _verified_unoptimized(standalone):
+    settings = json.loads((standalone/".next/required-server-files.json").read_text(encoding="utf-8"))["config"]
+    return settings.get("images",{}).get("unoptimized") is True
+
+
+def _package_notices(front, deployment):
+    # Preserve original license/copyright/notice files of the redistributed
+    # packages and the exact upstream source locator from npm's lock. Compress
+    # the non-executable notice inventory to one file to avoid hashing thousands
+    # of tiny notices at startup. A missing conventional notice is explicitly
+    # flagged for review rather than claimed to be full legal certification.
+    packages=json.loads((front/"package-lock.json").read_text(encoding="utf-8"))["packages"]
+    records=[]
+    app,migration=deployment/"app",deployment/"migrations"
+    def notice(name):
+        lower=name.lower()
+        return lower.startswith(("license","licence","copying","notice","third-party","third_party"))
+    with zipfile.ZipFile(deployment/"third-party-notices.zip","x",compression=zipfile.ZIP_DEFLATED) as z:
+        for relative, locked in sorted(packages.items()):
+            if not relative or not ((app/relative).is_dir() or (migration/relative).is_dir()):
+                continue
+            original=front/relative
+            meta=original/"package.json"
+            _ordinary(meta)
+            data=json.loads(meta.read_text(encoding="utf-8"))
+            if locked.get("version") != data.get("version"):
+                raise ValueError("Deployment notice package differs from its locked version.")
+            names=[]
+            for current, directories, files in os.walk(original, followlinks=False):
+                directories[:]=[name for name in directories if name != "node_modules"
+                                  and not (Path(current)/name).is_symlink()]
+                for name in files:
+                    # Conventional per-package and nested vendored notice files,
+                    # plus root README for packages with only attribution there.
+                    if not notice(name) and not (Path(current)==original and name.lower().startswith("readme")):
+                        continue
+                    file=Path(current)/name
+                    if not stat.S_ISREG(_ordinary(file).st_mode):
+                        raise ValueError("Notice is not a regular file.")
+                    destination=relative+"/"+file.relative_to(original).as_posix()
+                    z.write(file,destination)
+                    names.append(destination)
+            records.append({"package":data.get("name"),"path":relative,"version":data.get("version"),
+                            "license":data.get("license"),"repository":data.get("repository"),
+                            "homepage":data.get("homepage"),"locked_source":locked.get("resolved"),
+                            "locked_integrity":locked.get("integrity"),"notice_files":names,
+                            "conventional_notice_present":any(notice(Path(n).name) for n in names)})
+        # The resolved source distribution and notice files above preserve
+        # original attributions; do not assert unresolved legal obligations.
+        z.writestr("PACKAGE-NOTICE-INVENTORY.json",json.dumps(records,ensure_ascii=False,indent=2))
+    return records
+
+
 def prepared_layout(root):
     return root/"runtime"/"frontend-prepared"
 
@@ -125,7 +189,7 @@ def check_layout(deployment):
     app = deployment/"app"
     migration = deployment/"migrations"
     expected = [
-        deployment/"layout.txt", app/"server.js", app/"bootstrap.cjs",
+        deployment/"layout.txt", deployment/"third-party-notices.zip", app/"server.js", app/"bootstrap.cjs",
         app/".next"/"BUILD_ID", app/"node_modules"/"bcryptjs"/"package.json",
         app/"node_modules"/"@prisma"/"client"/"package.json", migration/PRISMA,
     ]
@@ -138,6 +202,8 @@ def check_layout(deployment):
         raise ValueError("Generated private configuration in frontend deployment refused.")
     if not (app/".next"/"static").is_dir():
         raise ValueError("Prepared frontend static assets are missing.")
+    if not _verified_unoptimized(app) or (app/"node_modules"/"sharp").exists() or any((app/"node_modules"/"@img").glob("sharp-*")):
+        raise ValueError("Unexpected image optimization dependency in compact desktop deployment.")
     engines = list((app/"node_modules"/".prisma"/"client").glob("*query_engine*"))
     if os.name=="nt":
         if not any("windows" in p.name.lower() and p.name.lower().endswith(".node") for p in engines):
@@ -161,7 +227,10 @@ def prepare(root, node, build_env, *, quarantine_build=True):
         app, migration=stage/"app", stage/"migrations"
         # Next's pinned output tracing yields a production server + closure;
         # the official format requires copying static and public separately.
-        _copy_tree(front/".next"/"standalone",app)
+        traced=front/".next"/"standalone"
+        if not _verified_unoptimized(traced):
+            raise ValueError("Managed production frontend must explicitly disable unused image optimization.")
+        _copy_tree(traced,app,exclude=_omit_image_optimizer)
         _copy_tree(front/".next"/"static",app/".next"/"static")
         if (front/"public").is_dir():
             _copy_tree(front/"public",app/"public")
@@ -177,6 +246,7 @@ def prepare(root, node, build_env, *, quarantine_build=True):
                        cwd=front,env=build_env,stdin=subprocess.DEVNULL,check=True)
         (app/"bootstrap.js").rename(app/"bootstrap.cjs")
         (stage/"layout.txt").write_text(LAYOUT,encoding="ascii")
+        _package_notices(front,stage)
         check_layout(stage)
         if target.exists():
             _ordinary(target)

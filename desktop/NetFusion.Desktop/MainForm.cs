@@ -332,6 +332,8 @@ internal sealed class MainForm : Form
             ShowStatus("After completing the official Npcap installer, click Start to resume. Your other components are ready.");
             return false;
         }
+        if (await ManagedSetup.PreparePrebuiltFrontendAsync(workspace.Text,new Progress<string>(ShowStatus),ct))
+            Environment.SetEnvironmentVariable("NF_PREBUILT_FRONTEND_READY",workspace.Text);
         Environment.SetEnvironmentVariable("NF_MANAGED_WORKSPACE", workspace.Text);
         return true;
     }
@@ -351,6 +353,7 @@ internal sealed class MainForm : Form
         SetControls(true, false);
         ShowStatus("Checking workspace and prerequisites…");
         bool servicesReady = false;
+        Environment.SetEnvironmentVariable("NF_PREBUILT_FRONTEND_READY",null);
         try
         {
             if (managedMode)

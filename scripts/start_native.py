@@ -109,12 +109,19 @@ if not prepared:
     prisma(BACK, ["generate","--schema","prisma/schema.prisma"],build_be)
     prisma(BACK, ["generate","--schema","schema.sqlite.backup.prisma"],build_be)
     run([npm,"run","build"],BACK,build_be)
-    phase("FRONTEND")
-    run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
-    prisma(FRONT, ["generate"],build_fe)
-    run([npm,"run","build"],FRONT,build_fe)
+    prebuilt = managed and os.path.normcase(str(ROOT)) == os.path.normcase(os.environ.get("NF_PREBUILT_FRONTEND_READY",""))
+    if prebuilt:
+        frontend_deployment["check_layout"](frontend_deployment["prepared_layout"](ROOT))
+        phase("PREBUILT_FRONTEND")
+        print("Verified bundled standalone frontend; no frontend npm install or build needed.",flush=True)
+    else:
+        phase("FRONTEND")
+        run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
+        prisma(FRONT, ["generate"],build_fe)
+        run([npm,"run","build"],FRONT,build_fe)
+        if managed:
+            frontend_deployment["prepare"](ROOT, node, build_fe)
     if managed:
-        frontend_deployment["prepare"](ROOT, node, build_fe)
         phase("RECEIPT")
         helper["write_receipt"](ROOT, receipt, runtime_version, check_progress())
 else:
