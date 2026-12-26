@@ -276,7 +276,7 @@ def main():
     os.chdir(ROOT)
     # Same process, so its services inherit the desktop-owned Windows Job.
     print("NF_DESKTOP:RUN_NATIVE", flush=True)
-    if os.environ.get("NF_MANAGED_WORKSPACE") == str(ROOT) and (ROOT / ".managed-workspace").is_file():
+    if os.path.normcase(os.environ.get("NF_MANAGED_WORKSPACE", "")) == os.path.normcase(str(ROOT)) and (ROOT / ".managed-workspace").is_file():
         print("NF_DESKTOP:MANAGED_DB", flush=True)
         manager = runpy.run_path(str(ROOT / "scripts/managed_databases.py"))["managed_databases"]
         with manager(ROOT):

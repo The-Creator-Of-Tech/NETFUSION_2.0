@@ -282,9 +282,66 @@ internal static class ManagedSetup
         }
     }
 
-    internal static string PrepareWorkspace(CancellationToken token)
+    internal static string Workspaces => Path.Combine(Home, "Workspaces");
+    private static string Selection => Path.Combine(Home, "active-workspace.txt");
+
+    internal static bool IsManagedWorkspace(string root)
     {
-        string destination = WorkspaceInitializer.Destination;
+        try
+        {
+            string full = Path.GetFullPath(root);
+            if (!string.Equals(Path.GetDirectoryName(full), Workspaces, StringComparison.OrdinalIgnoreCase) ||
+                !Directory.Exists(full)) return false;
+            for (DirectoryInfo? d = new(full); d is not null; d = d.Parent)
+                if ((d.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            string marker = File.ReadAllText(Path.Combine(full, ".managed-workspace"));
+            return ValidHash(marker) && Path.GetFileName(full).Equals(marker[..24], StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(full, ".env.native")) &&
+                File.Exists(Path.Combine(full, "scripts", "managed_databases.py")) &&
+                File.Exists(Path.Combine(full, "scripts", "start_desktop_native.py"));
+        }
+        catch { return false; }
+    }
+
+    internal static (string? Root, bool CurrentReleaseDecision) LastSelection()
+    {
+        try
+        {
+            if (!File.Exists(Selection) || new FileInfo(Selection).Length > 1024) return (null, false);
+            var lines = File.ReadAllLines(Selection);
+            if (lines.Length != 2 || !ValidHash(lines[0]) || lines[1].Length != 24 || !lines[1].All(Uri.IsHexDigit)) return (null, false);
+            string selected = Path.Combine(Workspaces, lines[1]);
+            return IsManagedWorkspace(selected) ? (selected, lines[0] == WorkspaceInitializer.BundleHash) : (null, false);
+        }
+        catch { return (null, false); }
+    }
+
+    internal static string[] ExistingWorkspaces()
+    {
+        if (!Directory.Exists(Workspaces)) return [];
+        return Directory.EnumerateDirectories(Workspaces, "*", SearchOption.TopDirectoryOnly)
+            .Where(IsManagedWorkspace).OrderByDescending(Directory.GetLastWriteTimeUtc).ToArray();
+    }
+
+    internal static void SaveSelection(string root)
+    {
+        if (!IsManagedWorkspace(root)) throw new InvalidOperationException("Invalid managed workspace selection.");
+        PrivateDirectory(Home);
+        string tmp = Selection + "-" + Guid.NewGuid().ToString("N");
+        File.WriteAllText(tmp, WorkspaceInitializer.BundleHash + "\n" + Path.GetFileName(root) + "\n");
+        File.Move(tmp, Selection, overwrite:true);
+    }
+
+    internal static string PrepareWorkspace(string destination, CancellationToken token)
+    {
+        destination = Path.GetFullPath(destination);
+        // An explicitly selected previous managed workspace keeps its own engine and data.
+        if (!string.Equals(destination, WorkspaceInitializer.Destination, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!IsManagedWorkspace(destination) || File.ReadAllText(Path.Combine(destination, ".env.native")).Contains("YOUR_LOCAL_PASSWORD", StringComparison.Ordinal))
+                throw new InvalidOperationException("Previous managed workspace is incomplete. Existing evidence remains preserved.");
+            return destination;
+        }
         PrivateDirectory(Path.GetDirectoryName(destination)!);
         if (!Directory.Exists(destination))
             WorkspaceInitializer.Initialize(token);
@@ -313,7 +370,7 @@ internal static class ManagedSetup
         {
             // No database can have been created against a placeholder. Resume the interrupted configuration write.
             File.Delete(marker);
-            return PrepareWorkspace(token);
+            return PrepareWorkspace(destination, token);
         }
         return destination;
     }

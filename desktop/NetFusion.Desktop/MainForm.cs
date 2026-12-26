@@ -13,7 +13,7 @@ internal sealed class MainForm : Form
         ForeColor = Color.FromArgb(191, 219, 254), TextAlign = ContentAlignment.MiddleLeft };
     private readonly Button start = new() { Text = "Start NetFusion", AutoSize = true };
     private readonly Button browse = new() { Text = "Choose workspace…", AutoSize = true };
-    private readonly Button initialize = new() { Text = "Prepare & launch NetFusion", AutoSize = true };
+    private readonly Button initialize = new() { Text = "Prepare current version", AutoSize = true };
     private readonly Button cancel = new() { Text = "Cancel startup", AutoSize = true, Enabled = false };
     private readonly ToolStripStatusLabel footer = new("Offline") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripMenuItem stopItem = new("Stop owned services") { Enabled = false };
@@ -29,6 +29,7 @@ internal sealed class MainForm : Form
     private bool stopping;
     private bool allowClose;
     private bool managedMode;
+    private bool setupChoicePending;
 
     internal MainForm(string? initialWorkspace, bool openPrerequisites = false)
     {
@@ -42,6 +43,7 @@ internal sealed class MainForm : Form
 
         managedMode = initialWorkspace is null && WorkspaceInitializer.Available;
         workspace.Text = managedMode ? WorkspaceInitializer.Destination : (initialWorkspace ?? "");
+        setupChoicePending = managedMode;
         var menu = new MenuStrip();
         var file = new ToolStripMenuItem("Workspace");
         file.DropDownItems.Add(workspaceItem);
@@ -101,7 +103,14 @@ internal sealed class MainForm : Form
         };
         cancel.Click += (_, _) => startupCancellation?.Cancel();
         initialize.Visible = WorkspaceInitializer.Available;
-        initialize.Click += (_, _) => { managedMode = true; workspace.Text = WorkspaceInitializer.Destination; Start(); };
+        initialize.Click += (_, _) =>
+        {
+            if (!WorkspaceInitializer.Available) return;
+            if (ManagedSetup.ExistingWorkspaces().Any(p => !p.Equals(WorkspaceInitializer.Destination, StringComparison.OrdinalIgnoreCase)) &&
+                MessageBox.Show(this, "Open the current version's separate workspace? Previous evidence and accounts remain in their old workspace; no automatic migration is performed.",
+                "Open current version", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            managedMode = true; setupChoicePending = false; workspace.Text = WorkspaceInitializer.Destination; Start();
+        };
         stopItem.Click += async (_, _) => await StopAndShowLauncherAsync();
         restartItem.Click += async (_, _) => await StopAndShowLauncherAsync();
         backItem.Click += (_, _) => { if (browser?.CoreWebView2?.CanGoBack == true) browser.CoreWebView2.GoBack(); };
@@ -209,9 +218,48 @@ internal sealed class MainForm : Form
         };
         if (Directory.Exists(workspace.Text)) picker.SelectedPath = workspace.Text;
         if (picker.ShowDialog(this) != DialogResult.OK) return;
-        managedMode = false;
         workspace.Text = Path.GetFullPath(picker.SelectedPath);
+        managedMode = WorkspaceInitializer.Available && ManagedSetup.IsManagedWorkspace(workspace.Text);
+        setupChoicePending = false;
         ShowStatus("Workspace selected. Verify it is your own dedicated NetFusion 2.0 installation.");
+    }
+
+    private bool ChooseManagedStartup()
+    {
+        if (!setupChoicePending) return true;
+        var previous = ManagedSetup.LastSelection();
+        if (previous.CurrentReleaseDecision && previous.Root is not null)
+        {
+            workspace.Text = previous.Root;
+            setupChoicePending = false;
+            return true;
+        }
+        string current = WorkspaceInitializer.Destination;
+        string[] existing = ManagedSetup.ExistingWorkspaces();
+        string? old = previous.Root ?? existing.FirstOrDefault(p => !p.Equals(current, StringComparison.OrdinalIgnoreCase));
+        if (Directory.Exists(current) && ManagedSetup.IsManagedWorkspace(current) && old is null)
+        { workspace.Text = current; setupChoicePending = false; return true; }
+        if (old is not null && !old.Equals(current, StringComparison.OrdinalIgnoreCase))
+        {
+            var answer = MessageBox.Show(this,
+                "A previous managed NetFusion workspace contains your existing configuration and investigation data. " +
+                "Yes: reopen that workspace with its earlier packaged engine. No: create a separate new workspace for this revision. " +
+                "Your previous evidence is preserved but is NOT migrated automatically. Cancel returns to the launcher.",
+                "Preserve or prepare a new workspace", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (answer == DialogResult.Cancel) { ShowStatus("No workspace changed. Choose a workspace or click Start."); return false; }
+            workspace.Text = answer == DialogResult.Yes ? old : current;
+        }
+        else
+        {
+            string legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetFusion2", "Workspace");
+            if (Directory.Exists(legacy) && !Directory.Exists(current) &&
+                MessageBox.Show(this, "An older manually configured workspace exists. Its source, credentials and evidence will not be changed or migrated. Create a separate managed workspace now? Cancel to select the old workspace manually.",
+                    "Existing workspace found", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+            { ShowStatus("Existing workspace remains untouched. Choose a workspace or click Start."); return false; }
+            workspace.Text = current;
+        }
+        setupChoicePending = false;
+        return true;
     }
 
     private async Task<bool> PrepareManagedAsync(CancellationToken ct)
@@ -230,7 +278,9 @@ internal sealed class MainForm : Form
         ShowStatus("Preparing the verified private runtime packages. First setup downloads approximately 800 MB…");
         await ManagedSetup.PrepareRuntimesAsync(new Progress<string>(ShowStatus), ct);
         if (!File.Exists(consent)) File.WriteAllText(consent, "Accepted by interactive user; local package downloads only.");
-        workspace.Text = await Task.Run(() => ManagedSetup.PrepareWorkspace(ct), ct);
+        string selectedWorkspace = workspace.Text;
+        workspace.Text = await Task.Run(() => ManagedSetup.PrepareWorkspace(selectedWorkspace, ct), ct);
+        ManagedSetup.SaveSelection(workspace.Text);
         var rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text), ct);
         if (rows.Single(r => r.Definition.Key == "webview").State != PrerequisiteState.Ready)
         {
@@ -276,6 +326,7 @@ internal sealed class MainForm : Form
     private void Start()
     {
         if (stopping || startupTask is { IsCompleted: false }) return;
+        if (managedMode && !ChooseManagedStartup()) return;
         if (!managedMode && string.IsNullOrWhiteSpace(workspace.Text)) { PickWorkspace(); if (string.IsNullOrWhiteSpace(workspace.Text)) return; }
         startupCancellation?.Dispose();
         startupCancellation = new CancellationTokenSource();
