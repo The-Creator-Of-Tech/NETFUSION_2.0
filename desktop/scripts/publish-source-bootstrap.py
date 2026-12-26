@@ -7,6 +7,7 @@ repository-scoped GITHUB_TOKEN are used.
 """
 from __future__ import annotations
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -21,7 +22,14 @@ import zipfile
 REPO = "The-Creator-Of-Tech/NETFUSION_2.0"
 REPO_ID = 1511356774
 OWNER_ID = 179605414
-BRANCH = "release/windows-managed-2026-12-27"
+BRANCH = "release/windows-managed-2026-12-27-retry-1"
+SOURCE_SHA = "d6a52e78a4be04a39147e19fa8440d30bacd31b0"
+SOURCE_TREE = "c5d522506e9b6a88e1e563200214713b806ff208"
+PUBLISHER_FILES = {
+    ".github/workflows/publish-source-bootstrap.yml",
+    "desktop/scripts/publish-source-bootstrap.py",
+    "desktop/tests/test_publish_source_bootstrap.py",
+}
 PR_BRANCH = "restored-capabilities-integration"
 TAG = "v2.0.1-windows-source-bootstrap-pilot"
 ARTIFACT = "netfusion2-desktop-source-bootstrap-windows-x64"
@@ -44,6 +52,7 @@ NPCAP_BLOCK = "BLOCKED: TShark does not report supported Npcap 1.90+. Install Np
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 MAX_ARTIFACT = 250 * 1024 * 1024
+MAX_LOG = 16 * 1024 * 1024
 
 
 def require(value, message):
@@ -96,12 +105,26 @@ def verify_request():
 
 
 def verify_main_tree(sha):
+    require(sha == SOURCE_SHA, "Wrong immutable tested source SHA")
+    publisher_sha = os.environ.get("GITHUB_SHA", "")
+    require(valid_sha(publisher_sha) and publisher_sha != sha, "Wrong retry publisher SHA")
     main = api(endpoint("git/ref/heads/main"))["object"]["sha"]
     release = api(endpoint("git/ref/heads/" + BRANCH))["object"]["sha"]
-    require(release == sha and valid_sha(main), "Publication branch changed")
-    require(api(endpoint(f"git/commits/{main}"))["tree"]["sha"] ==
+    require(release == publisher_sha and valid_sha(main), "Publication branch changed")
+    require(api(endpoint(f"git/commits/{main}"))["tree"]["sha"] == SOURCE_TREE ==
             api(endpoint(f"git/commits/{sha}"))["tree"]["sha"],
             "Reviewed main tree differs from exact release artifact SHA")
+    candidate = api(endpoint(f"git/commits/{publisher_sha}"))
+    require(candidate.get("sha") == publisher_sha and
+            [p["sha"] for p in candidate.get("parents", [])] == [sha],
+            "Retry publisher must be a single direct child of the tested source")
+    changes = api(endpoint(f"compare/{sha}...{publisher_sha}"))
+    files = changes.get("files", [])
+    require(changes.get("ahead_by") == 1 and changes.get("behind_by") == 0 and
+            len(files) == len(PUBLISHER_FILES) and
+            {f["filename"] for f in files} == PUBLISHER_FILES and
+            all(f["status"] == "modified" for f in files),
+            "Retry publisher changed files outside the reviewed publisher-only delta")
 
 
 def latest_run(workflow, sha):
@@ -119,10 +142,78 @@ def latest_run(workflow, sha):
     return max(matches, key=lambda r: (r["run_number"], r["id"]))
 
 
+def signed_destination(location):
+    # The authenticated GitHub API supplies a temporary signed blob URL.
+    # No token is ever forwarded to the blob host, and no next hop is allowed.
+    try:
+        url = urllib.parse.urlsplit(location)
+        host = url.hostname or ""
+        require(url.scheme == "https" and url.port in (None, 443) and
+                url.username is None and url.password is None and not url.fragment and
+                url.path.startswith("/") and url.query and
+                any(host.endswith(suffix) for suffix in (
+                    ".blob.core.windows.net", ".actions.githubusercontent.com",
+                    ".githubusercontent.com")),
+                "Refusing unexpected GitHub download destination")
+        return host, url.path + "?" + url.query
+    except ValueError:
+        raise ValueError("Refusing unexpected GitHub download destination") from None
+
+
+def download_action_file(path, destination, limit):
+    require(re.fullmatch(r"actions/(?:jobs/[0-9]+/logs|artifacts/[0-9]+/zip)", path),
+            "Unexpected Actions download endpoint")
+    token = os.environ.get("GH_TOKEN", "")
+    require(bool(token), "Missing repository job token")
+    api_conn = http.client.HTTPSConnection("api.github.com", timeout=60)
+    try:
+        try:
+            api_conn.request("GET", "/" + endpoint(path), headers={
+                "Authorization": "Bearer " + token,
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "netfusion-release-verifier",
+            })
+            response = api_conn.getresponse()
+            require(response.status == 302,
+                    f"GitHub Actions download did not return its expected redirect (HTTP {response.status})")
+            host, target = signed_destination(response.getheader("Location", ""))
+        except (OSError, http.client.HTTPException):
+            raise RuntimeError("GitHub Actions authentication/redirect transport failed") from None
+    finally:
+        api_conn.close()
+    blob_conn = http.client.HTTPSConnection(host, timeout=120)
+    try:
+        try:
+            # This request deliberately has no Authorization header, nor
+            # does http.client automatically follow additional redirects.
+            blob_conn.request("GET", target, headers={
+                "Accept": "application/octet-stream",
+                "User-Agent": "netfusion-release-verifier",
+            })
+            response = blob_conn.getresponse()
+            require(response.status == 200,
+                    f"Signed GitHub Actions download failed (HTTP {response.status})")
+            total = 0
+            while chunk := response.read(min(1024 * 1024, limit - total + 1)):
+                total += len(chunk)
+                require(total <= limit, "GitHub Actions download exceeds allowed size")
+                destination.write(chunk)
+            require(total > 0, "GitHub Actions download was empty")
+            return total
+        except (OSError, http.client.HTTPException):
+            raise RuntimeError("Signed GitHub Actions download transport failed") from None
+    finally:
+        blob_conn.close()
+
+
 def verify_native_exception(native_job, log):
     failed = [s["name"] for s in native_job.get("steps", []) if s.get("conclusion") == "failure"]
     require(native_job.get("conclusion") == "failure" and failed == [NPCAP_STEP] and
-            NPCAP_BLOCK in log, "Native failure is not the explicit licensed-host prerequisite blocker")
+            any(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z " +
+                             re.escape(NPCAP_BLOCK + "; OEM is required for unattended installation. No free silent install attempted."), line)
+                for line in log.splitlines()),
+            "Native failure is not the explicit licensed-host prerequisite blocker")
 
 
 def verify_gates(sha):
@@ -138,7 +229,9 @@ def verify_gates(sha):
         require(all(j.get("status") == "completed" for j in jobs.values()), f"Incomplete jobs: {workflow}")
         for name, job in jobs.items():
             if workflow == "windows-native.yml" and name == "windows-native" and job.get("conclusion") == "failure":
-                log = gh("api", endpoint(f"actions/jobs/{job['id']}/logs")).decode("utf-8", "replace")
+                log_bytes = io.BytesIO()
+                download_action_file(f"actions/jobs/{job['id']}/logs", log_bytes, MAX_LOG)
+                log = log_bytes.getvalue().decode("utf-8-sig", "replace")
                 verify_native_exception(job, log)
                 native_note = "Hosted native driver-backed capture was explicitly blocked by missing supported/licensed Npcap; both real offline Windows service gates passed."
             else:
@@ -309,7 +402,8 @@ def verify_release(release, sha, hashes, draft):
 
 
 def main():
-    sha = verify_request()
+    verify_request()
+    sha = SOURCE_SHA
     verify_main_tree(sha)
     require(not releases_for_tag() and tag_ref() is None, "Release or tag already exists; no overwrite allowed")
     runs, native_note = verify_gates(sha)
@@ -320,7 +414,8 @@ def main():
         assets = root / "assets"
         assets.mkdir()
         with raw.open("xb") as stream:
-            gh("api", endpoint(f"actions/artifacts/{artifact['id']}/zip"), output=stream)
+            download_action_file(f"actions/artifacts/{artifact['id']}/zip", stream,
+                                 artifact["size_in_bytes"])
         hashes = verify_artifact(raw, artifact, sha, assets)
         verify_main_tree(sha)
         require(not releases_for_tag() and tag_ref() is None, "Publication target changed; no overwrite allowed")

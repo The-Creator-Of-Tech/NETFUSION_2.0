@@ -1,4 +1,4 @@
-name: One-time NetFusion source-bootstrap pilot release
+name: One-time NetFusion source-bootstrap pilot release retry 1
 on:
   create:
 permissions:
@@ -11,8 +11,8 @@ jobs:
       github.repository == 'The-Creator-Of-Tech/NETFUSION_2.0' &&
       github.event.repository.id == 1511356774 &&
       github.event.ref_type == 'branch' &&
-      github.event.ref == 'release/windows-managed-2026-12-27' &&
-      github.ref == 'refs/heads/release/windows-managed-2026-12-27' &&
+      github.event.ref == 'release/windows-managed-2026-12-27-retry-1' &&
+      github.ref == 'refs/heads/release/windows-managed-2026-12-27-retry-1' &&
       github.actor == 'The-Creator-Of-Tech' &&
       github.event.sender.id == 179605414
     runs-on: ubuntu-latest
@@ -26,17 +26,22 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Require exact reviewed main tree, then load verified publisher script
+      - name: Require exact tested main tree and publisher-only retry, then load pinned publisher
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          source_sha=d6a52e78a4be04a39147e19fa8440d30bacd31b0
+          source_tree=c5d522506e9b6a88e1e563200214713b806ff208
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$GITHUB_SHA" != "$source_sha" ]]
           main_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$main_sha" --jq '.tree.sha')
-          release_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq '.tree.sha')
-          [[ "$main_tree" == "$release_tree" ]]
+          tested_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$source_sha" --jq '.tree.sha')
+          [[ "$main_tree" == "$source_tree" && "$tested_tree" == "$source_tree" ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" | jq -e --arg sha "$source_sha" '.parents | length == 1 and .[0].sha == $sha' > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/compare/$source_sha...${GITHUB_SHA}" | jq -e '.ahead_by == 1 and .behind_by == 0 and (.files | length == 3 and all(.status == "modified") and ([.[].filename] | sort) == [".github/workflows/publish-source-bootstrap.yml","desktop/scripts/publish-source-bootstrap.py","desktop/tests/test_publish_source_bootstrap.py"])' > /dev/null
           gh api --method GET "repos/$GITHUB_REPOSITORY/contents/desktop/scripts/publish-source-bootstrap.py" -f ref="$GITHUB_SHA" --jq '.content' | base64 --decode > "$RUNNER_TEMP/publish-source-bootstrap.py"
-          test -s "$RUNNER_TEMP/publish-source-bootstrap.py"
+          echo "90dff49cd801e33899f1fab4049ddcae5c57d075b303ce2a7555b38383dd4d5f  $RUNNER_TEMP/publish-source-bootstrap.py" | sha256sum --check --status
       - name: Verify exact CI source-bootstrap assets, draft, verify uploaded assets, publish prerelease
         shell: bash
         run: python3 "$RUNNER_TEMP/publish-source-bootstrap.py"
