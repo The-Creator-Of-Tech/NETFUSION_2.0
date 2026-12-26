@@ -48,7 +48,7 @@ const nextConfig = {
     return config;
   },
 
-  serverExternalPackages: ["@react-pdf/renderer"],
+  serverExternalPackages: ["@react-pdf/renderer", "netfusion-report-runtime"],
 };
 
 export default nextConfig;

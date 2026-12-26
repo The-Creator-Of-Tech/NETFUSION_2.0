@@ -96,4 +96,21 @@ class VendorArchive(unittest.TestCase):
             bad=subprocess.run([sys.executable,str(script)],capture_output=True)
             self.assertNotEqual(bad.returncode,0)
 
+    def test_report_archive_verifies_windows_checkout_and_rejects_tamper(self):
+        original = Path(__file__).resolve().parents[2]/"frontend"
+        with tempfile.TemporaryDirectory() as td:
+            front = Path(td)/"frontend"; front.mkdir()
+            shutil.copy2(original/"package-lock.json",front/"package-lock.json")
+            shutil.copytree(original/"vendor",front/"vendor")
+            for source in (front/"vendor/netfusion-report-runtime").iterdir():
+                data=source.read_bytes().replace(b"\r\n", b"\n")
+                source.write_bytes(data.replace(b"\n", b"\r\n"))
+            script=front/"vendor/build-report-runtime.py"
+            good=subprocess.run([sys.executable,str(script)],capture_output=True)
+            self.assertEqual(good.returncode,0,good.stderr.decode(errors="replace"))
+            source=front/"vendor/netfusion-report-runtime/reportTemplate.cjs"
+            source.write_bytes(source.read_bytes()+b"// modified generated content\r\n")
+            bad=subprocess.run([sys.executable,str(script)],capture_output=True)
+            self.assertNotEqual(bad.returncode,0)
+
 if __name__=="__main__": unittest.main(verbosity=2)

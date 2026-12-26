@@ -39,9 +39,12 @@ export default function ProjectSidebar({projectId}:{projectId:string}){
  },[mobileOpen]);
  function item([label,path,icon]:readonly [string,string,IconName]){
   const active=pathname===base+path;
-  return <Link key={path} href={base+path} onClick={()=>close(false)} aria-current={active?"page":undefined} className="nf-nav-link">
+  // Use a real document link for this private, local project rail: it must
+  // remain navigable even during client hydration or a cancelled route prefetch.
+  // eslint-disable-next-line @next/next/no-html-link-for-pages
+  return <a key={path} href={base+path} onClick={()=>close(false)} aria-current={active?"page":undefined} className="nf-nav-link">
    <ConsoleIcon name={icon} width={18} height={18}/><span className="flex-1">{label}</span>
-  </Link>;
+  </a>;
  }
  return <>
   <div className="lg:hidden px-3 py-2 bg-surface border-b border-border flex items-center justify-between">

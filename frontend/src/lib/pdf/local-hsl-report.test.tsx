@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { readFileSync, lstatSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ReportDocument, type ReportData } from './reportTemplate';
+import { renderReport } from 'netfusion-report-runtime';
+import type { ReportData } from './reportTemplate';
 
 const base = resolve(process.cwd());
 const lock = JSON.parse(readFileSync(resolve(base, 'package-lock.json'), 'utf8')).packages;
@@ -53,8 +54,8 @@ describe('NetFusion local HSL adapter / actual reports', () => {
       noteText: 'Synthetic data, no live evidence.',
       ai: { executiveSummary: 'Synthetic evidence report.', keyFindings: [], assetSummary: 'One fixture', recommendations: [], riskLevel: 'UNASSESSED' },
     };
-    // The production route uses this same renderer and ReportDocument.
-    const report = await renderToBuffer(React.createElement(ReportDocument, { data }) as any);
+    // The production route crosses exactly this external React runtime boundary.
+    const report = await renderReport(data);
     const colored = await renderToBuffer(
       <Document><Page><Text style={{ color: 'hsl(0, 100%, 50%)' }}>HSL fixture</Text></Page></Document>
     );

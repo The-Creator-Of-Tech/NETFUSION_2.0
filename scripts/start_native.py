@@ -126,6 +126,7 @@ if not prepared:
     else:
         phase("FRONTEND")
         run([sys.executable, "-B", FRONT / "vendor/build-local-hsl.py"], FRONT, build_fe)
+        run([sys.executable, "-B", FRONT / "vendor/build-report-runtime.py"], FRONT, build_fe)
         run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
         prisma(FRONT, ["generate"],build_fe)
         run([npm,"run","build"],FRONT,build_fe)

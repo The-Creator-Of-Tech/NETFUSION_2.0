@@ -290,6 +290,9 @@ def check_layout(deployment):
     expected = [
         deployment/"layout.txt", deployment/"third-party-notices.zip", app/"server.js", app/"bootstrap.cjs",
         app/".next"/"BUILD_ID", app/"node_modules"/"bcryptjs"/"package.json",
+        app/"node_modules"/"netfusion-report-runtime"/"index.cjs",
+        app/"node_modules"/"netfusion-report-runtime"/"reportTemplate.cjs",
+        app/"node_modules"/"netfusion-report-runtime"/"package.json",
         app/"node_modules"/"@prisma"/"client"/"package.json", migration/PRISMA,
     ]
     for path in expected:

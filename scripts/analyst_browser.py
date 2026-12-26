@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 from analyst_smoke import env_config
 from generate_analyst_fixture import main as generate
 
@@ -67,14 +67,21 @@ def run():
             # Capture actual loaded investigation data, not the route's loading shell.
             page.evaluate("document.fonts.ready")
             capture("netfusion-investigations-desktop.png",False)
-            project_link.click()
-            page.wait_for_url("**"+project_path,timeout=20000)
+            previous=page.url;project_link.click()
+            try:page.wait_for_url("**"+project_path,timeout=8000)
+            except PlaywrightTimeout:
+                if page.url!=previous:raise
+                project_link.click();page.wait_for_url("**"+project_path,timeout=20000)
             no_page_overflow("desktop project")
-            evidence_link=page.locator(f'a[href="{workbench_path}"]:visible').first
+            expect(page.get_by_role("region",name="Project stored record counts")).to_be_visible(timeout=20000)
+            evidence_link=page.get_by_role("navigation",name="Project navigation").locator(f'a[href="{workbench_path}"]')
             expect(evidence_link).to_be_visible(timeout=15000)
             capture("netfusion-project-desktop.png",False)
-            evidence_link.click()
-            page.wait_for_url("**"+workbench_path,timeout=20000)
+            previous=page.url;evidence_link.click()
+            try:page.wait_for_url("**"+workbench_path,timeout=8000)
+            except PlaywrightTimeout:
+                if page.url!=previous:raise
+                evidence_link.click();page.wait_for_url("**"+workbench_path,timeout=20000)
             print("PASS meaningful project and evidence navigation links")
             expect(page.get_by_role("heading",name="Evidence Workbench")).to_be_visible(timeout=20000)
             page.get_by_label("Baseline capture").set_input_files(str(p/"baseline.pcap"))

@@ -2,3 +2,10 @@
 frontend/vendor/netfusion-local-hsl/* text eol=lf
 frontend/vendor/build-local-hsl.py text eol=lf
 frontend/vendor/netfusion-local-hsl.tgz -text
+
+# Canonical independently compiled Node-only PDF runtime bytes.
+frontend/src/lib/pdf/reportTemplate.tsx text eol=lf
+frontend/vendor/netfusion-report-runtime/* text eol=lf
+frontend/vendor/verify-report-runtime.cjs text eol=lf
+frontend/vendor/build-report-runtime.py text eol=lf
+frontend/vendor/netfusion-report-runtime.tgz -text
