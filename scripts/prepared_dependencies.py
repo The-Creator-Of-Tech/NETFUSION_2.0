@@ -84,7 +84,7 @@ def input_fingerprint(root, runtime_version):
     digest.update(runtime_version.encode())
     digest.update(str(root.resolve()).encode())
     for relative in (
-        ".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py",
+        ".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py", "scripts/frontend_deployment.py",
         "frontend/package.json", "frontend/package-lock.json", "frontend/next.config.mjs",
         "frontend/tsconfig.json", "frontend/src", "frontend/prisma",
         "backend/package.json", "backend/package-lock.json", "backend/requirements.txt",
@@ -97,10 +97,10 @@ def input_fingerprint(root, runtime_version):
 
 def prepared_fingerprint(root, progress=None):
     digest = hashlib.sha256()
-    skip = {"frontend/.next/cache", "frontend/.next/trace", "frontend/.next/diagnostics"}
+    skip = {"runtime/frontend-prepared/app/.next/cache", "runtime/frontend-prepared/app/.next/trace", "runtime/frontend-prepared/app/.next/diagnostics"}
     buffer = bytearray(256 * 1024)
     for relative in ("runtime/venv", "backend/node_modules", "backend/dist",
-                     "frontend/node_modules", "frontend/.next"):
+                     "runtime/frontend-prepared"):
         _entry_digest(root / relative, digest, relative, skip, buffer, progress)
     return digest.hexdigest()
 
@@ -110,14 +110,14 @@ def valid_receipt(root, receipt, runtime_version, progress=None):
         if receipt.stat().st_size > 4096:
             return False
         recorded = json.loads(receipt.read_text(encoding="utf-8"))
-        return recorded == {"v": 1, "inputs": input_fingerprint(root, runtime_version),
+        return recorded == {"v": 2, "inputs": input_fingerprint(root, runtime_version),
                             "prepared": prepared_fingerprint(root, progress)}
     except (OSError, ValueError, TypeError):
         return False
 
 
 def write_receipt(root, receipt, runtime_version, progress=None):
-    value = {"v": 1, "inputs": input_fingerprint(root, runtime_version),
+    value = {"v": 2, "inputs": input_fingerprint(root, runtime_version),
              "prepared": prepared_fingerprint(root, progress)}
     tmp = receipt.with_name(receipt.name + "." + uuid.uuid4().hex)
     with tmp.open("x", encoding="utf-8") as stream:

@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  ...(process.env.NETFUSION_BUILD_STANDALONE === "1" ? { output: "standalone" } : {}),
   // Next 15.5.31 promotes immutable prerender seeds into scoped
   // .next/server/route-cache files when disk flushing is enabled. That
   // mutates the verified desktop deployment during ordinary /login and

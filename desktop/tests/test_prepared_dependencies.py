@@ -15,15 +15,15 @@ class PreparedDependencies(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for rel in (".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py",
+        for rel in (".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py", "scripts/frontend_deployment.py",
                     "frontend/package.json", "frontend/package-lock.json", "frontend/next.config.mjs",
                     "frontend/tsconfig.json", "backend/package.json", "backend/package-lock.json",
                     "backend/requirements.txt", "backend/requirements.lock.txt", "backend/tsconfig.json",
                     "backend/schema.sqlite.backup.prisma"):
             self.file(rel)
         for rel in ("frontend/src", "frontend/prisma", "backend/src", "backend/prisma",
-                    "runtime/venv", "backend/node_modules", "backend/dist", "frontend/node_modules",
-                    "frontend/.next"):
+                    "runtime/venv", "backend/node_modules", "backend/dist", "runtime/frontend-prepared/app/node_modules",
+                    "runtime/frontend-prepared/app/.next", "runtime/frontend-prepared/migrations/node_modules"):
             self.file(rel+"/fixture")
         self.receipt = self.root/"runtime/prepared-dependencies.json"
         self.version = "Python 3.12 + Node 24"
@@ -37,11 +37,11 @@ class PreparedDependencies(unittest.TestCase):
     def test_stable_reopen_and_mutable_next_cache(self):
         cache.write_receipt(self.root,self.receipt,self.version)
         self.assertTrue(cache.valid_receipt(self.root,self.receipt,self.version))
-        self.file("frontend/.next/cache/runtime-data")
+        self.file("runtime/frontend-prepared/app/.next/cache/runtime-data")
         self.assertTrue(cache.valid_receipt(self.root,self.receipt,self.version))
     def test_tampered_dependency_refused_even_same_length_and_timestamp(self):
         cache.write_receipt(self.root,self.receipt,self.version)
-        f=self.root/"frontend/node_modules/fixture"
+        f=self.root/"runtime/frontend-prepared/app/node_modules/fixture"
         m=f.stat();f.write_text("altered!")
         os.utime(f,ns=(m.st_atime_ns,m.st_mtime_ns))
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
@@ -70,18 +70,25 @@ class PreparedDependencies(unittest.TestCase):
                 digest.update(b"F")
                 with path.open("rb") as stream: digest.update(hashlib.file_digest(stream,"sha256").digest())
             else: raise ValueError("special")
-        self.file("frontend/.next/中文/first.txt","text")
-        self.file("frontend/.next/Z/empty","")
-        self.file("frontend/.next/cache/ignored","mutable")
+        self.file("runtime/frontend-prepared/app/.next/中文/first.txt","text")
+        self.file("runtime/frontend-prepared/app/.next/Z/empty","")
+        self.file("runtime/frontend-prepared/app/.next/cache/ignored","mutable")
         self.file("runtime/venv/large.bin","x" * (1024*1024+19))
-        skip={"frontend/.next/cache","frontend/.next/trace","frontend/.next/diagnostics"}
+        skip={"runtime/frontend-prepared/app/.next/cache","runtime/frontend-prepared/app/.next/trace","runtime/frontend-prepared/app/.next/diagnostics"}
         expected=hashlib.sha256()
-        for rel in ("runtime/venv","backend/node_modules","backend/dist","frontend/node_modules","frontend/.next"):
+        for rel in ("runtime/venv","backend/node_modules","backend/dist","runtime/frontend-prepared"):
             legacy(self.root/rel,expected,rel,skip)
         self.assertEqual(expected.hexdigest(),cache.prepared_fingerprint(self.root))
         self.assertTrue(cache.prepared_fingerprint(self.root, lambda: None))
+    def test_route_cache_and_migration_binary_are_immutable(self):
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.file("runtime/frontend-prepared/app/.next/server/route-cache/unexpected.html","unsafe")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.file("runtime/frontend-prepared/migrations/node_modules/fixture","modified")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
     def test_redirected_artifact_refused(self):
-        link=self.root/"frontend/node_modules/redirected"
+        link=self.root/"runtime/frontend-prepared/app/node_modules/redirected"
         try: link.symlink_to(self.root/"runtime/venv/fixture")
         except (OSError, NotImplementedError): self.skipTest("symlink creation unavailable")
         with self.assertRaises(ValueError): cache.prepared_fingerprint(self.root)

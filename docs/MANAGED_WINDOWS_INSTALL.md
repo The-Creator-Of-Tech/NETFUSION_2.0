@@ -174,3 +174,27 @@ and after restart, validates the complete actual prepared receipt after each
 stop, confirms the cache-hit startup marker, detects any replacement venv and
 checks unchanged receipt/evidence. This is separate from the mandatory licensed
 Npcap native desktop integration gate.
+
+### Managed frontend standalone deployment candidate
+
+Only the managed Windows first-build path enables Next's production
+`output: standalone` setting. The build copies its official traced deployment,
+static/public files and generated native Prisma client, adds the exact locked
+bcrypt dependency used by the compiled owner bootstrap, and creates a separate
+migration CLI closure from the already installed package-lock graph (including
+required and platform-present optional/peer dependencies). It never performs a
+separate unpinned installation for migration tools. All schema operations use
+the locally copied CLI, and the compiled bootstrap refuses ownership conflicts
+as before. The full generated frontend development build is retained outside
+runtime module lookup paths; both standalone and migration trees, their native
+engines, bootstrap and all protected files are included in the v2 prepared
+receipt, without a route-cache exclusion. Ordinary CLI and Docker builds remain
+unchanged. The frontend binds only to 127.0.0.1.
+
+Local Linux experimental measurements of the exact locked Next build reduced
+frontend production server assets to approximately 2,600 files and 83 MiB,
+plus about 4,474 migration-closure files and 158 MiB, versus more than 32,000
+development dependency files. These sizes are not a Windows release benchmark.
+The real Windows service-only acceptance must verify migrations, authenticated
+login/evidence and complete identical receipt after stop/restart before
+promotion; no claim of a faster physical laptop startup is made until measured.

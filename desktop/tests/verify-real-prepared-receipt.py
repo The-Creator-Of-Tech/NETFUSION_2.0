@@ -23,7 +23,7 @@ receipt = root / "runtime" / "prepared-dependencies.json"
 helper = runpy.run_path(str(root / "scripts/prepared_dependencies.py"))
 if not helper["valid_receipt"](root, receipt, runtime_version):
     raise SystemExit("Real prepared dependency receipt changed after the actual Next application ran.")
-route_cache = root / "frontend/.next/server/route-cache"
+route_cache = root / "runtime/frontend-prepared/app/.next/server/route-cache"
 if route_cache.exists() and any(route_cache.rglob("*")):
     raise SystemExit("Unexpected route cache was written inside the verified build.")
 print("PASS complete prepared receipt verified after real application requests, with no mutable route artifacts in the build.")
