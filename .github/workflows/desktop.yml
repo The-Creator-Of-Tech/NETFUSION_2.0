@@ -102,6 +102,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Prepared dependency cache regression failed" }
           python ./desktop/tests/test_frontend_deployment.py
           if ($LASTEXITCODE -ne 0) { throw "Frontend dependency closure regression failed" }
+          python -B ./desktop/tests/test_publish_source_bootstrap.py
+          if ($LASTEXITCODE -ne 0) { throw "One-time publication verifier regression failed" }
       - name: Informational exact-content hash performance benchmark (Windows synthetic fixture)
         run: |
           python -B ./desktop/tests/hash-verification-benchmark.py
