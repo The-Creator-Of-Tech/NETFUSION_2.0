@@ -49,8 +49,11 @@ jobs:
               $path = Join-Path $root ($phase + '.json')
               if (Test-Path -LiteralPath $path -PathType Leaf) {
                 $proof = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-                if ($proof.status -eq 'FAIL' -and $proof.step -in @('preflight','new-configuration','retained-configuration','cold-sql','repeat-sql','shutdown','integrity')) {
-                  Write-Host "Managed database fixture halted at $phase / $($proof.step)."
+                if ($proof.status -eq 'FAIL' -and $proof.step -in @('preflight','new-configuration','retained-configuration','database-startup','mysql-version','postgres-version','mysql-binding','postgres-binding','mysql-identity','postgres-identity','postgres-role','mysql-grants','mysql-insert','postgres-insert','mysql-row','postgres-row','database-stop','shutdown','integrity')) {
+                  $origin = if ($proof.origin -in @('fixture','managed_databases','establish_mysql','establish_pg','wait_owned','wait_authenticated','listener_pids','descendants','quiet','launch','publish_initial_mysql_auth','_move_new_file','mysql_admin','mysql_app_ready','pg_admin','pg_admin_ready','pg_app_ready','stop_mysql','stop_pg','app_password','validated_password','config')) { $proof.origin } else { 'other' }
+                  $kind = if ($proof.error_type -in @('RuntimeError','CalledProcessError','TimeoutExpired','OSError','FileNotFoundError','PermissionError','UnicodeDecodeError','ValueError','KeyError','TypeError')) { $proof.error_type } else { 'other' }
+                  $reason = if ($proof.reason -in @('startup-exited','startup-timeout','listener-owner-refused','listener-owner-changed','mysql-admin-init','mysql-provision','mysql-init-incomplete','mysql-init-credential','mysql-app-readiness','postgres-admin-readiness','postgres-app-readiness')) { $proof.reason } else { 'unspecified' }
+                  Write-Host "Managed database fixture halted at $phase / $($proof.step) / $origin / $kind / $reason."
                 }
               }
             }

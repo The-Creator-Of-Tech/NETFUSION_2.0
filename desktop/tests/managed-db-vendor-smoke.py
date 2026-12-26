@@ -19,7 +19,50 @@ import sys
 import time
 
 
-PHASES = {"preflight", "new-configuration", "retained-configuration", "cold-sql", "repeat-sql", "shutdown", "integrity"}
+PHASES = {"preflight", "new-configuration", "retained-configuration", "database-startup",
+          "mysql-version", "postgres-version", "mysql-binding", "postgres-binding",
+          "mysql-identity", "postgres-identity", "postgres-role", "mysql-grants",
+          "mysql-insert", "postgres-insert", "mysql-row", "postgres-row",
+          "database-stop", "shutdown", "integrity"}
+# Exact names only from the checked-in production helper. Never print arbitrary
+# exception messages, paths, arguments, vendor output, credentials, or hashes.
+HELPER_FUNCTIONS = {"managed_databases", "establish_mysql", "establish_pg",
+                    "wait_owned", "wait_authenticated", "listener_pids", "descendants",
+                    "quiet", "launch", "publish_initial_mysql_auth", "_move_new_file",
+                    "mysql_admin", "mysql_app_ready", "pg_admin", "pg_admin_ready",
+                    "pg_app_ready", "stop_mysql", "stop_pg", "app_password",
+                    "validated_password", "config"}
+SAFE_ERRORS = {
+    "Private database startup exited.": "startup-exited",
+    "Private database startup timed out.": "startup-timeout",
+    "Local database port taken by another process; existing services were untouched.": "listener-owner-refused",
+    "Private database listener changed during startup; existing services were untouched.": "listener-owner-changed",
+    "Private database listener changed during startup.": "listener-owner-changed",
+    "Private MySQL administrator initialization failed.": "mysql-admin-init",
+    "Private MySQL account provisioning failed.": "mysql-provision",
+    "Private MySQL initialization incomplete; evidence preserved.": "mysql-init-incomplete",
+    "Initial private database credential unavailable.": "mysql-init-credential",
+    "Private MySQL app database authentication or readiness timed out.": "mysql-app-readiness",
+    "Private PostgreSQL administrator authentication or readiness timed out.": "postgres-admin-readiness",
+    "Private PostgreSQL app database authentication or readiness timed out.": "postgres-app-readiness",
+}
+EXCEPTION_TYPES = {"RuntimeError", "CalledProcessError", "TimeoutExpired", "OSError",
+                   "FileNotFoundError", "PermissionError", "UnicodeDecodeError",
+                   "ValueError", "KeyError", "TypeError"}
+
+
+def failure_diagnostic(exc):
+    origin = "fixture"
+    trace = exc.__traceback__
+    while trace is not None:
+        code = trace.tb_frame.f_code
+        if Path(code.co_filename).name == "managed_databases.py" and code.co_name in HELPER_FUNCTIONS:
+            origin = code.co_name
+        trace = trace.tb_next
+    kind = type(exc).__name__
+    return {"origin": origin, "error_type": kind if kind in EXCEPTION_TYPES else "other",
+            "reason": SAFE_ERRORS.get(str(exc), "unspecified") if type(exc) is RuntimeError else "unspecified"}
+
 ROW = "NetFusion managed database synthetic acceptance row"
 
 
@@ -132,29 +175,42 @@ def exercise(root, phase):
             native = db["config"](workspace / ".env.native")
         setup["read_private_config"](workspace / ".env", managed=True)
         my, post = probes(db, mysql, pg, native)
-        step = "cold-sql" if phase == "cold" else "repeat-sql"
+        step = "database-startup"
         started = time.monotonic()
         with db["managed_databases"](workspace):
             ready_seconds = round(time.monotonic() - started, 3)
+            step = "mysql-version"
             require(my("SELECT VERSION();").startswith("8.4.9"), "Unexpected pinned MySQL version")
+            step = "postgres-version"
             require(post("SHOW server_version;").startswith("17.12"), "Unexpected pinned EDB PostgreSQL version")
+            step = "mysql-binding"
             require(my("SELECT @@port, @@bind_address;") == "33307\t127.0.0.1", "MySQL did not bind only the private local port")
+            step = "postgres-binding"
             require(post("SELECT current_setting('port'), current_setting('listen_addresses');") == "35433|127.0.0.1",
                     "PostgreSQL did not bind only the private local port")
+            step = "mysql-identity"
             require(my("SELECT CURRENT_USER();").startswith("netfusion2local@"), "Unexpected MySQL app identity")
+            step = "postgres-identity"
             require(post("SELECT current_user;") == "netfusion2local", "Unexpected PostgreSQL app identity")
+            step = "postgres-role"
             require(post("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname=current_user;") == "f|f|f",
                     "PostgreSQL app unexpectedly privileged")
+            step = "mysql-grants"
             grants = my("SHOW GRANTS;").splitlines()
             require(any("netfusion2_frontend" in line for line in grants) and
                     all("*.*" not in line or line.startswith("GRANT USAGE") for line in grants), "MySQL app unexpectedly globally privileged")
             if phase == "cold":
                 setup_sql = "CREATE TABLE nf_managed_fixture(v VARCHAR(100) PRIMARY KEY); INSERT INTO nf_managed_fixture VALUES ('" + ROW + "');"
+                step = "mysql-insert"
                 my(setup_sql)
+                step = "postgres-insert"
                 post(setup_sql)
             # Repeat phase never recreates state: both rows must already exist.
-            require(my("SELECT v FROM nf_managed_fixture;") == ROW and post("SELECT v FROM nf_managed_fixture;") == ROW,
-                    "Managed database synthetic row missing or changed")
+            step = "mysql-row"
+            require(my("SELECT v FROM nf_managed_fixture;") == ROW, "Managed MySQL synthetic row missing or changed")
+            step = "postgres-row"
+            require(post("SELECT v FROM nf_managed_fixture;") == ROW, "Managed PostgreSQL synthetic row missing or changed")
+            step = "database-stop"
             stopping = time.monotonic()
         step = "shutdown"
         wait_closed(db)
@@ -171,7 +227,7 @@ def exercise(root, phase):
         # Never print exception text or vendor logs; only fixed phase and type.
         if step in PHASES and not proof.exists():
             with proof.open("x", encoding="utf-8") as output:
-                json.dump({"status":"FAIL", "phase":phase, "step":step, "error_type":type(exc).__name__}, output)
+                json.dump({"status":"FAIL", "phase":phase, "step":step, **failure_diagnostic(exc)}, output)
         return 1
     return 0
 
