@@ -147,15 +147,14 @@ else:
 
 # Only prepared local schema/provisioning CLIs receive actual app credentials.
 phase("SCHEMAS")
-prisma(BACK, ["db","push","--schema","prisma/schema.prisma","--skip-generate"],be)
-prisma(BACK, ["db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],be)
+be_cli = frontend_deployment["managed_prisma_cli_environment"](BACK, cache, be, "backend") if managed else be
+prisma(BACK, ["db","push","--schema","prisma/schema.prisma","--skip-generate"],be_cli)
+prisma(BACK, ["db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],be_cli)
 run([node,"dist/pilot-provision.js"],BACK,be)
 if managed:
     standalone, migration = frontend_deployment["check_layout"](frontend_deployment["prepared_layout"](ROOT))
-    # Prisma uses jiti for configuration discovery. Its default filesystem cache
-    # can create node_modules/.cache inside the immutable prepared closure.
-    # Disable that cache (not receipt verification) for managed migration only.
-    prisma(migration, ["migrate","deploy", "--schema", str(FRONT/"prisma/schema.prisma")], {**fe, "JITI_FS_CACHE":"false"})
+    fe_cli = frontend_deployment["managed_prisma_cli_environment"](migration, cache, fe, "frontend")
+    prisma(migration, ["migrate","deploy", "--schema", str(FRONT/"prisma/schema.prisma")], fe_cli)
     run([node,standalone/"bootstrap.cjs"],standalone,fe)
 else:
     prisma(FRONT, ["migrate","deploy"],fe)

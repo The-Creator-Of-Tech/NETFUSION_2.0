@@ -132,6 +132,70 @@ class CompactBackend(unittest.TestCase):
         with self.assertRaises(ValueError):deploy["compact_backend"](self.root)
         self.assertTrue((self.back/"node_modules/typescript/fixture.js").is_file())
 
+class ManagedPrismaCliEnvironment(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.cache=self.root/"runtime"/"package-cache";self.cache.mkdir(parents=True)
+        self.work=self.root/"backend"
+        self.engines=self.work/"node_modules"/"@prisma"/"engines";self.engines.mkdir(parents=True)
+        if sys.platform=="win32":
+            self.schema=self.engines/"schema-engine-windows.exe"
+            self.query=self.engines/"query_engine-windows.dll.node"
+        else:
+            self.schema=self.engines/"schema-engine-fixture"
+            self.query=self.engines/"libquery_engine-fixture.so.node"
+        self.schema.write_bytes(b"schema engine fixture");self.query.write_bytes(b"query engine fixture")
+    def test_cli_overrides_use_verified_engine_paths_and_scoped_cache(self):
+        original={"DATABASE_URL":"synthetic-only","PRISMA_QUERY_ENGINE_BINARY":"elsewhere",
+                  "prisma_schema_engine_binary":"elsewhere","PRISMA_CLI_BINARY_TARGETS":"other",
+                  "PRISMA_ENGINES_MIRROR":"unsafe","CACHE_DIR":"elsewhere","JITI_FS_CACHE":"true"}
+        before=dict(original)
+        env=deploy["managed_prisma_cli_environment"](self.work,self.cache,original,"backend")
+        self.assertEqual(original,before)
+        self.assertEqual(env["DATABASE_URL"],"synthetic-only")
+        self.assertEqual(Path(env["PRISMA_SCHEMA_ENGINE_BINARY"]),self.schema)
+        self.assertEqual(Path(env["PRISMA_QUERY_ENGINE_LIBRARY"]),self.query)
+        self.assertEqual(env["PRISMA_CLI_QUERY_ENGINE_TYPE"],"library")
+        self.assertEqual(env["JITI_FS_CACHE"],"false")
+        for key in ("PRISMA_QUERY_ENGINE_BINARY","prisma_schema_engine_binary",
+                    "PRISMA_CLI_BINARY_TARGETS","PRISMA_ENGINES_MIRROR"):
+            self.assertNotIn(key,env)
+        self.assertEqual(Path(env["CACHE_DIR"]),self.cache/"prisma-cli-backend")
+        self.assertTrue(Path(env["CACHE_DIR"]).is_dir())
+        other=deploy["managed_prisma_cli_environment"](self.work,self.cache,original,"frontend")
+        self.assertNotEqual(env["CACHE_DIR"],other["CACHE_DIR"])
+        self.assertFalse((self.work/"node_modules/.cache").exists())
+    def test_windows_exact_names_not_an_arbitrary_glob(self):
+        exact_schema=self.engines/"schema-engine-windows.exe"
+        exact_query=self.engines/"query_engine-windows.dll.node"
+        exact_schema.write_bytes(b"windows schema");exact_query.write_bytes(b"windows query")
+        (self.engines/"schema-engine-other.exe").write_bytes(b"not selected")
+        self.assertEqual(deploy["_prisma_engine_pair"](self.engines,"nt"),(exact_schema,exact_query))
+        exact_query.unlink()
+        with self.assertRaises((ValueError,OSError)):
+            deploy["_prisma_engine_pair"](self.engines,"nt")
+    def test_missing_native_engine_refused(self):
+        self.query.unlink()
+        with self.assertRaises((ValueError,OSError)):
+            deploy["managed_prisma_cli_environment"](self.work,self.cache,{},"backend")
+    def test_redirected_cache_or_engine_refused(self):
+        mutable=self.cache/"prisma-cli-backend"
+        outside=self.root/"outside";outside.mkdir()
+        try:mutable.symlink_to(outside,target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest("symlink unavailable")
+        with self.assertRaises((ValueError,OSError)):
+            deploy["managed_prisma_cli_environment"](self.work,self.cache,{},"backend")
+        mutable.unlink()
+        mutable.mkdir()
+        (mutable/"redirected-child").symlink_to(outside,target_is_directory=True)
+        with self.assertRaises((ValueError,OSError)):
+            deploy["managed_prisma_cli_environment"](self.work,self.cache,{},"backend")
+        (mutable/"redirected-child").unlink()
+        self.query.unlink();self.query.symlink_to(self.schema)
+        with self.assertRaises((ValueError,OSError)):
+            deploy["managed_prisma_cli_environment"](self.work,self.cache,{},"backend")
+
 class VendorArchive(unittest.TestCase):
     def test_locked_vendor_verifies_windows_checkout_line_endings(self):
         original = Path(__file__).resolve().parents[2]/"frontend"

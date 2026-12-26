@@ -52,15 +52,22 @@ EXCEPTION_TYPES = {"RuntimeError", "CalledProcessError", "TimeoutExpired", "OSEr
 
 
 def failure_diagnostic(exc):
-    origin = "fixture"
+    origin = component = "fixture"
     trace = exc.__traceback__
     while trace is not None:
         code = trace.tb_frame.f_code
         if Path(code.co_filename).name == "managed_databases.py" and code.co_name in HELPER_FUNCTIONS:
             origin = code.co_name
+            if origin in {"establish_mysql", "establish_pg", "stop_mysql", "stop_pg", "managed_databases"}:
+                component = origin
         trace = trace.tb_next
     kind = type(exc).__name__
-    return {"origin": origin, "error_type": kind if kind in EXCEPTION_TYPES else "other",
+    # Only bounded, known process exit classes; never inspect process argv.
+    code = exc.returncode & 0xffffffff if isinstance(exc, subprocess.CalledProcessError) else None
+    exit_class = {1: "exit-1", 2: "exit-2", 3: "exit-3", 0xC0000135: "dll-missing",
+                  0xC0000142: "dll-init", 0xC0000005: "access-violation"}.get(code, "other")
+    return {"component": component, "origin": origin, "error_type": kind if kind in EXCEPTION_TYPES else "other",
+            "exit_class": exit_class,
             "reason": SAFE_ERRORS.get(str(exc), "unspecified") if type(exc) is RuntimeError else "unspecified"}
 
 ROW = "NetFusion managed database synthetic acceptance row"

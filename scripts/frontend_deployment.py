@@ -205,6 +205,88 @@ def compact_backend(root):
             _fs_path(retained).rmdir()
 
 
+def _directory(path):
+    if not stat.S_ISDIR(_ordinary(path).st_mode):
+        raise ValueError("Managed Prisma directory is not an ordinary directory.")
+
+
+def _prisma_engine_pair(engines, platform_name=None):
+    # Windows managed launch uses the exact pinned x64 package names. The
+    # POSIX fixture accepts exactly one matching installed native engine pair.
+    # No discovery from the mutable engine cache; fail closed on missing files.
+    _directory(engines)
+    if (platform_name if platform_name is not None else os.name) == "nt":
+        schema = engines / "schema-engine-windows.exe"
+        query = engines / "query_engine-windows.dll.node"
+    else:
+        pairs = []
+        for binary in _fs_path(engines).glob("schema-engine-*"):
+            target = binary.name[len("schema-engine-"):]
+            for suffix in (".so.node", ".dylib.node"):
+                library = engines / ("libquery_engine-" + target + suffix)
+                if _fs_path(library).exists() or _fs_path(library).is_symlink():
+                    pairs.append((engines / binary.name, library))
+        if len(pairs) != 1:
+            raise ValueError("Prepared Prisma CLI requires exactly one installed native engine pair.")
+        schema, query = pairs[0]
+    for engine in (schema, query):
+        if not stat.S_ISREG(_ordinary(engine).st_mode):
+            raise ValueError("Prepared Prisma engine must be an ordinary file.")
+    return schema, query
+
+
+def managed_prisma_cli_environment(workspace, package_cache, env, scope):
+    """Use only verified installed native engines for managed schema commands.
+
+    Prisma 5/6's own cache-directory finder can create node_modules/.cache even
+    when no engine download is needed. Route that mutable cache to ordinary
+    app-private build state, and explicitly select installed engine bytes inside
+    the full-hash receipt. Never modify the gateway/frontend process environment.
+    """
+    if scope not in ("backend", "frontend"):
+        raise ValueError("Unknown managed Prisma CLI scope.")
+    workspace = Path(workspace).absolute()
+    package_cache = Path(package_cache).absolute()
+    engines = workspace / "node_modules" / "@prisma" / "engines"
+    for directory in (workspace, workspace / "node_modules", workspace / "node_modules" / "@prisma",
+                      package_cache.parent, package_cache):
+        _directory(directory)
+    schema, query = _prisma_engine_pair(engines)
+    mutable = package_cache / ("prisma-cli-" + scope)
+    _fs_path(mutable).mkdir(exist_ok=True)
+    _directory(mutable)
+
+    # Reject prior substituted links/junctions beneath the scoped cache before
+    # handing it to the CLI; normal schema calls leave only a tiny hierarchy.
+    def check_cache(directory):
+        with os.scandir(_fs_path(directory)) as entries:
+            for entry in entries:
+                info = _ordinary(Path(entry.path))
+                if stat.S_ISDIR(info.st_mode):
+                    check_cache(Path(entry.path))
+    check_cache(mutable)
+
+    # Runtime CLI engine choice is fixed independently of inherited developer
+    # overrides; the base env object and non-CLI service settings stay intact.
+    conflicts = {
+        "CACHE_DIR", "JITI_FS_CACHE", "PRISMA_SCHEMA_ENGINE_BINARY",
+        "PRISMA_MIGRATION_ENGINE_BINARY", "PRISMA_QUERY_ENGINE_BINARY",
+        "PRISMA_QUERY_ENGINE_LIBRARY", "PRISMA_CLIENT_ENGINE_TYPE",
+        "PRISMA_CLI_QUERY_ENGINE_TYPE", "PRISMA_QUERY_ENGINE_TYPE",
+        "PRISMA_CLI_BINARY_TARGETS", "PRISMA_ENGINES_MIRROR",
+        "PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING",
+    }
+    isolated = {key: value for key, value in env.items() if key.upper() not in conflicts}
+    isolated.update({
+        "CACHE_DIR": str(mutable),
+        "JITI_FS_CACHE": "false",
+        "PRISMA_CLI_QUERY_ENGINE_TYPE": "library",
+        "PRISMA_SCHEMA_ENGINE_BINARY": str(schema),
+        "PRISMA_QUERY_ENGINE_LIBRARY": str(query),
+    })
+    return isolated
+
+
 def _omit_image_optimizer(rel):
     # Only these independent optional packages on the desktop's positively
     # verified unoptimized-image build. All ordinary static assets retained.
