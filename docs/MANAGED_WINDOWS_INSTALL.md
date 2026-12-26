@@ -135,3 +135,26 @@ Parallel verification is benchmark-only pending evidence of a real Windows
 speedup. The Windows packaging workflow includes a synthetic, complete-content
 digest-equivalence benchmark; its measurements do not establish the laptop's
 actual restart duration.
+
+### PostgreSQL server and command-line profile
+
+This candidate uses the same complete pinned, SHA-256 verified EDB PostgreSQL
+17.12 upstream archive and keeps the full download (including documentation and
+original notices) locally. The extracted app-private directory has a distinct,
+versioned `postgres-server-cli-v1` identity and records the profile plus the
+upstream archive SHA-256 in its integrity-checked tree. It retains all files in
+`bin`, `lib` and `share`, backup/restore tools and vendor root notices, and
+does not extract the separate optional `pgAdmin 4`, `StackBuilder`, `doc` or
+`include` trees. Every archive record still passes path, type, size and
+collision validation, and every retained file is hashed on every start.
+Unexpected retained-tree files invalidate integrity; repair stages from the
+verified original archive. Existing full runtime directories, workspaces and
+database data remain untouched.
+
+EDB documents PostgreSQL Server, pgAdmin, Stack Builder and Command Line Tools
+as separately selectable components:
+https://www.enterprisedb.com/docs/supported-open-source/postgresql/installing/windows/
+This is a private extraction profile of the user-downloaded vendor archive, not
+a redistributable repackaged PostgreSQL installer. Actual Windows private
+initialization, owner authentication, backup/restore, shutdown/restart and
+evidence workflow checks remain mandatory before approval.
