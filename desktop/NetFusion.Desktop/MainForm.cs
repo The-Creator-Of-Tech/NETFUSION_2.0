@@ -20,6 +20,7 @@ internal sealed class MainForm : Form
     private readonly ToolStripMenuItem backItem = new("Back") { ShortcutKeys = Keys.Alt | Keys.Left, Enabled = false };
     private readonly ToolStripMenuItem forwardItem = new("Forward") { ShortcutKeys = Keys.Alt | Keys.Right, Enabled = false };
     private readonly ToolStripMenuItem refreshItem = new("Reload") { ShortcutKeys = Keys.Control | Keys.R, Enabled = false };
+    private readonly ToolStripMenuItem prerequisitesItem = new("Prerequisite checklist…");
     private readonly ToolStripMenuItem workspaceItem = new("Choose workspace…") { ShortcutKeys = Keys.Control | Keys.O };
     private WebView2? browser;
     private CancellationTokenSource? startupCancellation;
@@ -27,7 +28,7 @@ internal sealed class MainForm : Form
     private bool stopping;
     private bool allowClose;
 
-    internal MainForm(string? initialWorkspace)
+    internal MainForm(string? initialWorkspace, bool openPrerequisites = false)
     {
         Text = "NetFusion 2.0 — Desktop Investigator";
         ClientSize = new Size(1320, 840);
@@ -41,6 +42,7 @@ internal sealed class MainForm : Form
         var menu = new MenuStrip();
         var file = new ToolStripMenuItem("Workspace");
         file.DropDownItems.Add(workspaceItem);
+        file.DropDownItems.Add(prerequisitesItem);
         file.DropDownItems.Add(stopItem);
         file.DropDownItems.Add(restartItem);
         file.DropDownItems.Add(new ToolStripSeparator());
@@ -71,6 +73,19 @@ internal sealed class MainForm : Form
         start.Click += (_, _) => Start();
         browse.Click += (_, _) => PickWorkspace();
         workspaceItem.Click += (_, _) => PickWorkspace();
+        prerequisitesItem.Click += (_, _) => ShowPrerequisites();
+        Shown += async (_, _) =>
+        {
+            // Read-only inventory on every normal launch, and installer
+            // explicitly opens the full native checklist after installation.
+            start.Enabled = false;
+            string selectedRoot = workspace.Text;
+            var rows = await Task.Run(() => PrerequisiteInventory.Check(selectedRoot));
+            if (IsDisposed || Disposing) return;
+            start.Enabled = true;
+            if (openPrerequisites || rows.Any(r => r.Definition.Required && r.State != PrerequisiteState.Ready))
+                ShowPrerequisites();
+        };
         cancel.Click += (_, _) => startupCancellation?.Cancel();
         initialize.Visible = WorkspaceInitializer.Available;
         initialize.Click += (_, _) => InitializeWorkspace();
@@ -156,12 +171,20 @@ internal sealed class MainForm : Form
         initialize.Enabled = !busy && !online && WorkspaceInitializer.Available;
         browse.Enabled = !busy && !online;
         workspaceItem.Enabled = !busy && !online;
+        prerequisitesItem.Enabled = !busy && !online;
         cancel.Enabled = busy;
         stopItem.Enabled = online || lifecycle.OwnsProcess;
         restartItem.Enabled = online;
         refreshItem.Enabled = online;
         backItem.Enabled = online && browser?.CoreWebView2?.CanGoBack == true;
         forwardItem.Enabled = online && browser?.CoreWebView2?.CanGoForward == true;
+    }
+
+    private void ShowPrerequisites()
+    {
+        if (stopping || startupTask is { IsCompleted: false }) return;
+        using var dialog = new PrerequisitesForm(workspace.Text);
+        dialog.ShowDialog(this);
     }
 
     private void PickWorkspace()

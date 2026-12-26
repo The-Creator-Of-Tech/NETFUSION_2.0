@@ -34,10 +34,17 @@ if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw 'Inval
 
 New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null
 $publish = Join-Path $OutputFolder 'publish'
-Invoke-Checked 'dotnet' @('publish', $project, '-c', 'Release', '-r', 'win-x64',
-    '--self-contained', 'true', '-p:DesktopSmoke=false', '-p:PublishSingleFile=false',
-    '-p:DebugType=None', '-p:DebugSymbols=false', '-p:NuGetAudit=true',
-    '-warnaserror:NU1901,NU1902,NU1903,NU1904', '-o', $publish)
+Push-Location $PSScriptRoot
+try {
+    $sdkVersion = (& dotnet --version).Trim()
+    if ($LASTEXITCODE -ne 0 -or $sdkVersion -ne '10.0.405') { throw 'The pinned .NET SDK 10.0.405 is required.' }
+    Invoke-Checked 'dotnet' @('publish', $project, '-c', 'Release', '-r', 'win-x64',
+        '--self-contained', 'true', '-p:DesktopSmoke=false', '-p:PublishSingleFile=false',
+        '-p:DebugType=None', '-p:DebugSymbols=false', '-p:NuGetAudit=true',
+        '-warnaserror:NU1901,NU1902,NU1903,NU1904', '-o', $publish)
+} finally {
+    Pop-Location
+}
 $desktopExe = Join-Path $publish 'NetFusion.Desktop.exe'
 if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) { throw 'Published desktop executable missing.' }
 
@@ -59,29 +66,65 @@ $workspaceSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $workspaceZip).Hash
 [IO.File]::WriteAllText((Join-Path $resources 'Source-Revision.txt'), "$revision`n", [Text.Encoding]::ASCII)
 Copy-Item -LiteralPath (Join-Path $repo 'docs\DESKTOP.md') -Destination (Join-Path $resources 'DESKTOP.md')
 
-# Preserve license/notice text from the exact runtime and WebView2 NuGet
-# packages resolved into this publish. Do not include arbitrary global packages.
-$deps = Get-Content -LiteralPath (Join-Path $publish 'NetFusion.Desktop.deps.json') -Raw | ConvertFrom-Json -AsHashtable
-$packagesLine = @(& dotnet nuget locals global-packages --list | Where-Object { $_ -match '^global-packages:\s+' })
-if ($LASTEXITCODE -ne 0 -or $packagesLine.Count -ne 1) { throw 'Could not resolve exact NuGet package location.' }
-$packagesRoot = ($packagesLine[0] -replace '^global-packages:\s+', '').Trim()
+# Preserve notice and license metadata of actual restored packages. The publish
+# .deps.json may contain synthetic entries (e.g. Microsoft.Web.WebView2.Core,
+# .WinForms), which are assemblies from the real WebView2 package, not packages.
+$assetsPath = Join-Path (Split-Path -Parent $project) 'obj\project.assets.json'
+$assets = Get-Content -LiteralPath $assetsPath -Raw | ConvertFrom-Json -AsHashtable
+$packageFolders = @($assets.packageFolders.Keys)
+if ($packageFolders.Count -lt 1) { throw 'Restored assets did not identify a NuGet package folder.' }
+
 $notices = Join-Path $resources 'notices'
 New-Item -ItemType Directory -Path $notices | Out-Null
-$selected = @($deps.libraries.Keys | Where-Object { $_ -match '^(runtimepack\.)?Microsoft\.(NETCore\.App\.Runtime|WindowsDesktop\.App\.Runtime|Web\.WebView2)[./]' })
-if ($selected.Count -eq 0) { throw 'No exact runtime/WebView2 references found in publish manifest.' }
-foreach ($key in $selected) {
+$realPackages = @{}
+foreach ($key in $assets.libraries.Keys) {
+    $library = $assets.libraries[$key]
+    if ($library.type -ne 'package') { continue }
     $id, $version = $key -split '/', 2
-    $id = ($id -replace '^runtimepack\.', '').ToLowerInvariant()
-    $packageDir = Join-Path (Join-Path $packagesRoot $id) $version
-    if (-not (Test-Path -LiteralPath $packageDir -PathType Container)) {
-        throw "Exact package not in NuGet cache: $id/$version"
+    if ($id -notmatch '^(Microsoft\.Web\.WebView2|Microsoft\.NETCore\.App\.Runtime\.win-x64|Microsoft\.WindowsDesktop\.App\.Runtime\.win-x64)$') { continue }
+    if (-not $library.path) { throw "Missing assets package path for $key" }
+    $realPackages[$key] = $library.path
+}
+if (@($realPackages.Keys | Where-Object { $_ -match '^Microsoft\.Web\.WebView2/' }).Count -eq 0) {
+    throw 'The restored WebView2 package was not present as a real package.'
+}
+
+# Framework runtime packs appear as resolved runtimepack references rather than
+# regular package libraries. Use the exact version in the published manifest,
+# then locate its actual package in one of the assets packageFolders.
+$deps = Get-Content -LiteralPath (Join-Path $publish 'NetFusion.Desktop.deps.json') -Raw | ConvertFrom-Json -AsHashtable
+foreach ($key in $deps.libraries.Keys) {
+    if ($key -notmatch '^runtimepack\.(Microsoft\.(?:NETCore|WindowsDesktop)\.App\.Runtime\.win-x64)/(\d[^/]+)$') { continue }
+    $id = $Matches[1]
+    $version = $Matches[2]
+    $realKey = "$id/$version"
+    if (-not $realPackages.ContainsKey($realKey)) {
+        $realPackages[$realKey] = "$($id.ToLowerInvariant())/$version"
     }
-    $target = Join-Path $notices "$id-$version"
+}
+foreach ($required in @('Microsoft.NETCore.App.Runtime.win-x64', 'Microsoft.WindowsDesktop.App.Runtime.win-x64', 'Microsoft.Web.WebView2')) {
+    if (@($realPackages.Keys | Where-Object { $_ -match ('^' + [Regex]::Escape($required) + '/') }).Count -ne 1) {
+        throw "Expected one exact redistributed package reference: $required"
+    }
+}
+foreach ($key in $realPackages.Keys) {
+    $id, $version = $key -split '/', 2
+    $relative = $realPackages[$key]
+    # NuGet-generated relative package paths are exactly id/version.
+    if ($relative -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.+-]+$' -or $relative -match '(?:^|/)\.\.?(/|$)') {
+        throw "Invalid restored package relative path for $key"
+    }
+    $directories = @($packageFolders | ForEach-Object {
+        Join-Path $_ $relative
+    } | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+    if ($directories.Count -eq 0) { throw "Exact restored package directory missing: $key" }
+    $packageDir = $directories[0]
+    $target = Join-Path $notices "$($id.ToLowerInvariant())-$version"
     New-Item -ItemType Directory -Path $target | Out-Null
     $metadata = @(Get-ChildItem -LiteralPath $packageDir -File | Where-Object {
         $_.Name -match '(?i)license|licence|notice|\.nuspec$'
     })
-    if ($metadata.Count -eq 0) { throw "No distribution notice or metadata for $id/$version." }
+    if ($metadata.Count -eq 0) { throw "No distribution notice or metadata for $key." }
     $metadata | Copy-Item -Destination $target
 }
 

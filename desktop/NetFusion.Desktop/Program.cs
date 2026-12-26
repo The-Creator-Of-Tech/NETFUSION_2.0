@@ -23,10 +23,11 @@ internal static class Program
             return smoke.ResultCode;
         }
 #endif
+        bool openPrerequisites = args.Length == 1 && args[0] == "--prerequisites";
         string? root = null;
         if (args.Length == 2 && args[0] == "--root" && Path.IsPathFullyQualified(args[1]))
             root = Path.GetFullPath(args[1]);
-        else if (args.Length != 0)
+        else if (args.Length != 0 && !openPrerequisites)
             return 2;
 
         ApplicationConfiguration.Initialize();
@@ -44,7 +45,7 @@ internal static class Program
         }
         try
         {
-            using var form = new MainForm(root ?? SuggestedRoot());
+            using var form = new MainForm(root ?? SuggestedRoot(), openPrerequisites);
             Application.Run(form);
             return 0;
         }

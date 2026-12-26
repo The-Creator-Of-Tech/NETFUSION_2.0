@@ -38,13 +38,37 @@ foreach ($port in @($mysqlPort, $pgPort, 3000, 4000, 8000)) {
     }
 }
 
-function Find-Binary([string]$name, [string[]]$candidates) {
-    $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue
-    if ($command) { return $command.Source }
-    foreach ($path in $candidates) {
-        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
+function Get-BinaryCandidates([string]$name, [string[]]$candidates) {
+    # Get-Command may return multiple ApplicationInfo objects even without
+    # -All, including Windows Store aliases. Never cast their Source array to
+    # one string or launch an alias. Prefer explicit setup-action/image paths.
+    $discovered = @(
+        Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.Source }
+    )
+    foreach ($path in @($candidates) + $discovered | Select-Object -Unique) {
+        if ($path -and [IO.Path]::IsPathFullyQualified($path) -and
+            $path -notmatch '[\\/]WindowsApps[\\/]' -and
+            (Test-Path -LiteralPath $path -PathType Leaf)) {
+            (Resolve-Path -LiteralPath $path).Path
+        }
     }
+}
+function Find-Binary([string]$name, [string[]]$candidates) {
+    $path = Get-BinaryCandidates $name $candidates | Select-Object -First 1
+    if ($path) { return $path }
     throw "Required runner binary missing: $name (consult the Windows2025 runner image manifest)."
+}
+function Find-Python312 {
+    $explicit = @()
+    if ($env:pythonLocation) { $explicit += (Join-Path $env:pythonLocation 'python.exe') }
+    foreach ($path in @(Get-BinaryCandidates 'python.exe' $explicit)) {
+        try {
+            & $path '-I' '-c' 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' *> $null
+            if ($LASTEXITCODE -eq 0) { return $path }
+        } catch { }
+    }
+    throw 'The setup-python Python 3.12 runtime could not be validated.'
 }
 function Invoke-Checked([string]$command, [string[]]$arguments) {
     & $command @arguments
@@ -131,14 +155,16 @@ if ($env:PGBIN) { $pgBin = $env:PGBIN }
 $initDb = Find-Binary 'initdb.exe' @((Join-Path $pgBin 'initdb.exe'))
 $pgCtl = Join-Path (Split-Path -Parent $initDb) 'pg_ctl.exe'
 $psql = Join-Path (Split-Path -Parent $initDb) 'psql.exe'
-$python = (Get-Command python.exe -CommandType Application).Source
+$python = Find-Python312
+$node = Find-Binary 'node.exe' @()
 foreach ($tool in @($mysql, $mysqlAdmin, $psql, $pgCtl)) {
     if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "DB utility missing: $([IO.Path]::GetFileName($tool))" }
 }
 Invoke-Checked $mysqlD @('--version')
 Invoke-Checked $psql @('--version')
 Invoke-Checked $python @('--version')
-Invoke-Checked 'node' @('--version')
+Invoke-Checked $node @('--version')
+if ((& $node '--version') -notmatch '^v24\.') { throw 'Node.js 24 is required.' }
 
 $tag = [Guid]::NewGuid().ToString('N').Substring(0,12)
 $fixture = Join-Path $env:RUNNER_TEMP "netfusion-native-$tag"

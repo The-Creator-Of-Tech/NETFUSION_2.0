@@ -33,8 +33,11 @@ jobs:
       - name: Build separate test-only desktop smoke executable
         run: |
           $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish'
-          dotnet publish desktop/NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -p:NuGetAudit=true '-warnaserror:NU1901,NU1902,NU1903,NU1904' -o $smoke
-          if ($LASTEXITCODE -ne 0) { throw "Smoke publish failed: $LASTEXITCODE" }
+          Push-Location desktop
+          try {
+            dotnet publish NetFusion.Desktop/NetFusion.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DesktopSmoke=true -p:NuGetAudit=true '-warnaserror:NU1901,NU1902,NU1903,NU1904' -o $smoke
+            if ($LASTEXITCODE -ne 0) { throw "Smoke publish failed: $LASTEXITCODE" }
+          } finally { Pop-Location }
       - name: Ensure official Microsoft WebView2 Evergreen runtime on runner
         run: |
           $roots = @("${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application")
@@ -59,8 +62,19 @@ jobs:
           ./desktop/tests/desktop-smoke.ps1 -ExePath $smoke -ProductionExePath $prod
       - name: Independent native lifecycle ownership and fail-closed tests
         run: |
-          dotnet run --project desktop/tests/LifecycleSmoke/LifecycleSmoke.csproj -- "$PWD" "$PWD/desktop/dist/publish/resources"
-          if ($LASTEXITCODE -ne 0) { throw "Lifecycle smoke failed: $LASTEXITCODE" }
+          $repo = "$PWD"
+          Push-Location desktop
+          try {
+            dotnet run --project tests/LifecycleSmoke/LifecycleSmoke.csproj -- $repo "$repo/desktop/dist/publish/resources"
+            if ($LASTEXITCODE -ne 0) { throw "Lifecycle smoke failed: $LASTEXITCODE" }
+          } finally { Pop-Location }
+      - name: Independent prerequisite inventory and download-plan safety tests
+        run: |
+          Push-Location desktop
+          try {
+            dotnet run --project tests/PrerequisiteSmoke/PrerequisiteSmoke.csproj
+            if ($LASTEXITCODE -ne 0) { throw "Prerequisite smoke failed: $LASTEXITCODE" }
+          } finally { Pop-Location }
       - name: Actual silent installation, installed application test, uninstall and data preservation
         run: ./desktop/verify-installer.ps1 -InstallerPath desktop/dist/NetFusion-2.0-Desktop-Setup-x64.exe
       - name: Verify deliverable checksums

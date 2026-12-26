@@ -8,7 +8,7 @@ The original repositories remain unchanged. This repository is a clean source sn
 
 NetFusion 2.0 now includes a Windows x64 desktop client that embeds the existing investigation workspace in a dedicated, origin-restricted WebView2 window. The optional per-user installer and portable package are built by the Windows desktop CI workflow. See [Desktop installation and operating instructions](docs/DESKTOP.md) and [Desktop security boundaries](docs/DESKTOP_SECURITY.md).
 
-The desktop client does not require a regular browser tab or Docker. It supervises a dedicated local native stack and requires Node.js 24, Python 3.12, approved local MySQL and PostgreSQL databases, and the Microsoft WebView2 Evergreen Runtime. It does not install database servers automatically, migrate existing Docker data, or replace the existing authorization and evidence engines. Keep the original local workspace and its evidence intact. The existing native and Docker workflows below remain available.
+The desktop client does not require a regular browser tab or Docker. It supervises a dedicated local native stack and requires Node.js 24, Python 3.12, approved local MySQL and PostgreSQL databases, and the Microsoft WebView2 Evergreen Runtime. The setup assistant checks prerequisite availability and offers official package downloads for missing components. Installing/configuring database services, accepting third-party licenses and enabling optional drivers remain explicit operator steps; it does not migrate existing Docker data or replace the existing authorization and evidence engines. Keep the original local workspace and its evidence intact. The existing native and Docker workflows below remain available.
 
 ## Local first run — choose either method
 
