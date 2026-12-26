@@ -42,7 +42,7 @@ internal static class PrerequisiteCatalog
 
     internal static bool IsCompatible(PrerequisiteDefinition def, Version version)
     {
-        if (version <= new Version(0, 0)) return false;
+        if (version.Major == 0 && version.Minor == 0 && version.Build <= 0 && version.Revision <= 0) return false;
         if (def.Key == "postgres") return version.Major is 16 or 17;
         return (def.Major == 0 || version.Major == def.Major)
             && (def.Minor is null || version.Minor == def.Minor);
@@ -94,7 +94,8 @@ internal static class PrerequisiteInventory
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
         var match = VersionPrefix.Match(s.Trim());
-        return match.Success && Version.TryParse(match.Groups[1].Value, out var v) && v > new Version(0, 0) ? v : null;
+        return match.Success && Version.TryParse(match.Groups[1].Value, out var v)
+            && (v.Major != 0 || v.Minor != 0 || v.Build > 0 || v.Revision > 0) ? v : null;
     }
 
     private static bool LocalPath(string? path)

@@ -105,6 +105,15 @@ internal static class Program
                 "Newer compatible Python patch rejected.");
             Check(PrerequisiteCatalog.Classify(web, [], true) == PrerequisiteState.Unknown,
                 "Unknown WebView2 version classified as missing.");
+            foreach (var def in catalog)
+            foreach (var sentinel in new[] { new Version(0, 0), new Version(0, 0, 0), new Version(0, 0, 0, 0) })
+            {
+                Check(!PrerequisiteCatalog.IsCompatible(def, sentinel), $"{def.Key}: zero-version sentinel accepted.");
+                Check(PrerequisiteCatalog.Classify(def, [sentinel]) != PrerequisiteState.Ready,
+                    $"{def.Key}: zero-version sentinel classified as installed.");
+                Check(PrerequisiteCatalog.Classify(def, [sentinel], true) == PrerequisiteState.Unknown,
+                    $"{def.Key}: unverified zero-version sentinel did not remain unknown.");
+            }
 
             PrerequisiteResult Row(PrerequisiteDefinition d, PrerequisiteState state)
                 => new(d, state, "synthetic independent fixture");
