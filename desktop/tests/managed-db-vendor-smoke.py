@@ -214,7 +214,10 @@ def capture_pg_server(root, pg):
 TOKEN_FAILURES = {"host-guard", "job-inheritance", "token-group", "token-open", "token-restrict",
                   "token-user", "handle-list", "process-create", "child-token", "child-resume",
                   "child-handshake", "child-timeout", "child-exit", "child-events", "child-start-timeout",
-                  "child-ack-timeout", "child-wait", "checkpoint-invalid"}
+                  "child-ack-timeout", "child-wait", "checkpoint-invalid", "native-probe-create",
+                  "native-probe-token", "native-probe-resume", "native-probe-timeout", "native-probe-wait", "native-probe-exit",
+                  "python-probe-create", "python-probe-token", "python-probe-resume", "python-probe-timeout", "python-probe-wait",
+                  "python-probe-exit", "python-probe-marker"}
 
 
 def token_failure(root, phase, exc, token=None):
@@ -222,10 +225,12 @@ def token_failure(root, phase, exc, token=None):
     if not proof.exists():
         category = getattr(exc, "category", "other")
         last = token["last_checkpoint"](root, phase)[1] if token else "none"
+        status = getattr(exc, "exit_status", None)
         with proof.open("x", encoding="utf-8") as output:
             json.dump({"status":"FAIL", "phase":phase, "step":last if last in PHASES else "token-setup",
                        "checkpoint_stage":last, "error_type":"RuntimeError",
-                       "token_failure":category if category in TOKEN_FAILURES else "other"}, output)
+                       "token_failure":category if category in TOKEN_FAILURES else "other",
+                       "launcher_exit_status":status if type(status) is int and 0 <= status <= 0xffffffff else None}, output)
     return 1
 
 
@@ -527,7 +532,7 @@ def main():
         elif token["current_is_privileged"]():  # also checks current Job
             code = token["run_restricted_fixture"](root, phase, __file__)
             if code:
-                return token_failure(root, phase, token["TokenFixtureError"]("child-exit"), token)
+                return token_failure(root, phase, token["TokenFixtureError"]("child-exit", code), token)
             return 0
         return exercise(root, phase, token)
     except Exception as exc:

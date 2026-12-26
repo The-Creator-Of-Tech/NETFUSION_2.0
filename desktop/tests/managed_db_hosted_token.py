@@ -18,9 +18,10 @@ import sys
 
 
 class TokenFixtureError(RuntimeError):
-    def __init__(self, category):
+    def __init__(self, category, exit_status=None):
         super().__init__(category)
         self.category = category
+        self.exit_status = exit_status if isinstance(exit_status, int) and 0 <= exit_status <= 0xffffffff else None
 
 
 def need(condition, category):
@@ -31,6 +32,8 @@ def need(condition, category):
 # Immutable, fixed-label progress files. No raw logs or credentials; the
 # parent can inspect the latest checkpoint even if the child is stuck or killed.
 CHECKPOINTS = {
+    "native-probe-start", "native-probe-passed", "python-probe-start", "python-probe-passed",
+    "python-bootstrap", "python-runpy",
     "child-python-entry", "child-start-received", "child-token-verified",
     "fixture-preflight", "new-configuration", "retained-configuration",
     "database-startup", "mysql-startup", "postgres-startup", "mysql-initialize",
@@ -124,6 +127,8 @@ class WindowsToken:
         self.delete_attributes = api(self.k, "DeleteProcThreadAttributeList", None, ptr)
         self.create = api(self.a, "CreateProcessAsUserW", w.BOOL, w.HANDLE, w.LPCWSTR, w.LPWSTR,
                           ptr, ptr, w.BOOL, w.DWORD, ptr, w.LPCWSTR, ptr, ctypes.POINTER(ProcessInfo))
+        self.get_error_mode = api(self.k, "GetErrorMode", w.UINT)
+        self.set_error_mode = api(self.k, "SetErrorMode", w.UINT, w.UINT)
         self.resume = api(self.k, "ResumeThread", w.DWORD, w.HANDLE)
         self.wait = api(self.k, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
         self.wait_many = api(self.k, "WaitForMultipleObjects", w.DWORD, w.DWORD, ptr, w.BOOL, w.DWORD)
@@ -200,6 +205,51 @@ def await_restricted_start(root, phase, start_handle, ack_handle):
         api.close(ack_handle)
 
 
+def create_fixture_process(api, restricted, args, root, si, pi):
+    # The test parent is a private process. Suppress Windows loader/crash
+    # dialogs only in its child inheritance, then immediately restore its own
+    # original process error mode. No machine/UI/registry setting is changed.
+    saved = api.get_error_mode()
+    api.set_error_mode(saved | 0x8003)  # FAILCRITICALERRORS, NOGPFAULTERRORBOX, NOOPENFILEERRORBOX
+    try:
+        command = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
+        return api.create(restricted, args[0], command, None, None, True, 0x08080004,
+                          None, str(root), ctypes.byref(si), ctypes.byref(pi))
+    finally:
+        api.set_error_mode(saved)
+
+
+def probe_fixture_process(api, original, restricted, groups, args, root, si, kind, timeout):
+    # The two bounded probes have no database work. Each is a new owned process
+    # in exactly the same reduced token/Job/handle/working-directory mode as the
+    # actual child. Nothing is allowed to execute before token/Job checks.
+    need(kind in {"native-probe", "python-probe"}, "host-guard")
+    pi = ProcessInfo()
+    child_token = w.HANDLE()
+    finished = False
+    try:
+        need(create_fixture_process(api, restricted, args, root, si, pi), kind + "-create")
+        api.job_member(pi.process)
+        need(api.open_token(pi.process, 0x000A, ctypes.byref(child_token)), kind + "-token")
+        api.same_user(original, child_token)
+        need(not api.privileged(groups, child_token), kind + "-token")
+        need(api.resume(pi.thread) == 1, kind + "-resume")
+        result = api.wait(pi.process, timeout)
+        need(result == 0, kind + ("-timeout" if result == 0x102 else "-wait"))
+        finished = True
+        code = w.DWORD()
+        need(api.exit_code(pi.process, ctypes.byref(code)), kind + "-exit")
+        if code.value != 0:
+            raise TokenFixtureError(kind + "-exit", int(code.value))
+    finally:
+        if pi.process and not finished:
+            api.terminate(pi.process, 1)
+            api.wait(pi.process, 5000)
+        for handle in (pi.thread, pi.process, child_token):
+            if handle:
+                api.close(handle)
+
+
 def run_restricted_fixture(root, phase, script):
     # Called only AFTER the existing C# Job/START handshake. The outer Job has
     # KILL_ON_JOB_CLOSE and no breakaway flag. The restricted process inherits
@@ -252,12 +302,36 @@ def run_restricted_fixture(root, phase, script):
         si.startup.flags = 0x100  # STARTF_USESTDHANDLES
         si.startup.stdin = si.startup.stdout = si.startup.stderr = null_handle
         si.attributes = ctypes.addressof(attrs)
-        args = [sys.executable, "-I", "-B", str(Path(script).resolve()), str(root), phase, "--restricted-child", str(start_handle), str(ack_handle)]
-        cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
+        # First distinguish Windows restricted-process launch itself from
+        # Python's loader/site/bootstrap. Fixed commands, no shell input or DB.
+        checkpoint(root, phase, "native-probe-start")
+        cmd_exe = str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
+        probe_fixture_process(api, original, restricted, groups,
+                              [cmd_exe, "/d", "/c", "exit", "0"], root, si, "native-probe", 5000)
+        checkpoint(root, phase, "native-probe-passed")
+        checkpoint(root, phase, "python-probe-start")
+        probe_marker = root / (phase + "-python-probe.flag")
+        need(not probe_marker.exists(), "python-probe-marker")
+        probe_fixture_process(api, original, restricted, groups,
+                              [sys.executable, "-I", "-B", "-S", "-c",
+                               "import sys; open(sys.argv[1], 'xb').close()", str(probe_marker)],
+                              root, si, "python-probe", 10000)
+        need(probe_marker.is_file() and probe_marker.stat().st_size == 0, "python-probe-marker")
+        checkpoint(root, phase, "python-probe-passed")
+        # First two real-child checkpoints run before the fixture's own guard,
+        # imports or START/ACK. -S skips optional site/.pth startup; all actual
+        # managed database code is standard-library-only and remains unchanged.
+        seq, _ = last_checkpoint(root, phase)
+        first = root / f"{phase}-progress-{seq + 1:04d}-python-bootstrap.flag"
+        second = root / f"{phase}-progress-{seq + 2:04d}-python-runpy.flag"
+        bootstrap = ("import sys; open(sys.argv[1], 'xb').close(); import runpy; "
+                     "open(sys.argv[2], 'xb').close(); sys.argv=sys.argv[3:]; "
+                     "runpy.run_path(sys.argv[0], run_name='__main__')")
+        args = [sys.executable, "-I", "-B", "-S", "-c", bootstrap, str(first), str(second),
+                str(Path(script).resolve()), str(root), phase, "--restricted-child", str(start_handle), str(ack_handle)]
         # EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW.
         # No CREATE_BREAKAWAY_FROM_JOB: same C# Job remains the hard fallback.
-        need(api.create(restricted, sys.executable, cmd, None, None, True, 0x08080004,
-                        None, str(root), ctypes.byref(si), ctypes.byref(pi)), "process-create")
+        need(create_fixture_process(api, restricted, args, root, si, pi), "process-create")
         api.job_member(pi.process)
         need(api.open_token(pi.process, 0x000A, ctypes.byref(child_token)), "child-token")
         api.same_user(original, child_token)
@@ -268,7 +342,12 @@ def run_restricted_fixture(root, phase, script):
         # waiting for an interpreter that has never reached its own handshake.
         ready = (w.HANDLE * 2)(ack_handle, pi.process)
         result = api.wait_many(2, ready, False, 20000)
-        need(result == 0, "child-ack-timeout" if result == 0x102 else "child-exit")
+        if result == 1:
+            code = w.DWORD()
+            need(api.exit_code(pi.process, ctypes.byref(code)), "child-exit")
+            finished = True
+            raise TokenFixtureError("child-exit", int(code.value))
+        need(result == 0, "child-ack-timeout" if result == 0x102 else "child-wait")
         begun = changed = time.monotonic()
         last = last_checkpoint(root, phase)
         while True:
