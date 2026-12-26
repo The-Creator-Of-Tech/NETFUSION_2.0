@@ -264,6 +264,9 @@ internal sealed class MainForm : Form
 
     private async Task<bool> PrepareManagedAsync(CancellationToken ct)
     {
+        // Before consent, downloads, configuration or local database startup.
+        // Manually selected --root workflows do not enter this managed path.
+        ManagedSetup.RequireOrdinaryManagedAccount();
         string consent = Path.Combine(ManagedSetup.Home, "Vendor-terms-accepted-20261226");
         if (!File.Exists(consent))
         {

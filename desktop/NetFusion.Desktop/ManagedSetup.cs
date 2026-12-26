@@ -21,6 +21,38 @@ internal static class ManagedSetup
     ];
     internal static string Home => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetFusion2", "Managed");
 
+    // PostgreSQL's Windows backend refuses enabled Administrators or Power
+    // Users groups. The managed application is a per-user, non-admin process;
+    // normal users who happen to belong to Administrators with a filtered
+    // (deny-only) role are permitted. Never alter the caller's token.
+    internal static void RequireOrdinaryManagedAccount()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var principal = new WindowsPrincipal(identity);
+        RequireOrdinaryManagedRoles(principal.IsInRole(WindowsBuiltInRole.Administrator),
+            principal.IsInRole(WindowsBuiltInRole.PowerUser));
+    }
+
+    private const string ManagedAccountInstruction =
+        "Close NetFusion and open it normally, not Run as administrator. The managed database needs an ordinary Windows account.";
+
+    private static void RequireOrdinaryManagedRoles(bool administrator, bool powerUser)
+    {
+        if (administrator || powerUser)
+            throw new InvalidOperationException(ManagedAccountInstruction);
+    }
+
+    private static bool SelfTestManagedAccountPolicy()
+    {
+        RequireOrdinaryManagedRoles(false, false);
+        foreach (var roles in new[] { (true, false), (false, true), (true, true) })
+        {
+            try { RequireOrdinaryManagedRoles(roles.Item1, roles.Item2); return false; }
+            catch (InvalidOperationException e) { if (e.Message != ManagedAccountInstruction) return false; }
+        }
+        return true;
+    }
+
     // Restrict generated credentials, evidence, installer cache and application state to the current user,
     // SYSTEM and administrators. Refuse substituted junctions rather than traversing them.
     private static void PrivateDirectory(string path)
@@ -525,7 +557,7 @@ internal static class ManagedSetup
                 try { EntryPath(stage, bad); return false; } catch (InvalidDataException) { }
             }
             if (!Packages.All(p => ValidHash(p.Sha256) && ApprovedRedirect(new Uri(p.Url)))) return false;
-            return SelfTestRuntimeRepair() && SelfTestPostgresProfile() && SelfTestManagedConfig() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
+            return SelfTestManagedAccountPolicy() && SelfTestRuntimeRepair() && SelfTestPostgresProfile() && SelfTestManagedConfig() && !ApprovedRedirect(new Uri("http://nodejs.org/file")) &&
                    !ApprovedRedirect(new Uri("https://nodejs.org.example.org/file")) &&
                    !ApprovedRedirect(new Uri("https://other.example.org/file"));
         }
