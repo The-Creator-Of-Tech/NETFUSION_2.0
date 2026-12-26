@@ -60,6 +60,8 @@ jobs:
           $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish\NetFusion.Desktop.exe'
           $prod = Join-Path $PWD 'desktop\dist\publish\NetFusion.Desktop.exe'
           ./desktop/tests/desktop-smoke.ps1 -ExePath $smoke -ProductionExePath $prod
+      - name: Provision required signed TShark for isolated offline fixture
+        run: ./desktop/tests/install-ci-tshark.ps1
       - name: Independent prerequisite inventory and download-plan safety tests
         run: |
           Push-Location desktop
@@ -85,8 +87,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Npcap parser regression failed" }
           python ./desktop/tests/test_prerequisite_gate.py
           if ($LASTEXITCODE -ne 0) { throw "Prerequisite gate regression failed" }
-      - name: Provision required signed TShark for isolated offline fixture
-        run: ./desktop/tests/install-ci-tshark.ps1
       - name: Independent synthetic lifecycle and actual driver prerequisite fail-closed tests
         run: |
           $repo = "$PWD"

@@ -12,13 +12,17 @@
   and the MySQL 8.4 "Initializing the Data Directory" documentation.
 #>
 [CmdletBinding()]
-param()
+param(
+    # Tests ONLY the previously supported CLI service entrypoint, never
+    # desktop startup or native-capture readiness. This is a separate CI job.
+    [switch]$ServiceOnlyOffline
+)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
     $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
-    throw 'This destructive-fixture-free acceptance script is confined to disposable GitHub-hosted Windows runners.'
+    throw 'This acceptance script is confined to disposable GitHub-hosted Windows runners.'
 }
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -94,6 +98,15 @@ function Spawn-Process([string]$exe, [string[]]$arguments, [string]$cwd) {
     $child = [Diagnostics.Process]::Start($start)
     if ($null -eq $child) { throw 'Could not create owned subprocess.' }
     return @{ Process = $child; Out = $child.StandardOutput.ReadToEndAsync(); Err = $child.StandardError.ReadToEndAsync() }
+}
+function Spawn-ServiceOnly([string]$python, [string]$cwd, [string]$fixture) {
+    # Existing public CLI entrypoint. No desktop executable, no wrapper, no
+    # wrapper bypass, no fake prerequisite. Keep build diagnostics on ephemeral
+    # disk; redact on failure rather than printing possible DSNs/secrets.
+    $stdout = Join-Path $fixture 'service-only.stdout.log'
+    $stderr = Join-Path $fixture 'service-only.stderr.log'
+    $process = Start-Process -FilePath $python -WorkingDirectory $cwd -ArgumentList @('-u','scripts/start_native.py') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -PassThru
+    return @{ Process = $process; OutFile = $stdout; ErrFile = $stderr }
 }
 function Stop-Owned($child) {
     if ($null -eq $child) { return }
@@ -172,6 +185,44 @@ function Wait-DesktopReady($appChild, [string]$readyMarker) {
 
 }
 
+function Wait-ServiceOnlyReady($child) {
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(3)
+    try {
+        $deadline = [DateTime]::UtcNow.AddMinutes(35)
+        $ready = $false
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($child.Process.HasExited) { throw "Standalone service CLI exited before readiness: $($child.Process.ExitCode)" }
+            try {
+                $response = $client.GetAsync('http://localhost:3000/login').GetAwaiter().GetResult()
+                try {
+                    if ([int]$response.StatusCode -eq 200) { $ready = $true; break }
+                } finally { $response.Dispose() }
+            } catch { }
+            Start-Sleep -Seconds 3
+        }
+        if (-not $ready) { throw 'Standalone service CLI failed readiness deadline.' }
+    } finally { $client.Dispose() }
+    foreach ($port in @(3000,4000,8000)) { Assert-LocalListeners $port }
+}
+function Stop-ServiceOnlyAndAssert($child) {
+    # Only CI-owned process tree. This does not test the desktop Job lifecycle.
+    if (-not $child.Process.HasExited) {
+        $child.Process.Kill($true)
+        if (-not $child.Process.WaitForExit(20000)) { throw 'Standalone CLI process did not exit.' }
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $remaining = @(Get-NetTCPConnection -State Listen -LocalPort @(3000,4000,8000) -ErrorAction SilentlyContinue)
+        if ($remaining.Count -eq 0) { return }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Standalone CLI shutdown left unexpected app listeners; never kill a process solely by port.'
+}
+
 function Stop-DesktopAndAssert($appChild, [string]$readyMarker) {
     # Stop through the actual lifecycle API, not an external port-based kill.
     [IO.File]::WriteAllText("$readyMarker.stop", 'stop', [Text.Encoding]::ASCII)
@@ -231,6 +282,7 @@ $pgRoot = New-Password
 $script:allSecrets = @($mysqlPassword, $pgPassword, $mysqlRoot, $pgRoot)
 $mysqlChild = $null
 $appChild = $null
+$serviceChild = $null
 $readyMarker = Join-Path $fixture 'desktop-native.ready'
 $loopbackProof = Join-Path $fixture 'actual-loopback-proof.json'
 $pgStarted = $false
@@ -292,6 +344,22 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     )
     [IO.File]::WriteAllLines((Join-Path $repo '.env.native'), $native, [Text.Encoding]::ASCII)
 
+    if ($ServiceOnlyOffline) {
+        Write-Host 'SERVICE-ONLY OFFLINE acceptance: existing scripts/start_native.py CLI; not the desktop executable, not Npcap or desktop lifecycle validation.'
+        $serviceChild = Spawn-ServiceOnly $python $repo $fixture
+        Wait-ServiceOnlyReady $serviceChild
+        Invoke-Checked $python @('scripts/smoke.py')
+        Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')
+        Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
+        Stop-ServiceOnlyAndAssert $serviceChild
+        Stop-Owned $serviceChild
+        $serviceChild = $null
+        Wait-Loopback $mysqlPort 'Independent MySQL fixture' $mysqlChild
+        Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
+        Write-Host 'PASS SERVICE-ONLY OFFLINE acceptance: authenticated CLI services, golden PCAP analysis, evidence pivots and isolated databases. Desktop/Npcap gate remains separate and mandatory.'
+        return
+    }
+
     # Build the actual app with the CI-only native integration entry point.
     # The release installer is built separately WITHOUT DesktopSmoke. The
     # hook exercises the same Windows job ownership, wrapper startup and
@@ -338,6 +406,14 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
     Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, golden PCAP comparison, actual Npcap evidence/review/report retained across clean restart, independent evidence pivot, external DBs retained.'
 } catch {
+    if ($serviceChild) {
+        foreach ($log in @($serviceChild.OutFile, $serviceChild.ErrFile)) {
+            if (Test-Path -LiteralPath $log -PathType Leaf) {
+                Write-Host "Redacted standalone CLI diagnostic: $([IO.Path]::GetFileName($log))"
+                Show-Redacted ((Get-Content -LiteralPath $log -Tail 80) -join "`n")
+            }
+        }
+    }
     if (Test-Path -LiteralPath "$readyMarker.error" -PathType Leaf) {
         Write-Host 'Desktop readiness error marker (redacted):'
         Show-Redacted (Get-Content -LiteralPath "$readyMarker.error" -Raw)
@@ -359,6 +435,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
         $null = $appChild.Process.WaitForExit(15000)
     }
     Stop-Owned $appChild
+    Stop-Owned $serviceChild
     if ($pgStarted) {
         & $pgCtl '-D' $pgData '-m' 'fast' '-w' '-t' '30' 'stop' *> $null
         if ($LASTEXITCODE -ne 0) { Write-Warning 'Disposable PostgreSQL fixture stop failed; runner teardown will remove it.' }

@@ -6,6 +6,28 @@ on:
 permissions:
   contents: read
 jobs:
+  windows-service-offline:
+    # Separate, existing CLI service entrypoint, no desktop wrapper and no Npcap
+    # validation claim. Hosted runners do not provide a licensed Npcap driver.
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install signed pinned Wireshark for offline PCAP decoding
+        shell: pwsh
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Existing standalone Windows CLI offline services, authenticated evidence tests (not desktop or capture)
+        shell: pwsh
+        run: ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline
   windows-native:
     runs-on: windows-2025
     timeout-minutes: 75
