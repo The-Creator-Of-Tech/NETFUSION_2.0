@@ -34,12 +34,17 @@ def safe_popen(args,*a,**kw):
         arguments=list(args)
         if arguments==[sys.executable,"-c","import time; time.sleep(10)"]:
             return real_popen(arguments,*a,**kw)
-        if (len(arguments)==4 and arguments[:3]==[sys.executable,"-m","tests.review_workflow_reopen_probe"]
-            and re.fullmatch(r"/review-workflow/executions/[a-f0-9]{32}",arguments[3])
-            and Path(kw.get("cwd", "")).resolve()==Path(__file__).resolve().parents[1]
-            and not kw.get("shell") and "env" not in kw):
-            # Only the exact disposable persistence probe, which independently
-            # blocks sockets/subprocesses and checks fixture credentials/path.
+        if (arguments[:3]==[sys.executable,"-m","tests.review_workflow_reopen_probe"]
+            and ((len(arguments)==4 and
+                  (arguments[3]=="/review-workflow/playbooks" or
+                   re.fullmatch(r"/review-workflow/executions/[a-f0-9]{32}",arguments[3])))
+                 or (len(arguments)==5 and arguments[3]=="--first-write" and arguments[4] in {"0","1","2"}))
+            and not a and set(kw)=={"cwd","stdout","stderr","text"}
+            and Path(kw["cwd"]).resolve()==Path(__file__).resolve().parents[1]
+            and kw["stdout"]==subprocess.PIPE and kw["stderr"]==subprocess.PIPE
+            and kw["text"] is True):
+            # Only fixed, disposable workflow probe modes. The child blocks
+            # sockets/subprocesses itself and verifies synthetic scope/path.
             return real_popen(arguments,*a,**kw)
         if tshark and arguments and Path(arguments[0]).resolve()==Path(tshark).resolve() and "-r" in arguments and "-i" not in arguments and "-w" not in arguments:
             idx=arguments.index("-r")

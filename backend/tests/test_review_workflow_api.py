@@ -19,6 +19,7 @@ OWNER = "11111111-1111-4111-8111-111111111111"
 PROJECT = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
 TOKEN = "local-fixture-token-no-production-0123456789"
+EVIDENCE_KEY = "isolated-test-evidence-key-0123456789"
 PREFIX = "/review-workflow"
 
 def fresh_app():
@@ -32,7 +33,7 @@ def fresh_app():
 def api(monkeypatch,tmp_path):
     data = tmp_path / "data"
     for k,v in {"NETFUSION_DATA_DIR": str(data), "NETFUSION_OWNER_ID": OWNER, "NETFUSION_PROJECT_ID": PROJECT,
-                "NETFUSION_SERVICE_TOKEN": TOKEN,"NETFUSION_EVIDENCE_KEY":"isolated-test-evidence-key-0123456789"}.items():
+                "NETFUSION_SERVICE_TOKEN": TOKEN,"NETFUSION_EVIDENCE_KEY":EVIDENCE_KEY}.items():
         monkeypatch.setenv(k,v)
     fixtures = tmp_path / "fixtures"
     build_fixture(fixtures)
@@ -204,10 +205,8 @@ def test_rejected_initial_write_does_not_poison_project(api):
     assert checked(c.get(PREFIX+"/dashboard",headers=h))["playbooks"] == 0
     assert c.post(PREFIX+"/playbooks",headers=h,json={"title":" ","steps":["Review"]}).status_code == 422
     saved = draft(c,h)
-    result = subprocess.run([sys.executable,"-c",
-        "import sys,json; from tests.test_review_workflow_api import fresh_app; from fastapi.testclient import TestClient; "
-        "r=TestClient(fresh_app()).get(sys.argv[1],headers=json.loads(sys.argv[2])); assert r.status_code==200,r.text; print(json.dumps(r.json()))",
-        PREFIX+"/playbooks",json.dumps(h)],cwd=Path(__file__).resolve().parents[1],check=True,capture_output=True,text=True)
+    result = subprocess.run([sys.executable,"-m","tests.review_workflow_reopen_probe",PREFIX+"/playbooks"],
+        cwd=Path(__file__).resolve().parents[1],check=True,capture_output=True,text=True)
     assert json.loads(result.stdout)["playbooks"][0]["id"] == saved["id"]
     assert not list(data.glob("review_workflow/*/.workflow-init-*"))
 
@@ -229,23 +228,7 @@ def test_first_writes_in_independent_processes_never_replace_state(api):
     assert not list(data.glob("review_workflow/*/workflow.sqlite3"))
     backend = Path(__file__).resolve().parents[1]
     barrier = data/"first-writers-go"
-    code = """
-import json,sys,time
-from pathlib import Path
-from tests.test_review_workflow_api import fresh_app
-from fastapi.testclient import TestClient
-ready,go,title,h = sys.argv[1:]
-client = TestClient(fresh_app())
-Path(ready).touch()
-deadline = time.monotonic()+30
-while not Path(go).exists():
-    assert time.monotonic()<deadline
-    time.sleep(.02)
-response=client.post("/review-workflow/playbooks",headers=json.loads(h),json={"title":title,"steps":["Review evidence"]})
-assert response.status_code==200,response.text
-print(json.dumps(response.json()))
-"""
-    workers = [subprocess.Popen([sys.executable,"-c",code,str(data/f"ready-{i}"),str(barrier),f"concurrent-{i}",json.dumps(h)],
+    workers = [subprocess.Popen([sys.executable,"-m","tests.review_workflow_reopen_probe","--first-write",str(i)],
                                 cwd=backend,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                for i in range(3)]
     try:
