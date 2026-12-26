@@ -1,3 +1,3 @@
-import UnavailableCapability from "@/components/project/UnavailableCapability";
-import { requireProjectPage } from "@/lib/project-page-access";
-export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="Execution Monitor" description="Automated executions are unavailable. No automated response is performed."/>;}
+import ReviewWorkflowClient from "@/components/review-workflow/ReviewWorkflowClient";
+import {requireProjectPage} from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string,playbookId:string}>}){const {id,playbookId}=await params;const {role}=await requireProjectPage(id);return <ReviewWorkflowClient projectId={id} role={role} mode="executions" executionId={playbookId}/>;}

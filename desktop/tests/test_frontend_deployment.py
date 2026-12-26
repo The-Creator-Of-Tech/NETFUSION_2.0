@@ -1,5 +1,7 @@
 """Synthetic exact lock closure tests; real Windows service gate runs the app."""
 import json
+import hashlib
+import zipfile
 from pathlib import Path
 import runpy
 import tempfile
@@ -35,6 +37,31 @@ class LockedClosure(unittest.TestCase):
             self.assertTrue((output/path/"fixture.js").is_file())
         for path in ["node_modules/lib","node_modules/dev-only","node_modules/absent"]:
             self.assertFalse((output/path).exists())
+    def test_supplemental_source_notices_verify_exact_installed_bytes(self):
+        root=self.front/"node_modules/prisma"
+        header=b"/* Copyright attribution fixture */"
+        binary=header+b"\nunchanged source"
+        (root/"fixture.js").write_bytes(binary)
+        document=b"Original attribution document"
+        (root/"README.md").write_bytes(document)
+        record={"integrity":"fixture-integrity","notices":[
+            {"kind":"text","filename":"LICENSE.extra.txt","source":"https://github.com/fixture/source","content":"License text","sha256":hashlib.sha256(b"License text").hexdigest(),"blob_sha":deploy["_git_blob_sha"](b"License text")},
+            {"kind":"headers","filename":"NOTICE.headers.txt","source":"https://registry.npmjs.org/fixture","files":[{"path":"fixture.js","blob_sha":deploy["_git_blob_sha"](binary),"header_sha256":hashlib.sha256(header).hexdigest()}]},
+            {"kind":"installed-document","filename":"README.md","source":"https://github.com/fixture/source","blob_sha":deploy["_git_blob_sha"](document),"sha256":hashlib.sha256(document).hexdigest()}]}
+        archive=Path(self.tmp.name)/"notices.zip"
+        with zipfile.ZipFile(archive,"x") as z:
+            readme="node_modules/prisma/README.md"
+            z.write(root/"README.md",readme)
+            summary=deploy["_supplemental_package_notices"](z,root,"node_modules/prisma",{"integrity":"fixture-integrity"},record,[readme])
+            self.assertEqual(len(summary),3)
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual(z.namelist().count(readme),1)
+            self.assertIn(header,z.read("node_modules/prisma/NOTICE.headers.txt"))
+            self.assertEqual(z.read("node_modules/prisma/LICENSE.extra.txt"),b"License text")
+        (root/"fixture.js").write_bytes(binary+b" altered")
+        with zipfile.ZipFile(Path(self.tmp.name)/"tampered.zip","x") as z:
+            with self.assertRaises(ValueError):
+                deploy["_supplemental_package_notices"](z,root,"node_modules/prisma",{"integrity":"fixture-integrity"},record,[])
     def test_missing_required_dependency_fails(self):
         self.entries["node_modules/prisma"]["dependencies"]["missing"]="1.0"
         self.write_lock()

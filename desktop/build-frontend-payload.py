@@ -14,6 +14,7 @@ import runpy
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -97,6 +98,7 @@ def main():
         for name in ("empty-user.npmrc","empty-global.npmrc"):(cache/name).write_text("",encoding="ascii")
         env=helper["build_environment"](os.environ,cache)
         env["NETFUSION_BUILD_STANDALONE"]="1"
+        run([sys.executable, "-B", front/"vendor/build-local-hsl.py"],front,env)
         run([npm,"ci","--no-audit","--no-fund"],front,env)
         run([node,front/"node_modules/prisma/build/index.js","generate"],front,env)
         run([npm,"run","build"],front,env)

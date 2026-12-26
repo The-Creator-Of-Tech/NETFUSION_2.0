@@ -72,6 +72,9 @@ services:
       NETFUSION_NMAP_PATH: /usr/bin/nmap
       NETFUSION_ALLOWED_CIDRS: ""
       NETFUSION_ENABLE_LIVE_CAPTURE: "0"
+      # This container deliberately has no raw-packet privileges. Use native
+      # authorized capture or an explicitly provisioned isolated capture host.
+      NETFUSION_ENABLE_BOUNDED_CAPTURE: "0"
       NETFUSION_ALLOW_EXTERNAL_AI: "0"
       NETFUSION_ALLOW_EXTERNAL_LOOKUPS: "0"
     read_only: true

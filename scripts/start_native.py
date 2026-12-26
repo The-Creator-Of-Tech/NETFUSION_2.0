@@ -53,6 +53,15 @@ common={**os.environ, "PYTHONDONTWRITEBYTECODE":"1", **{k:cfg[k] for k in ("NETF
     "PRISMA_API_BASE_URL":"http://127.0.0.1:4000", "NETFUSION_DATA_DIR":str(RUNTIME/"evidence"),
     "NETFUSION_SQLITE_URL":"file:"+str(RUNTIME/"legacy.db").replace("\\","/"),
     "NETFUSION_ALLOWED_CIDRS":"", "NETFUSION_ENABLE_LIVE_CAPTURE":"0", "NETFUSION_ALLOW_EXTERNAL_AI":"0", "NETFUSION_ALLOW_EXTERNAL_LOOKUPS":"0"}
+# The verified workbench is separate from disabled legacy capture. Native
+# installations offer only loopback by default; each session needs explicit
+# authorization and bounded scope. Exact non-loopback interface/CIDR allowlists
+# can only come from the private operator-controlled native configuration.
+common["NETFUSION_ENABLE_BOUNDED_CAPTURE"] = native.get("NETFUSION_ENABLE_BOUNDED_CAPTURE", "1")
+if common["NETFUSION_ENABLE_BOUNDED_CAPTURE"] not in {"0", "1"}:
+    raise SystemExit("NETFUSION_ENABLE_BOUNDED_CAPTURE must be 0 or 1")
+common["NETFUSION_CAPTURE_INTERFACES"] = native.get("NETFUSION_CAPTURE_INTERFACES", "")
+common["NETFUSION_CAPTURE_CIDRS"] = native.get("NETFUSION_CAPTURE_CIDRS", "")
 common["NETFUSION_TSHARK_PATH"]=native.get("TSHARK_PATH") or shutil.which("tshark") or ("C:/Program Files/Wireshark/tshark.exe" if os.name=="nt" else "tshark")
 common["NETFUSION_NMAP_PATH"]=native.get("NMAP_COMMAND") or shutil.which("nmap") or "nmap"
 # No user secrets are printed, and only child-process environments receive credentials.
@@ -116,6 +125,7 @@ if not prepared:
         print("Verified bundled standalone frontend; no frontend npm install or build needed.",flush=True)
     else:
         phase("FRONTEND")
+        run([sys.executable, "-B", FRONT / "vendor/build-local-hsl.py"], FRONT, build_fe)
         run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
         prisma(FRONT, ["generate"],build_fe)
         run([npm,"run","build"],FRONT,build_fe)

@@ -2,6 +2,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node package.json package-lock.json ./
+COPY --chown=node:node vendor/ ./vendor/
 RUN npm ci --no-audit --no-fund
 COPY --chown=node:node . .
 RUN npx prisma generate

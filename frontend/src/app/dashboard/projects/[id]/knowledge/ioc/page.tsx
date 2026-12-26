@@ -1,3 +1,7 @@
-import UnavailableCapability from "@/components/project/UnavailableCapability";
-import { requireProjectPage } from "@/lib/project-page-access";
-export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;await requireProjectPage(id);return <UnavailableCapability projectId={id} title="IOC Explorer" description="IOC enrichment is unavailable until supported by verified, source-linked indicators."/>;}
+import CatalogWorkbench from "@/components/catalog/CatalogWorkbench";
+import {requireProjectPage} from "@/lib/project-page-access";
+export const dynamic="force-dynamic";
+export default async function Page({params}:{params:Promise<{id:string}>}){
+ const {id}=await params;const {role}=await requireProjectPage(id);
+ return <CatalogWorkbench projectId={id} mode="ioc" configured={id===process.env.NETFUSION_PROJECT_ID} canWrite={role!=="VIEWER"}/>;
+}

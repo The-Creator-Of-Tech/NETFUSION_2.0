@@ -110,8 +110,17 @@ app.include_router(root_router)
 from api.evidence.compare_router import router as evidence_compare_router
 app.include_router(evidence_compare_router)
 
+from api.evidence.capture_workbench_router import router as capture_workbench_router
+app.include_router(capture_workbench_router)
+
 from api.evidence.telemetry_router import router as telemetry_router
 app.include_router(telemetry_router)
+
+from api.review_workflow.router import router as review_workflow_router
+app.include_router(review_workflow_router)
+
+from api.catalog.router import router as catalog_router
+app.include_router(catalog_router)
 
 from netfusion_ai.reasoning.api import router as atre_reasoning_router
 app.include_router(atre_reasoning_router)

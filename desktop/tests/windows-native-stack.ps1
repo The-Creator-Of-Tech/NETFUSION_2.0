@@ -291,6 +291,7 @@ $appChild = $null
 $serviceChild = $null
 $readyMarker = Join-Path $fixture 'desktop-native.ready'
 $loopbackProof = Join-Path $fixture 'actual-loopback-proof.json'
+$restoredProof = Join-Path $fixture 'restored-capabilities-proof.json'
 $pgStarted = $false
 $mysqlRootSet = $false
 
@@ -387,6 +388,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
         Invoke-Checked $python @('scripts/smoke.py')
         Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')
         Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof)
         Stop-ServiceOnlyAndAssert $serviceChild
         Stop-Owned $serviceChild
         $serviceChild = $null
@@ -405,6 +407,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
         }
         Invoke-Checked $python @('scripts/smoke.py')
         Invoke-Checked $python @('scripts/analyst_smoke.py','--disposable-pilot','--verify-cli-persisted')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--verify-persisted')
         Stop-ServiceOnlyAndAssert $serviceChild
         Stop-Owned $serviceChild
         $serviceChild = $null
@@ -447,6 +450,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     Invoke-Checked $python @('scripts/smoke.py')
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--actual-loopback', '--loopback-proof', $loopbackProof)
     Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
+    Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--actual-bounded-loopback')
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
@@ -457,6 +461,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
     Wait-DesktopReady $appChild $readyMarker
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--verify-loopback-proof', $loopbackProof)
+    Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--verify-persisted')
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
@@ -511,7 +516,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # runner. Avoid recursive deletion if a DB lock survives; CI itself is
     # ephemeral. Do not upload private configs/logs/fixture databases.
     if ($ServiceOnlyOffline) { $env:NF_MANAGED_WORKSPACE = $null; $env:NF_PREBUILT_FRONTEND_READY = $null }
-    foreach ($path in @($pgPwFile,$mysqlClient,$loopbackProof,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'),(Join-Path $repo '.managed-workspace'))) {
+    foreach ($path in @($pgPwFile,$mysqlClient,$loopbackProof,$restoredProof,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'),(Join-Path $repo '.managed-workspace'))) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
     }
 }

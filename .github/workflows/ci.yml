@@ -22,6 +22,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - run: python3 vendor/build-local-hsl.py
       - run: npm ci --no-audit --no-fund
       - run: npx prisma generate
       - run: npm run check:ts
@@ -85,10 +86,15 @@ jobs:
         run: python3 scripts/analyst_pivot_smoke.py --disposable-pilot
       - name: Browser telemetry triage acceptance
         run: python3 scripts/telemetry_browser.py --disposable-pilot --screenshot /tmp/netfusion-ux/netfusion-telemetry-desktop.png
+      - name: Restored capability acceptance (real HTTP, source-provenance and reviewed execution)
+        run: python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-restored-proof.json
+      - name: Restored capability browser acceptance (all 15 UI workspaces)
+        run: python3 scripts/restored_capabilities_browser.py --disposable-pilot --proof /tmp/netfusion-restored-proof.json --screenshots /tmp/netfusion-ux
       - name: Restart collector and verify durable evidence
         run: |
           docker compose restart backend
           python3 scripts/analyst_smoke.py --disposable-pilot --verify-persisted
+          python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-restored-proof.json --verify-persisted
       - name: Independent release gates (disposable stack)
         run: python3 scripts/release_gate.py --disposable-pilot --compose-project netfusion2
       - name: Preserve synthetic evidence UI proof
@@ -169,6 +175,7 @@ jobs:
           done
           python3 scripts/smoke.py
           python3 scripts/analyst_smoke.py --disposable-pilot
+          python3 scripts/restored_capabilities_smoke.py --disposable-pilot --proof /tmp/netfusion-native-restored-proof.json
       - name: Collect redacted native failure diagnostics
         if: failure()
         run: |

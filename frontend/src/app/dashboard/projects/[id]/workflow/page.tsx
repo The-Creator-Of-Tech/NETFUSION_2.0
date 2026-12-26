@@ -1,17 +1,3 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
-import { Suspense } from "react";
-import WorkflowDashboardClient from "@/components/workflow/WorkflowDashboardClient";
-
-interface Props { params: Promise<{ id: string }> }
-
-export default async function WorkflowPage({ params: promisedParams }: Props) {
-  const params=await promisedParams;
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  return (
-    <Suspense>
-      <WorkflowDashboardClient projectId={params.id} />
-    </Suspense>
-  );
-}
+import ReviewWorkflowClient from "@/components/review-workflow/ReviewWorkflowClient";
+import {requireProjectPage} from "@/lib/project-page-access";
+export default async function Page({params}:{params:Promise<{id:string}>}){const {id}=await params;const {role}=await requireProjectPage(id);return <ReviewWorkflowClient projectId={id} role={role} mode="dashboard"/>;}

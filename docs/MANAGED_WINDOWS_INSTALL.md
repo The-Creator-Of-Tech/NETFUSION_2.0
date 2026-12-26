@@ -191,6 +191,18 @@ engines, bootstrap and all protected files are included in the v2 prepared
 receipt, without a route-cache exclusion. Ordinary CLI and Docker builds remain
 unchanged. The frontend binds only to 127.0.0.1.
 
+The prepared receipt binds frontend source and Prisma inputs, dependency lock,
+verified notices, Next/PostCSS/Tailwind/ESLint/TypeScript configuration and the
+currently tracked root TypeScript build-check utilities. Optional `frontend/public`
+is explicitly represented as absent or hashed as a complete directory (including
+an empty directory). Source coverage is deliberately explicit, not a hash of
+all development files: generated `next-env.d.ts`, `.next` and TypeScript build
+metadata are excluded as mutable build outputs; the browser acceptance Python
+test suite is not a Next build input. Update the input list when tracked root
+TypeScript build sources change. The full prepared-artifact digest is unchanged.
+On first launch the post-extraction tree hash and file inventory check run on a
+worker thread with progress and cancellation; the desktop never skips them.
+
 Local Linux experimental measurements of the exact locked Next build reduced
 frontend production server assets to approximately 2,600 files and 83 MiB,
 plus about 4,474 migration-closure files and 158 MiB, versus more than 32,000

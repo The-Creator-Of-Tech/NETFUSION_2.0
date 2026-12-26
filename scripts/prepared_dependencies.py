@@ -88,12 +88,32 @@ def input_fingerprint(root, runtime_version, inventory=None):
     for relative in (
         ".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py", "scripts/frontend_deployment.py",
         "frontend/package.json", "frontend/package-lock.json", "frontend/next.config.mjs",
-        "frontend/tsconfig.json", "frontend/src", "frontend/prisma", "frontend/third-party-notices",
+        "frontend/tsconfig.json", "frontend/postcss.config.mjs", "frontend/tailwind.config.ts",
+        "frontend/.eslintrc.json", "frontend/src", "frontend/prisma", "frontend/third-party-notices", "frontend/vendor",
+        # These exact tracked root TS files are included in Next's type-check scope.
+        # Do not walk all of frontend: next-env.d.ts, .next, caches and other generated
+        # build outputs are not source inputs. Keep this explicit list in sync with
+        # tracked root build/type-check sources when the managed source layout changes.
+        "frontend/check_cs.ts", "frontend/describe_cs.ts", "frontend/scratch_inspect.ts",
+        "frontend/verify_dashboard_integration.ts", "frontend/verify_investigation_integration.ts",
+        "frontend/vitest.config.ts",
         "backend/package.json", "backend/package-lock.json", "backend/requirements.txt",
         "backend/requirements.lock.txt", "backend/tsconfig.json", "backend/src",
         "backend/prisma", "backend/schema.sqlite.backup.prisma",
     ):
         _entry_digest(root / relative, digest, relative, set(), inventory=inventory)
+    # Public assets are copied into the managed standalone deployment when present.
+    # Distinguish absence from an empty directory, and never follow a redirect.
+    relative = "frontend/public"
+    try:
+        info = os.lstat(root / relative)
+    except FileNotFoundError:
+        digest.update(relative.encode("utf-8")); digest.update(b"\0A")
+        if inventory is not None: inventory[relative] = "absent"
+    else:
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Frontend public input must be a normal directory.")
+        _entry_digest(root / relative, digest, relative, set(), info=info, inventory=inventory)
     return digest.hexdigest()
 
 

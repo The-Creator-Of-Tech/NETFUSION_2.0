@@ -1,5 +1,6 @@
 """All root backend tests, with outbound network and live collectors blocked."""
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -33,6 +34,13 @@ def safe_popen(args,*a,**kw):
         arguments=list(args)
         if arguments==[sys.executable,"-c","import time; time.sleep(10)"]:
             return real_popen(arguments,*a,**kw)
+        if (len(arguments)==4 and arguments[:3]==[sys.executable,"-m","tests.review_workflow_reopen_probe"]
+            and re.fullmatch(r"/review-workflow/executions/[a-f0-9]{32}",arguments[3])
+            and Path(kw.get("cwd", "")).resolve()==Path(__file__).resolve().parents[1]
+            and not kw.get("shell") and "env" not in kw):
+            # Only the exact disposable persistence probe, which independently
+            # blocks sockets/subprocesses and checks fixture credentials/path.
+            return real_popen(arguments,*a,**kw)
         if tshark and arguments and Path(arguments[0]).resolve()==Path(tshark).resolve() and "-r" in arguments and "-i" not in arguments and "-w" not in arguments:
             idx=arguments.index("-r")
             local=Path(arguments[idx+1]).resolve()
@@ -49,5 +57,8 @@ class FailSkip:
             session.exitstatus=1
 
 # Invocation: python -m tests.run_offline_suite
-code=pytest.main(["-q","-p","no:cacheprovider","--strict-markers","tests"],plugins=[FailSkip()])
+# The only intentional deselection is the real licensed/authorized loopback
+# capture. The outbound-blocked offline suite cannot create live traffic;
+# the real native Windows gate exercises it through the authenticated API.
+code=pytest.main(["-q","-p","no:cacheprovider","--strict-markers","--deselect=tests/test_capture_workbench_api.py::test_actual_local_loopback_capture","tests"],plugins=[FailSkip()])
 raise SystemExit(code)

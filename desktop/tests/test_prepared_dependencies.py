@@ -17,11 +17,15 @@ class PreparedDependencies(unittest.TestCase):
         self.root = Path(self.tmp.name)
         for rel in (".managed-workspace", "scripts/start_native.py", "scripts/prepared_dependencies.py", "scripts/frontend_deployment.py",
                     "frontend/package.json", "frontend/package-lock.json", "frontend/next.config.mjs",
-                    "frontend/tsconfig.json", "backend/package.json", "backend/package-lock.json",
+                    "frontend/tsconfig.json", "frontend/postcss.config.mjs", "frontend/tailwind.config.ts",
+                    "frontend/.eslintrc.json", "frontend/check_cs.ts", "frontend/describe_cs.ts",
+                    "frontend/scratch_inspect.ts", "frontend/verify_dashboard_integration.ts",
+                    "frontend/verify_investigation_integration.ts", "frontend/vitest.config.ts",
+                    "backend/package.json", "backend/package-lock.json",
                     "backend/requirements.txt", "backend/requirements.lock.txt", "backend/tsconfig.json",
                     "backend/schema.sqlite.backup.prisma"):
             self.file(rel)
-        for rel in ("frontend/src", "frontend/prisma", "frontend/third-party-notices", "backend/src", "backend/prisma",
+        for rel in ("frontend/src", "frontend/prisma", "frontend/third-party-notices", "frontend/vendor", "backend/src", "backend/prisma",
                     "runtime/venv", "backend/node_modules", "backend/dist", "runtime/frontend-prepared/app/node_modules",
                     "runtime/frontend-prepared/app/.next", "runtime/frontend-prepared/migrations/node_modules"):
             self.file(rel+"/fixture")
@@ -53,6 +57,60 @@ class PreparedDependencies(unittest.TestCase):
         cache.write_receipt(self.root,self.receipt,self.version)
         (self.root/"backend/dist/fixture").unlink()
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+    def test_frontend_build_and_typecheck_input_changes_invalidate_receipt(self):
+        for rel in ("frontend/postcss.config.mjs", "frontend/tailwind.config.ts", "frontend/.eslintrc.json",
+                    "frontend/check_cs.ts", "frontend/describe_cs.ts", "frontend/scratch_inspect.ts",
+                    "frontend/verify_dashboard_integration.ts", "frontend/verify_investigation_integration.ts",
+                    "frontend/vitest.config.ts"):
+            with self.subTest(path=rel):
+                cache.write_receipt(self.root,self.receipt,self.version)
+                self.assertTrue(cache.valid_receipt(self.root,self.receipt,self.version))
+                self.file(rel,"altered!")
+                self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+                cache.write_receipt(self.root,self.receipt,self.version)
+                (self.root/rel).unlink()
+                self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+                self.file(rel)
+    def test_optional_public_presence_and_content_invalidate_receipt(self):
+        public = self.root/"frontend/public"
+        inventory = {}
+        absent = cache.input_fingerprint(self.root,self.version,inventory)
+        self.assertEqual(inventory["frontend/public"],"absent")
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.assertTrue(cache.valid_receipt(self.root,self.receipt,self.version))
+        public.mkdir()
+        inventory = {}
+        empty = cache.input_fingerprint(self.root,self.version,inventory)
+        self.assertNotEqual(absent,empty)
+        self.assertEqual(inventory["frontend/public"],"directory")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+        cache.write_receipt(self.root,self.receipt,self.version)
+        asset = self.file("frontend/public/static/asset.txt")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.file("frontend/public/static/asset.txt","altered!")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+        cache.write_receipt(self.root,self.receipt,self.version)
+        asset.unlink()
+        asset.parent.rmdir()
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+        cache.write_receipt(self.root,self.receipt,self.version)
+        public.rmdir()
+        self.assertEqual(absent,cache.input_fingerprint(self.root,self.version))
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+    def test_public_redirect_or_nondirectory_refused(self):
+        self.file("frontend/public")
+        with self.assertRaises(ValueError): cache.input_fingerprint(self.root,self.version)
+        public = self.root/"frontend/public"
+        public.unlink()
+        try: public.symlink_to(self.root/"frontend/src",target_is_directory=True)
+        except (OSError,NotImplementedError): self.skipTest("symlink creation unavailable")
+        with self.assertRaises(ValueError): cache.input_fingerprint(self.root,self.version)
+    def test_generated_frontend_build_files_are_not_source_inputs(self):
+        cache.write_receipt(self.root,self.receipt,self.version)
+        for rel in ("frontend/next-env.d.ts", "frontend/.next/types/generated.ts", "frontend/tsconfig.tsbuildinfo"):
+            self.file(rel,"generated")
+        self.assertTrue(cache.valid_receipt(self.root,self.receipt,self.version))
     def test_original_ordered_full_content_digest_is_unchanged(self):
         # Independent original implementation, including directory names and
         # full file hashes; not another call to the optimized implementation.
@@ -93,6 +151,10 @@ class PreparedDependencies(unittest.TestCase):
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
         cache.write_receipt(self.root,self.receipt,self.version)
         self.file("frontend/third-party-notices/fixture", "modified notice")
+        self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
+    def test_local_vendor_source_changes_invalidate_receipt(self):
+        cache.write_receipt(self.root,self.receipt,self.version)
+        self.file("frontend/vendor/fixture", "modified local package")
         self.assertFalse(cache.valid_receipt(self.root,self.receipt,self.version))
     def test_redirected_artifact_refused(self):
         link=self.root/"runtime/frontend-prepared/app/node_modules/redirected"

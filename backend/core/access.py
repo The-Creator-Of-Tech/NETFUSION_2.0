@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import tempfile
 import uuid
 
 from fastapi import HTTPException
@@ -22,7 +23,11 @@ MAX_UPLOAD = 32 * 1024 * 1024
 MAX_COMPARE_UPLOAD = 24 * 1024 * 1024
 MAX_TELEMETRY_UPLOAD = 8 * 1024 * 1024
 MAX_TELEMETRY_MULTIPART = MAX_TELEMETRY_UPLOAD + 65536
+MAX_CAPTURE_WORKBENCH_MULTIPART = 24 * 1024 * 1024 + 65536
+MAX_CATALOG_IMPORT = 64 * 1024 * 1024
 _telemetry_intake_slots = threading.BoundedSemaphore(2)
+_capture_intake_slots = threading.BoundedSemaphore(2)
+_catalog_intake_slots = threading.BoundedSemaphore(1)
 MAX_JSON = 2 * 1024 * 1024
 MAX_STORAGE = 512 * 1024 * 1024
 _storage_lock = threading.Lock()
@@ -88,8 +93,8 @@ def install_boundary(app):
         if request.url.path == "/health/liveness":
             return await call_next(request)
         marker = None
-        telemetry_slot = False
-        telemetry_overflow = False
+        intake_slot = None
+        intake_body = None
         try:
             token = service_token()
             scope = configured_scope()
@@ -138,36 +143,68 @@ def install_boundary(app):
                 raise HTTPException(503, "External lookups are disabled for this pilot")
             if request.method not in {"GET","HEAD","OPTIONS"}:
                 ct = request.headers.get("content-type","")
-                telemetry_intake = path == "/telemetry/import" and request.method == "POST"
-                if telemetry_intake and not ct.lower().startswith("multipart/form-data"):
-                    raise HTTPException(415,"Telemetry intake requires multipart/form-data")
-                maximum = MAX_TELEMETRY_MULTIPART if telemetry_intake else ((2 * MAX_COMPARE_UPLOAD + 131072 if path == "/evidence/compare" else MAX_UPLOAD + 65536) if ct.startswith("multipart/") else MAX_JSON)
+                # Only these fixed authenticated upload routes admit larger bodies.
+                # A separate admission cap applies before the downstream parser or
+                # spool can allocate bytes; the receive wrapper also counts actual
+                # chunks, even when a client lies about Content-Length.
+                intake = None
+                if request.method == "POST":
+                    if path == "/telemetry/import":
+                        intake = (MAX_TELEMETRY_MULTIPART, _telemetry_intake_slots, "multipart/form-data")
+                    elif path == "/capture-workbench/import":
+                        intake = (MAX_CAPTURE_WORKBENCH_MULTIPART, _capture_intake_slots, "multipart/form-data")
+                    elif path in {"/catalog/import/nvd-cve", "/catalog/import/mitre-enterprise", "/catalog/import/threatfox"}:
+                        intake = (MAX_CATALOG_IMPORT, _catalog_intake_slots, "application/octet-stream")
+                if intake and ct.split(";",1)[0].strip().lower() != intake[2]:
+                    raise HTTPException(415, "Unexpected intake Content-Type")
+                maximum = intake[0] if intake else ((2 * MAX_COMPARE_UPLOAD + 131072 if path == "/evidence/compare" else MAX_UPLOAD + 65536) if ct.startswith("multipart/") else MAX_JSON)
                 declared = request.headers.get("content-length")
                 if declared is not None:
                     try: length = int(declared)
                     except ValueError: raise HTTPException(400, "Invalid Content-Length")
                     if length < 0 or length > maximum:
                         raise HTTPException(413, "Request exceeds pilot size limit")
-                elif telemetry_intake or ct.startswith("multipart/"):
-                    # Chunked multipart must not spool an unbounded body.
+                elif intake or ct.startswith("multipart/"):
+                    # Chunked intake must not spool an unbounded body.
                     raise HTTPException(411, "Upload requires Content-Length")
-                if telemetry_intake:
-                    # Admit only after authentication and declared length validation,
-                    # before Starlette's multipart parser can allocate/spool files.
-                    if not _telemetry_intake_slots.acquire(blocking=False):
-                        raise HTTPException(429,"Telemetry intake workers busy")
-                    telemetry_slot = True
+                if intake:
+                    limit, semaphore, _ = intake
+                    if not semaphore.acquire(blocking=False):
+                        raise HTTPException(429, "Intake workers busy")
+                    intake_slot = semaphore
+                    # Receive and bound the real body before invoking the parser.
+                    # Spool at most the admitted limit, with small memory use. Raising
+                    # inside Starlette's downstream receive task can become an
+                    # ExceptionGroup instead of a clean 413, especially for raw
+                    # JSON dataset exports. Replay only the successfully bounded
+                    # bytes to the downstream request and never trust declared size.
                     receive = request._receive
                     received = 0
-                    async def bounded_receive():
-                        nonlocal received, telemetry_overflow
+                    intake_body = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b")
+                    while True:
                         msg = await receive()
-                        if msg["type"]=="http.request":
-                            received += len(msg.get("body",b""))
-                            if received > MAX_TELEMETRY_MULTIPART:
-                                telemetry_overflow = True
-                                raise HTTPException(413,"Telemetry multipart body exceeds size limit")
-                        return msg
+                        if msg["type"] != "http.request":
+                            raise HTTPException(400, "Upload interrupted")
+                        chunk = msg.get("body", b"")
+                        received += len(chunk)
+                        if received > limit or received > length:
+                            raise HTTPException(413, "Intake body exceeds declared or allowed size")
+                        intake_body.write(chunk)
+                        if not msg.get("more_body", False):
+                            break
+                    if received != length:
+                        raise HTTPException(400, "Intake body does not match Content-Length")
+                    intake_body.seek(0)
+                    replayed = 0
+                    replay_complete = False
+                    async def bounded_receive():
+                        nonlocal replayed, replay_complete
+                        if replay_complete:
+                            return await receive()
+                        chunk = intake_body.read(min(65536, received - replayed))
+                        replayed += len(chunk)
+                        replay_complete = replayed == received
+                        return {"type":"http.request", "body":chunk, "more_body":not replay_complete}
                     request._receive = bounded_receive
                 if "application/json" in ct:
                     # Read a bounded stream and hand it to the downstream app.
@@ -185,16 +222,14 @@ def install_boundary(app):
                     except (ValueError, RecursionError):
                         raise HTTPException(400, "Invalid JSON")
             result = await call_next(request)
-            # The current FastAPI/Starlette parser can wrap receive-limit
-            # exceptions into a generic 400. Preserve the explicit safe status.
-            if telemetry_overflow:
-                return JSONResponse({"detail":"Telemetry multipart body exceeds size limit"}, status_code=413)
             return result
         except HTTPException as e:
             return JSONResponse({"detail": e.detail}, status_code=e.status_code)
         finally:
-            if telemetry_slot:
-                _telemetry_intake_slots.release()
+            if intake_body is not None:
+                intake_body.close()
+            if intake_slot is not None:
+                intake_slot.release()
             if marker is not None:
                 _scope.reset(marker)
 

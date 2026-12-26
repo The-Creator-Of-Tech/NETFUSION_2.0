@@ -580,22 +580,40 @@ internal static class ManagedSetup
         progress.Report("Verifying bundled frontend package…");
         await VerifyArchive(archive, payload, token);
         await PrepareVerifiedTreeAsync(archive, payload, target, progress, token);
-        if (!PrivateTreeMatches(target,payload,token) ||
-            File.ReadAllText(Path.Combine(target,"layout.txt")) != "frontend-standalone-v1" ||
-            !File.Exists(Path.Combine(target,"app","bootstrap.cjs")) ||
-            !File.Exists(Path.Combine(target,"app",".next","BUILD_ID")) ||
-            !File.Exists(Path.Combine(target,"migrations","node_modules","prisma","build","index.js")) ||
-            !File.Exists(Path.Combine(target,"third-party-notices.zip")))
-            throw new InvalidDataException("Bundled frontend extracted layout is incomplete.");
-        long foundSize=0; int foundCount=0;
-        foreach (var file in new DirectoryInfo(target).EnumerateFiles("*",SearchOption.AllDirectories))
+        // Keep the complete post-promotion verification, but run it off the
+        // WinForms UI thread so progress and cancellation remain responsive.
+        progress.Report("Verifying extracted bundled frontend files…");
+        await Task.Run(() =>
         {
             token.ThrowIfCancellationRequested();
-            if (file.FullName.Equals(Path.Combine(target,".runtime-integrity"),StringComparison.OrdinalIgnoreCase)) continue;
-            foundCount++; foundSize+=file.Length;
-        }
-        if (foundCount != count || foundSize != total)
-            throw new InvalidDataException("Bundled frontend extracted file inventory mismatch.");
+            if (!PrivateTreeMatches(target,payload,token,progress) ||
+                File.ReadAllText(Path.Combine(target,"layout.txt")) != "frontend-standalone-v1" ||
+                !File.Exists(Path.Combine(target,"app","bootstrap.cjs")) ||
+                !File.Exists(Path.Combine(target,"app",".next","BUILD_ID")) ||
+                !File.Exists(Path.Combine(target,"migrations","node_modules","prisma","build","index.js")) ||
+                !File.Exists(Path.Combine(target,"third-party-notices.zip")))
+                throw new InvalidDataException("Bundled frontend extracted layout is incomplete.");
+            progress.Report("Checking bundled frontend file inventory…");
+            long foundSize=0; int foundCount=0;
+            var timing = Stopwatch.StartNew();
+            long nextProgress = 5000;
+            string marker = Path.Combine(target,".runtime-integrity");
+            foreach (var file in new DirectoryInfo(target).EnumerateFiles("*",SearchOption.AllDirectories))
+            {
+                token.ThrowIfCancellationRequested();
+                if (file.FullName.Equals(marker,StringComparison.OrdinalIgnoreCase)) continue;
+                foundCount++; foundSize+=file.Length;
+                if (timing.ElapsedMilliseconds >= nextProgress)
+                {
+                    progress.Report($"Checking bundled frontend inventory: {foundCount:N0} of {count:N0} files…");
+                    nextProgress = timing.ElapsedMilliseconds + 5000;
+                }
+            }
+            if (foundCount != count || foundSize != total)
+                throw new InvalidDataException("Bundled frontend extracted file inventory mismatch.");
+            token.ThrowIfCancellationRequested();
+        }, token);
+        token.ThrowIfCancellationRequested();
         progress.Report("Verified bundled standalone frontend ready; no frontend compilation needed.");
         return true;
     }

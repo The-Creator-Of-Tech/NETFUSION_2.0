@@ -134,6 +134,69 @@ def _verified_unoptimized(standalone):
     return settings.get("images",{}).get("unoptimized") is True
 
 
+def _git_blob_sha(content):
+    return hashlib.sha1(f"blob {len(content)}\0".encode("ascii") + content, usedforsecurity=False).hexdigest()
+
+
+def _notice_source_file(root, relative):
+    # Verify each ordinary path component before reading the installed source.
+    parts = relative.split("/")
+    if any(not part or part in (".","..") or "\\" in part or ":" in part for part in parts):
+        raise ValueError("Unsafe supplemental notice source path.")
+    path = root
+    for part in parts:
+        path = path / part
+        _ordinary(path)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Supplemental notice source is not a regular file.")
+    return path.read_bytes()
+
+
+def _supplemental_package_notices(z, original, relative, locked, record, names):
+    # Supplemental notices preserve exact source evidence, not a claim that
+    # a missing package-level copyright/permission notice has been resolved.
+    if record["integrity"] != locked.get("integrity"):
+        raise ValueError("Supplemental notice does not match locked source integrity.")
+    summaries = []
+    for notice in record["notices"]:
+        filename = notice["filename"]
+        source = notice["source"]
+        if filename != Path(filename).name or filename in (".", "..") or any(c in filename for c in ("/","\\",":")):
+            raise ValueError("Unsafe supplemental notice archive path.")
+        if not source.startswith(("https://github.com/", "https://www.apache.org/licenses/", "https://registry.npmjs.org/")):
+            raise ValueError("Unverified supplemental notice source locator.")
+        target = relative + "/" + filename
+        kind = notice["kind"]
+        if kind == "text":
+            content = notice["content"].encode("utf-8")
+            if hashlib.sha256(content).hexdigest() != notice["sha256"] or (
+                notice.get("blob_sha") and _git_blob_sha(content) != notice["blob_sha"]):
+                raise ValueError("Supplemental notice source text differs from its verified hash.")
+        elif kind == "headers":
+            blocks = []
+            for file in notice["files"]:
+                data = _notice_source_file(original, file["path"])
+                if _git_blob_sha(data) != file["blob_sha"] or not data.startswith(b"/*") or b"*/" not in data:
+                    raise ValueError("Supplemental notice source file differs from the exact original.")
+                header = data[:data.index(b"*/")+2]
+                if hashlib.sha256(header).hexdigest() != file["header_sha256"]:
+                    raise ValueError("Original source attribution header changed.")
+                blocks.append(file["path"].encode("utf-8") + b"\n" + header)
+            content = b"\n\n".join(blocks) + b"\n"
+        elif kind == "installed-document":
+            content = _notice_source_file(original, filename)
+            if hashlib.sha256(content).hexdigest() != notice["sha256"] or _git_blob_sha(content) != notice["blob_sha"]:
+                raise ValueError("Installed original attribution document differs from its verified hash.")
+        else:
+            raise ValueError("Unsupported supplemental notice type.")
+        if target not in names:
+            z.writestr(target, content)
+        elif kind != "installed-document":
+            raise ValueError("Duplicate supplemental notice archive path.")
+        summaries.append({key: value for key, value in notice.items() if key != "content"} | {"archive_path": target})
+    return summaries
+
+
 def _package_notices(front, deployment):
     # Preserve original license/copyright/notice files of the redistributed
     # packages and the exact upstream source locator from npm's lock. Compress
@@ -152,6 +215,14 @@ def _package_notices(front, deployment):
         if digest != entry["blob_sha"] or key in sources or not entry["source"].startswith("https://github.com/"):
             raise ValueError("Exact upstream notice source record refused.")
         sources[key]=entry
+    supplemental_path=front/"third-party-notices"/"supplemental-notices.json"
+    _ordinary(supplemental_path)
+    supplemental={}
+    for entry in json.loads(supplemental_path.read_text(encoding="utf-8")):
+        key=(entry["package"],entry["version"])
+        if key in supplemental:
+            raise ValueError("Duplicate supplemental source notice package.")
+        supplemental[key]=entry
     app,migration=deployment/"app",deployment/"migrations"
     def notice(name):
         lower=name.lower()
@@ -190,7 +261,10 @@ def _package_notices(front, deployment):
                 destination=relative+"/LICENSE.upstream.txt"
                 z.writestr(destination,upstream["content"])
                 names.append(destination)
-            records.append({"upstream_license_source":upstream["source"] if upstream else None,
+            supplement=supplemental.get((data.get("name"),data.get("version")))
+            supplement_summary=_supplemental_package_notices(z, original, relative, locked, supplement, names) if supplement else []
+            records.append({"supplemental_notices":supplement_summary,
+                            "upstream_license_source":upstream["source"] if upstream else None,
                             "upstream_license_blob":upstream["blob_sha"] if upstream else None,
                             "package":data.get("name"),"path":relative,"version":data.get("version"),
                             "license":data.get("license"),"author":data.get("author"),"repository":data.get("repository"),

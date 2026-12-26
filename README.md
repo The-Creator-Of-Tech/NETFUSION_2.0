@@ -3,9 +3,9 @@
 > **Windows installer candidate:** For the guided setup design see [Managed Windows installation](docs/MANAGED_WINDOWS_INSTALL.md). The prior verified pilot release remains unchanged until the newer candidate passes clean Windows installation tests.
 
 
-## Download for Windows
+## Download for Windows (previous verified pilot)
 
-**[⬇ Download NetFusion 2.0 Desktop Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+**[⬇ Download previous Windows Desktop Pilot Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
 
 [Portable ZIP and checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.0-windows-pilot) · [Quick installation instructions](INSTALL-WINDOWS.md)
 
@@ -56,6 +56,16 @@ See [Analyst validation](docs/ANALYST_VALIDATION.md) for reproducible golden/loo
 ## Telemetry triage — one defensible analyst case
 
 Choose **Telemetry triage** to import authorized Zeek connection/DNS and Suricata EVE JSON Lines exports. Retain source bytes, show data coverage, correlate observed alert/connection records using site, sensor, identity, tuple and time constraints, inspect exact source lines, save human dispositions and export a signed investigation bundle. Missing and ambiguous evidence remain unknown; no unsupported active-threat claims or automated remediation. [Workflow, boundaries and operating limits](docs/TELEMETRY.md).
+
+## Restored source-backed investigation capabilities (development candidate)
+
+The current development candidate replaces the previously paused surfaces with new authenticated, scoped workflows; it does not unlock unverified legacy APIs.
+
+- **Capture & traffic:** import and inspect one immutable PCAP/PCAPNG, download original verified bytes, inspect deterministic flows/DNS/transport observations, or start a time/port/scope-bounded authorized live capture. Native loopback collection requires a supported local driver; other interfaces require an explicit operator allowlist. See [Capture workbench](docs/CAPTURE_WORKBENCH.md).
+- **Threat intelligence:** review and import preserved, versioned official NVD / MITRE ATT&CK / ThreatFox export bytes, then use CVE and IOC explorers, actors/campaigns, techniques, sourced relationship graph and typed search. An empty or stale archive never establishes absence of a threat. See [Reviewed catalog](docs/REVIEWED_CATALOG.md).
+- **Reviewed workflows:** save and approve an exact playbook revision, preview deterministic evidence-based rules, configure idempotent internal review tasks, and track human task completion and audit events. No automatic external action execution. See [Reviewed workflows](docs/REVIEW_WORKFLOW.md).
+
+These capabilities are in the newer source candidate, not promised by the earlier public pilot installer above. Fresh Windows installation, native driver test and full authenticated UI acceptance remain release gates for the new binary.
 
 Unsupported legacy AI, correlation, mutable packet inspection and inferred-intelligence workflows are intentionally unavailable rather than displaying invented findings. Existing unsigned v1 comparisons are preserved but must be re-imported from original captures for v2 verification. See [Evidence integrity](docs/EVIDENCE_INTEGRITY.md).
 

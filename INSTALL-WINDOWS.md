@@ -4,7 +4,7 @@
 
 [All release assets](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.0-windows-pilot) · [Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/SHA256SUMS.txt)
 
-This is the verified Windows desktop pilot. The repository's **Code → Download ZIP** is source code, not the installer. Download the EXE from Releases instead.
+This link is the **previous verified Windows desktop pilot**, not the newer managed installer/restored-capability source candidate. The new candidate has not been published as a replacement yet. The repository's **Code → Download ZIP** is source code, not the installer. Download the EXE from Releases instead.
 
 1. Download the installer and the checksum file. From PowerShell in the download folder, run `Get-FileHash .\NetFusion-2.0-Desktop-Setup-x64.exe -Algorithm SHA256` and compare the complete digest with the checksum.
 2. Run the installer only after verifying its origin and hash. It is unsigned; do not disable Windows protections.
