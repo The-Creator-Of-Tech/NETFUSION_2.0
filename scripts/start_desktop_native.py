@@ -54,12 +54,22 @@ def supported_tshark_banner(banner):
     minimum = 11 if match.group(1) == b"4.6" else 1
     return int(match.group(2)) >= minimum
 
-def supported_npcap_banner(banner):
-    # Current reviewed vendor release: Npcap 1.90. The stable version token
-    # must be complete (not "1.90rc1", not WinPcap). Reviewed stable 1.x
-    # releases >=1.90 accepted; unknown major versions fail closed.
-    match = re.search(rb"(?:^|[\s,])Npcap\s+version\s+([0-9]{1,3})\.([0-9]{1,3})(?:\.[0-9]{1,5})?(?=[\s,]|$)", banner)
+def supported_npcap_api_banner(banner):
+    # The loaded DLL's direct pcap_lib_version() must use its own exact prefix.
+    match = re.match(rb"^Npcap[ \t]+version[ \t]+([0-9]{1,3})\.([0-9]{1,3})(?:\.[0-9]{1,5})?(?=[ \t\r\n,]|$)", banner)
     return bool(match and int(match.group(1)) == 1 and int(match.group(2)) >= 90)
+
+def supported_npcap_banner(banner):
+    # Wireshark 4.6.11's actual Windows runtime banner has a feature line
+    # "+Npcap 1.90, libpcap ..." under Runtime info, not "Npcap version".
+    # Do not accept compile-time support, disabled features, prereleases,
+    # WinPcap, unknown major versions, or arbitrary prose containing Npcap.
+    runtime = re.search(rb"(?m)^Runtime info:[ \t]*\r?$", banner)
+    modern = (re.findall(rb"(?m)^[ \t]*\+Npcap[ \t]+([0-9]{1,3})\.([0-9]{1,3})(?:\.[0-9]{1,5})?,[ \t]+libpcap[ \t]+[0-9]", banner[runtime.end():])
+              if runtime else [])
+    legacy = re.findall(rb"(?m)^[ \t]*(?:Running on[^\r\n]*?[ \t]+)?with[ \t]+Npcap(?:[ \t]+version)?[ \t]+([0-9]{1,3})\.([0-9]{1,3})(?:\.[0-9]{1,5})?(?=[ \t\r\n,]|$)", banner)
+    matches = modern + legacy
+    return len(matches) == 1 and int(matches[0][0]) == 1 and int(matches[0][1]) >= 90
 
 def has_native_npcap_interface(output):
     # TShark -D lines may include extcap pseudo-devices or named pipes.
@@ -160,7 +170,7 @@ def probe_npcap_api():
     pcap.pcap_lib_version.argtypes = ()
     pcap.pcap_lib_version.restype = ctypes.c_char_p
     banner = pcap.pcap_lib_version()
-    if not banner or len(banner) > 8192 or not banner.startswith(b"Npcap version") or not supported_npcap_banner(banner):
+    if not banner or len(banner) > 8192 or not banner.startswith(b"Npcap version") or not supported_npcap_api_banner(banner):
         return False
     # Enumeration only. The API may refuse device access under the current
     # account; a zero-result or empty list is not readiness.

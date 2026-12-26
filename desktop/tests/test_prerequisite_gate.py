@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,12 +22,39 @@ class PrerequisitePolicyTests(unittest.TestCase):
     def test_npcap_reviewed_stable_branch(self):
         for token, expected in (
             ("1.89", False), ("1.90", True), ("1.91", True), ("1.90.1", True),
-            ("1.90rc1", False), ("1.90-dev", False), ("2.0", False),
+            ("1.90rc1", False), ("1.90-dev", False), ("1.90.1rc2", False),
+            ("1.90.1.2", False), ("1.90.", False), ("2.0", False),
         ):
             with self.subTest(token=token):
-                self.assertEqual(wrapper.supported_npcap_banner(f"with Npcap version {token}, based on libpcap".encode()), expected)
-        self.assertFalse(wrapper.supported_npcap_banner(b"WinPcap version 4.1.3"))
-        self.assertFalse(wrapper.supported_npcap_banner(b"without Npcap or WinPcap"))
+                old = f"with Npcap version {token}, based on libpcap".encode()
+                modern = f"TShark (Wireshark) 4.6.11\r\nRuntime info:\r\n  +Npcap {token}, libpcap 1.10.7 (64-bit time_t)\r\n".encode()
+                api = f"Npcap version {token}, based on libpcap".encode()
+                self.assertEqual(wrapper.supported_npcap_banner(old), expected)
+                self.assertEqual(wrapper.supported_npcap_banner(modern), expected)
+                self.assertEqual(wrapper.supported_npcap_api_banner(api), expected)
+                self.assertFalse(wrapper.supported_npcap_api_banner(modern))
+                self.assertFalse(wrapper.supported_npcap_api_banner(old))
+                self.assertFalse(wrapper.supported_npcap_banner(api))
+        for invalid in (
+            b"WinPcap version 4.1.3", b"without Npcap or WinPcap",
+            b"Compile-time info:\n  +Npcap 1.90, libpcap 1.10.7\n",
+            b"Runtime info:\n  -Npcap 1.90, libpcap 1.10.7\n",
+            b"Runtime info:\n  +Npcap 1.90, libpcap 1.10.7\n  +Npcap 1.89, libpcap 1.10.7\n",
+            b"notes with Npcap version 1.90",
+        ):
+            self.assertFalse(wrapper.supported_npcap_banner(invalid))
+            self.assertFalse(wrapper.supported_npcap_api_banner(invalid))
+
+    def test_loopback_tcp_flag_formats(self):
+        fixture = runpy.run_path(str(Path(__file__).with_name("windows-npcap-loopback.py")))
+        flag = fixture["tcp_flag"]
+        for value in ("1", "True"):
+            self.assertTrue(flag(value))
+        for value in ("0", "False"):
+            self.assertFalse(flag(value))
+        for value in ("", "yes", "2", "true", "False,True"):
+            with self.assertRaises(RuntimeError):
+                flag(value)
 
     def test_interface_parser_native_only(self):
         self.assertTrue(wrapper.has_native_npcap_interface(rb"1. \Device\NPF_Loopback (Loopback)"))
@@ -38,7 +66,7 @@ class PrerequisitePolicyTests(unittest.TestCase):
 
     def test_readiness_requires_actual_api_and_tshark_banner_and_native_interface(self):
         candidate = Path("synthetic-tshark")
-        supported = b"TShark (Wireshark) 4.6.11\nwith Npcap version 1.90, based on libpcap\n"
+        supported = b"TShark (Wireshark) 4.6.11\r\nRuntime info:\r\n  +Npcap 1.90, libpcap 1.10.7 (64-bit time_t)\r\n"
         cases = [
             (1, supported, rb"1. \Device\NPF_Loopback", False),
             (0, b"without Npcap", rb"1. \Device\NPF_Loopback", False),
