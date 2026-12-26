@@ -10,6 +10,8 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes as w
 import os
+import re
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -24,6 +26,53 @@ class TokenFixtureError(RuntimeError):
 def need(condition, category):
     if not condition:
         raise TokenFixtureError(category)
+
+
+# Immutable, fixed-label progress files. No raw logs or credentials; the
+# parent can inspect the latest checkpoint even if the child is stuck or killed.
+CHECKPOINTS = {
+    "child-python-entry", "child-start-received", "child-token-verified",
+    "fixture-preflight", "new-configuration", "retained-configuration",
+    "database-startup", "mysql-startup", "postgres-startup", "mysql-initialize",
+    "postgres-initdb", "mysql-listener", "postgres-listener", "mysql-admin-provision",
+    "postgres-provision", "mysql-app-readiness", "postgres-admin-readiness", "postgres-app-readiness", "mysql-version",
+    "postgres-version", "mysql-binding", "postgres-binding", "mysql-identity",
+    "postgres-identity", "postgres-role", "mysql-grants", "mysql-insert",
+    "postgres-insert", "mysql-row", "postgres-row", "database-stop",
+    "shutdown", "integrity", "proof-written"
+}
+
+
+def last_checkpoint(root, phase):
+    need(phase in {"cold", "repeat"}, "host-guard")
+    best = (0, "none")
+    for file in root.glob(phase + "-progress-*.flag"):
+        match = re.fullmatch(phase + r"-progress-([0-9]{4})-([a-z-]+)\.flag", file.name)
+        if match and match[2] in CHECKPOINTS and file.is_file():
+            record = (int(match[1]), match[2])
+            if record[0] > best[0]:
+                best = record
+    return best
+
+
+def checkpoint(root, phase, stage):
+    need(stage in CHECKPOINTS, "checkpoint-invalid")
+    seq, _ = last_checkpoint(root, phase)
+    need(seq < 9999, "checkpoint-invalid")
+    # New file only: no concurrent replace/read race in Windows. The fixed
+    # name itself is the complete nonsecret marker, no body or raw text.
+    with (root / f"{phase}-progress-{seq + 1:04d}-{stage}.flag").open("xb"):
+        pass
+
+
+def checkpoint_budget(stage):
+    # The real helper's own command/readiness timeouts remain unchanged.
+    # Fail the hosted fixture promptly if a known phase stops making progress;
+    # retain the outer 35-minute absolute limit as backup.
+    return {"mysql-startup": 600, "postgres-startup": 360, "database-startup": 120,
+            "mysql-initialize": 240, "postgres-initdb": 240, "mysql-listener": 90,
+            "postgres-listener": 90, "mysql-admin-provision": 600,
+            "postgres-provision": 150, "database-stop": 120, "shutdown": 60}.get(stage, 90)
 
 
 class SidAttributes(ctypes.Structure):
@@ -77,6 +126,9 @@ class WindowsToken:
                           ptr, ptr, w.BOOL, w.DWORD, ptr, w.LPCWSTR, ptr, ctypes.POINTER(ProcessInfo))
         self.resume = api(self.k, "ResumeThread", w.DWORD, w.HANDLE)
         self.wait = api(self.k, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
+        self.wait_many = api(self.k, "WaitForMultipleObjects", w.DWORD, w.DWORD, ptr, w.BOOL, w.DWORD)
+        self.make_event = api(self.k, "CreateEventW", w.HANDLE, ptr, w.BOOL, w.BOOL, w.LPCWSTR)
+        self.signal_event = api(self.k, "SetEvent", w.BOOL, w.HANDLE)
         self.terminate = api(self.k, "TerminateProcess", w.BOOL, w.HANDLE, w.UINT)
         self.exit_code = api(self.k, "GetExitCodeProcess", w.BOOL, w.HANDLE, pd)
 
@@ -128,6 +180,26 @@ def current_is_privileged():
     return api.privileged(api.group_sids())
 
 
+def await_restricted_start(root, phase, start_handle, ack_handle):
+    # Child side: both events are unnamed and inherited via the explicit
+    # handle list. Never perform real database work until START and an
+    # independent self-token/Job check succeed.
+    api = WindowsToken()
+    need(0 < start_handle < (1 << (8 * ctypes.sizeof(w.HANDLE))) and
+         0 < ack_handle < (1 << (8 * ctypes.sizeof(w.HANDLE))) and start_handle != ack_handle, "child-handshake")
+    try:
+        checkpoint(root, phase, "child-python-entry")
+        api.job_member(api.current())
+        need(api.wait(start_handle, 15000) == 0, "child-start-timeout")
+        checkpoint(root, phase, "child-start-received")
+        need(not api.privileged(api.group_sids()), "child-token")
+        checkpoint(root, phase, "child-token-verified")
+        need(api.signal_event(ack_handle), "child-handshake")
+    finally:
+        api.close(start_handle)
+        api.close(ack_handle)
+
+
 def run_restricted_fixture(root, phase, script):
     # Called only AFTER the existing C# Job/START handshake. The outer Job has
     # KILL_ON_JOB_CLOSE and no breakaway flag. The restricted process inherits
@@ -143,7 +215,7 @@ def run_restricted_fixture(root, phase, script):
     original, restricted, child_token = w.HANDLE(), w.HANDLE(), w.HANDLE()
     pi = ProcessInfo()
     attr_ready = False
-    pipe_read = pipe_write = None
+    start_handle = ack_handle = None
     attrs = None
     null = None
     finished = False
@@ -156,15 +228,18 @@ def run_restricted_fixture(root, phase, script):
         api.same_user(original, restricted)
         need(not api.privileged(groups, restricted), "token-group")
 
-        pipe_read, pipe_write = os.pipe()
-        read_handle = msvcrt.get_osfhandle(pipe_read)
-        null = open(os.devnull, "wb")
+        # Unnamed START/ACK events are a private bounded native handshake,
+        # independent of Python CRT stdin/pipe initialization under a reduced
+        # token. Explicitly inherit only these two events and a single NUL
+        # handle for the three standard streams. No unrelated handle escapes.
+        start_handle = api.make_event(None, True, False, None)
+        ack_handle = api.make_event(None, True, False, None)
+        need(start_handle and ack_handle, "child-events")
+        null = open(os.devnull, "r+b")
         null_handle = msvcrt.get_osfhandle(null.fileno())
-        os.set_handle_inheritable(read_handle, True)
-        os.set_handle_inheritable(null_handle, True)
-        # Explicit handle list: no unrelated inherited handle, only the START
-        # pipe read endpoint and NUL for both output streams.
-        handles = (w.HANDLE * 2)(read_handle, null_handle)
+        for handle in (start_handle, ack_handle, null_handle):
+            os.set_handle_inheritable(handle, True)
+        handles = (w.HANDLE * 3)(start_handle, ack_handle, null_handle)
         size = ctypes.c_size_t()
         api.init_attributes(None, 1, 0, ctypes.byref(size))
         need(0 < size.value <= 65536, "handle-list")
@@ -175,9 +250,9 @@ def run_restricted_fixture(root, phase, script):
         si = StartupInfoEx()
         si.startup.cb = ctypes.sizeof(si)
         si.startup.flags = 0x100  # STARTF_USESTDHANDLES
-        si.startup.stdin, si.startup.stdout, si.startup.stderr = read_handle, null_handle, null_handle
+        si.startup.stdin = si.startup.stdout = si.startup.stderr = null_handle
         si.attributes = ctypes.addressof(attrs)
-        args = [sys.executable, "-I", "-B", str(Path(script).resolve()), str(root), phase, "--restricted-child"]
+        args = [sys.executable, "-I", "-B", str(Path(script).resolve()), str(root), phase, "--restricted-child", str(start_handle), str(ack_handle)]
         cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
         # EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW.
         # No CREATE_BREAKAWAY_FROM_JOB: same C# Job remains the hard fallback.
@@ -187,14 +262,26 @@ def run_restricted_fixture(root, phase, script):
         need(api.open_token(pi.process, 0x000A, ctypes.byref(child_token)), "child-token")
         api.same_user(original, child_token)
         need(not api.privileged(groups, child_token), "child-token")
-        os.close(pipe_read)
-        pipe_read = None
-        need(api.resume(pi.thread) != 0xffffffff, "child-resume")
-        need(os.write(pipe_write, b"START\n") == 6, "child-handshake")
-        os.close(pipe_write)
-        pipe_write = None
-        need(api.wait(pi.process, 35 * 60 * 1000) == 0, "child-timeout")
-        finished = True
+        need(api.resume(pi.thread) == 1, "child-resume")
+        need(api.signal_event(start_handle), "child-handshake")
+        # Either ACK or early child exit; do not spend the database deadline
+        # waiting for an interpreter that has never reached its own handshake.
+        ready = (w.HANDLE * 2)(ack_handle, pi.process)
+        result = api.wait_many(2, ready, False, 20000)
+        need(result == 0, "child-ack-timeout" if result == 0x102 else "child-exit")
+        begun = changed = time.monotonic()
+        last = last_checkpoint(root, phase)
+        while True:
+            result = api.wait(pi.process, 1000)
+            if result == 0:
+                finished = True
+                break
+            need(result == 0x102, "child-wait")
+            current = last_checkpoint(root, phase)
+            now = time.monotonic()
+            if current != last:
+                last, changed = current, now
+            need(now - begun < 35 * 60 and now - changed < checkpoint_budget(last[1]), "child-timeout")
         code = w.DWORD()
         need(api.exit_code(pi.process, ctypes.byref(code)), "child-exit")
         return int(code.value)
@@ -206,11 +293,8 @@ def run_restricted_fixture(root, phase, script):
             api.wait(pi.process, 5000)
         if attr_ready:
             api.delete_attributes(attrs)
-        for fd in (pipe_read, pipe_write):
-            if fd is not None:
-                os.close(fd)
         if null is not None:
             null.close()
-        for handle in (pi.thread, pi.process, child_token, restricted, original):
+        for handle in (pi.thread, pi.process, child_token, restricted, original, start_handle, ack_handle):
             if handle:
                 api.close(handle)

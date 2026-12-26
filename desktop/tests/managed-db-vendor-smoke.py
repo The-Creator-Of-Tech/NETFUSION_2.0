@@ -23,7 +23,9 @@ import time
 
 
 PHASES = {"token-setup", "preflight", "new-configuration", "retained-configuration", "database-startup",
-          "mysql-version", "postgres-version", "mysql-binding", "postgres-binding",
+          "fixture-preflight", "mysql-startup", "postgres-startup", "mysql-initialize", "postgres-initdb",
+          "mysql-listener", "postgres-listener", "mysql-admin-provision", "postgres-provision",
+          "mysql-app-readiness", "postgres-admin-readiness", "postgres-app-readiness", "mysql-version", "postgres-version", "mysql-binding", "postgres-binding",
           "mysql-identity", "postgres-identity", "postgres-role", "mysql-grants",
           "mysql-insert", "postgres-insert", "mysql-row", "postgres-row",
           "database-stop", "shutdown", "integrity"}
@@ -211,16 +213,19 @@ def capture_pg_server(root, pg):
 
 TOKEN_FAILURES = {"host-guard", "job-inheritance", "token-group", "token-open", "token-restrict",
                   "token-user", "handle-list", "process-create", "child-token", "child-resume",
-                  "child-handshake", "child-timeout", "child-exit"}
+                  "child-handshake", "child-timeout", "child-exit", "child-events", "child-start-timeout",
+                  "child-ack-timeout", "child-wait", "checkpoint-invalid"}
 
 
-def token_failure(root, phase, exc):
+def token_failure(root, phase, exc, token=None):
     proof = root / (phase + ".json")
     if not proof.exists():
         category = getattr(exc, "category", "other")
+        last = token["last_checkpoint"](root, phase)[1] if token else "none"
         with proof.open("x", encoding="utf-8") as output:
-            json.dump({"status":"FAIL", "phase":phase, "step":"token-setup",
-                       "error_type":"RuntimeError", "token_failure":category if category in TOKEN_FAILURES else "other"}, output)
+            json.dump({"status":"FAIL", "phase":phase, "step":last if last in PHASES else "token-setup",
+                       "checkpoint_stage":last, "error_type":"RuntimeError",
+                       "token_failure":category if category in TOKEN_FAILURES else "other"}, output)
     return 1
 
 
@@ -278,7 +283,8 @@ def require(condition, message="Synthetic managed database assertion failed"):
 def fixture_root():
     require(os.name == "nt" and os.getenv("GITHUB_ACTIONS") == "true" and
             os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and
-            (len(sys.argv) == 3 or (len(sys.argv) == 4 and sys.argv[3] == "--restricted-child")) and
+            (len(sys.argv) == 3 or (len(sys.argv) == 6 and sys.argv[3] == "--restricted-child" and
+                                   all(re.fullmatch(r"[0-9]{1,20}", value) for value in sys.argv[4:]))) and
             sys.argv[2] in {"cold", "repeat"}, "Hosted Windows test only")
     root = Path(sys.argv[1]).resolve(strict=True)
     profile = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
@@ -286,9 +292,12 @@ def fixture_root():
             "A private hosted fixture root is required")
     # The production desktop wrapper intentionally waits on the same private
     # pipe before the process is permitted to launch local services.
-    import msvcrt
-    msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
-    require(sys.stdin.buffer.readline(16).strip() == b"START", "Owned test startup handshake required")
+    # The initial C# child still receives the original private pipe START.
+    # The nested restricted child instead uses bounded inherited native events.
+    if len(sys.argv) == 3:
+        import msvcrt
+        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+        require(sys.stdin.buffer.readline(16).strip() == b"START", "Owned test startup handshake required")
     return root
 
 
@@ -346,7 +355,50 @@ def persisted_state(workspace):
             "initialization_dirs": sorted(p.name for p in base.iterdir() if p.is_dir() and "-initializing-" in p.name)}
 
 
-def exercise(root, phase):
+@contextmanager
+def checkpoint_db_operations(db, mark):
+    # Wrap only fixture invocation boundaries; each real production helper
+    # still receives exactly the same arguments and runs normally.
+    helper = db["managed_databases"].__globals__
+    def wrapped(name, stage):
+        original = helper[name]
+        def call(*args, **kwargs):
+            label = stage(*args, **kwargs) if callable(stage) else stage
+            if label:
+                mark(label)
+            return original(*args, **kwargs)
+        return call
+    def quiet_stage(args, **kwargs):
+        tool = PureWindowsPath(str(args[0])).name.lower()
+        if tool == "mysqld.exe" and "--initialize" in args:
+            return "mysql-initialize"
+        if tool == "initdb.exe":
+            return "postgres-initdb"
+        return None
+    def auth_stage(port, proc, probe, label, timeout=30):
+        return {"Private MySQL app database":"mysql-app-readiness",
+                "Private PostgreSQL administrator":"postgres-admin-readiness",
+                "Private PostgreSQL app database":"postgres-app-readiness"}.get(label)
+    with patch.dict(helper, {
+        "establish_mysql": wrapped("establish_mysql", "mysql-startup"),
+        "establish_pg": wrapped("establish_pg", "postgres-startup"),
+        "quiet": wrapped("quiet", quiet_stage),
+        "wait_owned": wrapped("wait_owned", lambda port, *a, **k: "mysql-listener" if port == db["MYSQL_PORT"] else "postgres-listener"),
+        "wait_authenticated": wrapped("wait_authenticated", auth_stage),
+        "mysql_admin": wrapped("mysql_admin", lambda mysql, password, sql=None: "mysql-admin-provision"),
+        "pg_admin": wrapped("pg_admin", lambda pg, password, sql, timeout=90: "postgres-provision" if sql != "SELECT 1;" else None),
+    }):
+        yield
+
+
+def exercise(root, phase, token):
+    previous = None
+    def mark(stage):
+        nonlocal previous
+        if stage != previous:
+            token["checkpoint"](root, phase, stage)
+            previous = stage
+    mark("fixture-preflight")
     repo = Path(__file__).resolve().parents[2]
     db = runpy.run_path(str(repo / "scripts/managed_databases.py"))
     setup = runpy.run_path(str(repo / "scripts/setup.py"))
@@ -362,6 +414,7 @@ def exercise(root, phase):
     proof = root / (phase + ".json")
     require(not proof.exists(), "A new phase proof is required")
     step = "new-configuration" if phase == "cold" else "retained-configuration"
+    mark(step)
     try:
         if phase == "cold":
             # The C# fixture root already grants only the explicit current user,
@@ -385,46 +438,62 @@ def exercise(root, phase):
         setup["read_private_config"](workspace / ".env", managed=True)
         my, post = probes(db, mysql, pg, native)
         step = "database-startup"
+        mark(step)
         started = time.monotonic()
-        with capture_pg_server(root, pg), patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run, root)), db["managed_databases"](workspace):
+        with capture_pg_server(root, pg), patch.object(subprocess, "run", intercept_pg_initdb(subprocess.run, root)), checkpoint_db_operations(db, mark), db["managed_databases"](workspace):
             ready_seconds = round(time.monotonic() - started, 3)
             step = "mysql-version"
+            mark(step)
             require(my("SELECT VERSION();").startswith("8.4.9"), "Unexpected pinned MySQL version")
             step = "postgres-version"
+            mark(step)
             require(post("SHOW server_version;").startswith("17.12"), "Unexpected pinned EDB PostgreSQL version")
             step = "mysql-binding"
+            mark(step)
             require(my("SELECT @@port, @@bind_address;") == "33307\t127.0.0.1", "MySQL did not bind only the private local port")
             step = "postgres-binding"
+            mark(step)
             require(post("SELECT current_setting('port'), current_setting('listen_addresses');") == "35433|127.0.0.1",
                     "PostgreSQL did not bind only the private local port")
             step = "mysql-identity"
+            mark(step)
             require(my("SELECT CURRENT_USER();").startswith("netfusion2local@"), "Unexpected MySQL app identity")
             step = "postgres-identity"
+            mark(step)
             require(post("SELECT current_user;") == "netfusion2local", "Unexpected PostgreSQL app identity")
             step = "postgres-role"
+            mark(step)
             require(post("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname=current_user;") == "f|f|f",
                     "PostgreSQL app unexpectedly privileged")
             step = "mysql-grants"
+            mark(step)
             grants = my("SHOW GRANTS;").splitlines()
             require(any("netfusion2_frontend" in line for line in grants) and
                     all("*.*" not in line or line.startswith("GRANT USAGE") for line in grants), "MySQL app unexpectedly globally privileged")
             if phase == "cold":
                 setup_sql = "CREATE TABLE nf_managed_fixture(v VARCHAR(100) PRIMARY KEY); INSERT INTO nf_managed_fixture VALUES ('" + ROW + "');"
                 step = "mysql-insert"
+                mark(step)
                 my(setup_sql)
                 step = "postgres-insert"
+                mark(step)
                 post(setup_sql)
             # Repeat phase never recreates state: both rows must already exist.
             step = "mysql-row"
+            mark(step)
             require(my("SELECT v FROM nf_managed_fixture;") == ROW, "Managed MySQL synthetic row missing or changed")
             step = "postgres-row"
+            mark(step)
             require(post("SELECT v FROM nf_managed_fixture;") == ROW, "Managed PostgreSQL synthetic row missing or changed")
             step = "database-stop"
+            mark(step)
             stopping = time.monotonic()
         step = "shutdown"
+        mark(step)
         wait_closed(db)
         stop_seconds = round(time.monotonic() - stopping, 3)
         step = "integrity"
+        mark(step)
         after = persisted_state(workspace)
         require(len(after["initialization_dirs"]) == 2, "Unexpected number of database initializations")
         if phase == "repeat":
@@ -432,11 +501,12 @@ def exercise(root, phase):
         with proof.open("x", encoding="utf-8") as output:
             json.dump({"status":"PASS", "phase":phase, "ready_seconds":ready_seconds, "stop_seconds":stop_seconds,
                        "app_queries_verified":True, "ports_closed":True, "nonadmin_job_owned":True, "state":after}, output)
+        mark("proof-written")
     except Exception as exc:
         # Never print exception text or vendor logs; only fixed phase and type.
         if step in PHASES and not proof.exists():
             with proof.open("x", encoding="utf-8") as output:
-                json.dump({"status":"FAIL", "phase":phase, "step":step, **failure_diagnostic(exc)}, output)
+                json.dump({"status":"FAIL", "phase":phase, "step":step, "checkpoint_stage":token["last_checkpoint"](root, phase)[1], **failure_diagnostic(exc)}, output)
         return 1
     return 0
 
@@ -447,21 +517,21 @@ def main():
     except Exception:
         return 1
     phase = sys.argv[2]
+    token = None
     try:
         # Python -I excludes script directory from sys.path. Load only the
         # exact sibling test module after hosted/root/START guards.
         token = runpy.run_path(str(Path(__file__).resolve().with_name("managed_db_hosted_token.py")))
-        privileged = token["current_is_privileged"]()  # also checks current Job
-        if len(sys.argv) == 4:
-            require(not privileged, "Restricted hosted fixture must not be privileged")
-        elif privileged:
+        if len(sys.argv) == 6:
+            token["await_restricted_start"](root, phase, int(sys.argv[4]), int(sys.argv[5]))
+        elif token["current_is_privileged"]():  # also checks current Job
             code = token["run_restricted_fixture"](root, phase, __file__)
             if code:
-                return token_failure(root, phase, token["TokenFixtureError"]("child-exit"))
+                return token_failure(root, phase, token["TokenFixtureError"]("child-exit"), token)
             return 0
-        return exercise(root, phase)
+        return exercise(root, phase, token)
     except Exception as exc:
-        return token_failure(root, phase, exc)
+        return token_failure(root, phase, exc, token)
 
 
 if __name__ == "__main__":
