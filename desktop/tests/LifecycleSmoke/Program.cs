@@ -42,16 +42,19 @@ internal static class Program
         throw new InvalidOperationException("Owned fixture listener survived StopAsync or unrelated port occupied.");
     }
 
-    private static string MakeFixture(string parent, string name, string repository, string envPort = "3000", string? native = null)
+    private static string MakeFixture(string parent, string name, string repository, string envPort = "3000", string? native = null, bool syntheticWrapper = false)
     {
         string root = Path.Combine(parent, name);
         foreach (string dir in new[] {"scripts", "frontend", "backend"})
             Directory.CreateDirectory(Path.Combine(root, dir));
 
-        // Only the production launcher wrapper is copied. The Python fixture
-        // deliberately performs no real package install, database or capture.
-        File.Copy(Path.Combine(repository, "scripts", "start_desktop_native.py"),
-            Path.Combine(root, "scripts", "start_desktop_native.py"));
+        // Production wrapper is used for actual prerequisites. Process-job
+        // synthetic fixtures intentionally use a separate test-only launcher;
+        // hosted runners must not install an unlicensed Npcap driver for those.
+        string wrapper = syntheticWrapper
+            ? Path.Combine(repository, "desktop", "tests", "lifecycle-synthetic-wrapper.py")
+            : Path.Combine(repository, "scripts", "start_desktop_native.py");
+        File.Copy(wrapper, Path.Combine(root, "scripts", "start_desktop_native.py"));
         File.Copy(Path.Combine(repository, "desktop", "tests", "lifecycle-fixture.py"),
             Path.Combine(root, "scripts", "start_native.py"));
         File.WriteAllText(Path.Combine(root, "scripts", "setup.py"),
@@ -214,7 +217,7 @@ internal static class Program
         try {
             TestWorkspaceArchives(parent, repository, args.Length > 1 ? Path.GetFullPath(args[1]) : null);
             await RequirePortsClosed();
-            string normal = MakeFixture(parent, "ordinary fixture", repository);
+            string normal = MakeFixture(parent, "ordinary synthetic fixture", repository, syntheticWrapper: true);
             string badPort = MakeFixture(parent, "invalid port", repository, "3001");
             string badDsn = MakeFixture(parent, "unapproved DB address", repository,
                 native: TestNative.Replace("127.0.0.1:3306", "192.0.2.1:3306"));
@@ -226,6 +229,36 @@ internal static class Program
             await ExpectRejected(badTshark);
             Check(!File.Exists(Path.Combine(badTshark, "started.fixture")), "Invalid configured analyzer unexpectedly started native services.");
             Console.WriteLine("PASS: invalid configured port, non-loopback database and missing explicit TShark rejected; configuration preserved.");
+
+            // Exercise the ACTUAL production wrapper with real signed TShark.
+            // A driver-negative outcome is expected only if the actual Npcap
+            // check specifically refuses startup, before any fixture started.
+            // The positive real capture + application test is a distinct
+            // mandatory gate, never waived by this negative test.
+            string actualRoot = MakeFixture(parent, "production prerequisite fixture", repository);
+            string actualEnvHash = Hash(Path.Combine(actualRoot, ".env"));
+            string actualNativeHash = Hash(Path.Combine(actualRoot, ".env.native"));
+            await using (var actualLife = new Lifecycle()) {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+                try {
+                    await actualLife.StartAsync(actualRoot, cts.Token);
+                    Check(actualLife.IsRunning && actualLife.HasTrustedFrontend(), "Production prerequisite success did not establish trusted fixture listeners.");
+                    Check(File.Exists(Path.Combine(actualRoot, "started.fixture")), "Startup fixture marker missing despite production prerequisite success.");
+                    Console.WriteLine("PASS: actual production prerequisite wrapper and licensed installed Npcap readiness (enumeration only, not live capture).");
+                }
+                catch (InvalidOperationException ex) when (ex.Message.StartsWith("Npcap 1.90+ is required on Windows.", StringComparison.Ordinal)) {
+                    Check(!actualLife.OwnsProcess && !actualLife.IsRunning &&
+                          !File.Exists(Path.Combine(actualRoot, "started.fixture")) &&
+                          !File.Exists(Path.Combine(actualRoot, "parent-trace.fixture")),
+                          "Production wrapper ran native services or retained ownership with unavailable Npcap.");
+                    Console.WriteLine("PASS: actual production wrapper refused unavailable/unverified mandatory Npcap, no services started.");
+                    Console.WriteLine("BLOCKED: production Npcap positive readiness/live capture requires a qualified licensed Windows host; not a positive pass.");
+                }
+                finally { await actualLife.StopAsync(); }
+            }
+            Check(actualEnvHash == Hash(Path.Combine(actualRoot, ".env")) && actualNativeHash == Hash(Path.Combine(actualRoot, ".env.native")),
+                "Production prerequisite wrapper altered configuration.");
+            await RequirePortsClosed();
 
             // Reserve an actual owned listener. StartAsync must refuse and not
             // kill it. A TCP connection afterward independently proves that.
@@ -268,9 +301,9 @@ internal static class Program
             await RequirePortsClosed();
             Check(envHash == Hash(Path.Combine(normal, ".env")) && nativeHash == Hash(Path.Combine(normal, ".env.native")),
                 "Start/stop modified existing configuration.");
-            Console.WriteLine("PASS: actual production lifecycle supervised Python fixture, three loopback listeners, non-parent descendant cleanup, HTTP login, idempotent stop, and config preservation.");
+            Console.WriteLine("PASS: actual production C# lifecycle supervised separate synthetic Python fixture, three loopback listeners, non-parent descendant cleanup, HTTP login, idempotent stop, and config preservation.");
 
-            var lostRoot = MakeFixture(parent, "service loss fixture", repository);
+            var lostRoot = MakeFixture(parent, "synthetic service loss fixture", repository, syntheticWrapper: true);
             await using (var life = new Lifecycle()) {
                 var loss = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 life.SessionLost += () => loss.TrySetResult(true);
@@ -290,7 +323,7 @@ internal static class Program
             await RequirePortsClosed();
             Console.WriteLine("PASS: actual descendant listener loss signaled, trusted frontend revoked, owned services stopped.");
 
-            var pending = MakeFixture(parent, "cancelled fixture", repository);
+            var pending = MakeFixture(parent, "synthetic cancelled fixture", repository, syntheticWrapper: true);
             File.WriteAllText(Path.Combine(pending, "delay.fixture"), "delay");
             await using (var life = new Lifecycle()) {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));

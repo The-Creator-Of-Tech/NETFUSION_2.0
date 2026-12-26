@@ -26,7 +26,7 @@ public sealed class Lifecycle : IAsyncDisposable
     private Process? process;
     private JobHandle? job;
     private Task? outputDrain, errorDrain;
-    private volatile bool ownsProcess, isRunning, tsharkFailed;
+    private volatile bool ownsProcess, isRunning, tsharkFailed, npcapFailed;
     private string? projectRoot;
 
     public event Action<string>? StatusChanged;
@@ -59,6 +59,7 @@ public sealed class Lifecycle : IAsyncDisposable
             }
             linked.Token.ThrowIfCancellationRequested();
             tsharkFailed = false;
+            npcapFailed = false;
             root = ValidateRoot(root);
             Status("Checking trusted workspace and local prerequisites…");
             ValidateConfig(root);
@@ -217,7 +218,7 @@ public sealed class Lifecycle : IAsyncDisposable
     private async Task DrainAsync(StreamReader reader, bool acceptMarkers)
     {
         // Existing dependency tools can emit credentials in errors. Never
-        // propagate or retain their text; only four exact wrapper markers are
+        // propagate or retain their text; only fixed wrapper markers are
         // accepted from stdout. Discard overlong lines so memory stays bounded.
         try
         {
@@ -240,7 +241,12 @@ public sealed class Lifecycle : IAsyncDisposable
                                 case "NF_DESKTOP:HANDSHAKE_OK":
                                     Status("Private startup handshake acknowledged; checking installed TShark…"); break;
                                 case "NF_DESKTOP:TSHARK_OK":
-                                    Status("TShark version probe passed; preparing native workspace…"); break;
+                                    Status("TShark version probe passed; checking required Npcap driver and interfaces…"); break;
+                                case "NF_DESKTOP:NPCAP_OK":
+                                    Status("Npcap service, API and TShark interface enumeration verified. No capture started."); break;
+                                case "NF_DESKTOP:NPCAP_REQUIRED":
+                                    npcapFailed = true;
+                                    Status("Npcap required: driver, service, account policy or interface verification failed."); break;
                                 case "NF_DESKTOP:TSHARK_REQUIRED":
                                     tsharkFailed = true;
                                     Status("TShark required: installed decoder missing or version probe failed."); break;
@@ -439,6 +445,8 @@ public sealed class Lifecycle : IAsyncDisposable
                         try { await outputDrain.WaitAsync(TimeSpan.FromSeconds(1), timeout.Token).ConfigureAwait(false); }
                         catch (TimeoutException) { }
                     }
+                    if (npcapFailed)
+                        throw new InvalidOperationException("Npcap 1.90+ is required on Windows. Install or review the official licensed driver at npcap.com; its running service, API and a native TShark interface must be available to the current account. NetFusion does not elevate, change driver policy or start capture.");
                     if (tsharkFailed)
                         throw new InvalidOperationException("TShark is required for offline evidence decoding. Install a supported patched stable decoder (4.6.11+ in the 4.6 series, or 5.0.1+ in the 5.0 series) from wireshark.org and configure TSHARK_PATH in .env.native.");
                     throw new InvalidOperationException("Native startup stopped. Check Node.js 24, Python 3.12, dedicated databases, internet access for first-time dependencies and the workspace runtime logs.");

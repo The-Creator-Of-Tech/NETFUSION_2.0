@@ -65,6 +65,13 @@ begin
     Result := PathHint('tshark.exe');
 end;
 
+function NpcapHint: String;
+begin
+  Result := 'not detected (install separately from npcap.com)';
+  if RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\npcap') then
+    Result := 'service registered (driver version/status not yet checked)';
+end;
+
 function RuntimeHint: String;
 var
   RuntimeKey, Pv: String;
@@ -93,14 +100,14 @@ begin
     'PostgreSQL client: ' + PathHint('psql.exe') + #13#10 +
     'Wireshark/TShark decoder (required): ' + TSharkHint + #13#10 +
     'Nmap (optional): ' + PathHint('nmap.exe') + #13#10 +
-    'Npcap live-capture driver: optional; not installed by Setup' + #13#10 +
+    'Npcap driver (required): ' + NpcapHint + #13#10 +
     'WinGet: ' + PathHint('winget.exe') + #13#10#13#10 +
     'These are read-only hints, not installation or version validation.' + #13#10 +
     'After Setup, the desktop prerequisite wizard performs more detailed checks. ' +
     'You can then choose missing supported packages to download; their installers ' +
     'and any license or elevation prompts are handled separately by you. ' +
     'No dependencies are installed, no database configuration is changed, and no licenses ' +
-    'are accepted by this setup.';
+    'are accepted by this setup. Npcap must be installed separately by you from npcap.com under its license; it is not bundled or silently installed.';
   PrereqPage := CreateOutputMsgMemoPage(wpWelcome,
     'Prerequisite preview', 'Read-only checks of this Windows machine.',
     'Continue to install NetFusion Desktop. The detailed prerequisite wizard follows.',

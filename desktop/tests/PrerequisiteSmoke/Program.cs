@@ -109,6 +109,36 @@ internal static class Program
         Console.WriteLine("PASS: direct Wireshark release URL/redirect allowlist, SHA256 and exact size, unsafe destination refusal; no download executed.");
     }
 
+    private static void CheckNpcap(PrerequisiteDefinition npcap)
+    {
+        Check(npcap.Required && npcap.WingetId is null && npcap.WingetVersion is null &&
+              !PrerequisiteCatalog.CanDownload(npcap) && npcap.VendorUrl == "https://npcap.com/#download",
+              "Npcap must be a required vendor-only independently licensed component.");
+        var good = new Version(1, 90);
+        var old = new Version(1, 89);
+        CheckCompatibility(npcap, good, old);
+        Check(PrerequisiteInventory.DecodeNpcapFileVersion(new Version(5, 1, 90, 1234)) == good,
+            "Official Npcap native file version encoding not decoded.");
+        Check(PrerequisiteInventory.DecodeNpcapFileVersion(new Version(4, 1, 3, 0)) is null &&
+              PrerequisiteInventory.DecodeNpcapFileVersion(new Version(5, 1)) is null,
+            "Legacy WinPcap or incomplete binary version accepted as Npcap.");
+        Check(PrerequisiteInventory.ClassifyNpcap(false, false, false, null, null) == PrerequisiteState.Missing,
+            "Absent Npcap inventory not reported missing.");
+        foreach (var evidence in new[] {
+            (false, true, true), (true, false, true), (true, true, false), (true, false, false), (false, true, false), (false, false, true)
+        }) Check(PrerequisiteInventory.ClassifyNpcap(evidence.Item1, evidence.Item2, evidence.Item3, good, good) == PrerequisiteState.Unknown,
+            "Partial Npcap inventory accepted as ready/missing.");
+        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, null, good) == PrerequisiteState.Unknown &&
+              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, null) == PrerequisiteState.Unknown &&
+              PrerequisiteInventory.ClassifyNpcap(true, true, true, good, old) == PrerequisiteState.Unknown,
+            "Unverified or mismatched Npcap versions accepted.");
+        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, old, old) == PrerequisiteState.Incompatible,
+            "Outdated matching Npcap classified as compatible.");
+        Check(PrerequisiteInventory.ClassifyNpcap(true, true, true, good, good) == PrerequisiteState.Ready,
+            "Complete matching Npcap installation records incorrectly rejected.");
+        Console.WriteLine("PASS: synthetic Npcap version, partial/missing/incompatible installation states and no automated download; service/capture runtime not proven by inventory.");
+    }
+
     public static int Main()
     {
         if (!OperatingSystem.IsWindows()) {
@@ -142,7 +172,9 @@ internal static class Program
             var wire = catalog.Single(d => d.Key == "tshark");
             Check(wire.WingetId is null && wire.WingetVersion is null && PrerequisiteCatalog.CanDownload(wire),
                 "Required TShark must use the fixed direct vendor release, not outdated WinGet packaging.");
-            Check(node.Required && python.Required && mysql.Required && pg.Required && web.Required && wire.Required && catalog.Count(d => d.Required) == 6,
+            var npcap = catalog.Single(d => d.Key == "npcap");
+            CheckNpcap(npcap);
+            Check(node.Required && python.Required && mysql.Required && pg.Required && web.Required && wire.Required && npcap.Required && catalog.Count(d => d.Required) == 7,
                 "Required vs optional prerequisite classification wrong.");
             CheckCompatibility(node, new Version(24, 22, 3), new Version(26, 13, 0));
             CheckCompatibility(python, new Version(3, 12, 10), new Version(3, 13, 0));
@@ -194,6 +226,7 @@ internal static class Program
                 "Altered direct vendor definition bypassed allowlist.");
             var vendorOnly = catalog.Where(d => !PrerequisiteCatalog.CanDownload(d)).Select(d => d.Key);
             Check(!PrerequisiteCatalog.PlanDownloads(allMissing, vendorOnly).Any(), "Vendor-only prerequisite planned an automatic download.");
+            Check(!PrerequisiteCatalog.PlanDownloads(allMissing, [npcap.Key]).Any(), "Npcap vendor-only driver planned an automatic installation/download.");
             Check(!PrerequisiteCatalog.PlanDownloads([Row(node with { WingetId = "Not.Approved" }, PrerequisiteState.Missing)], [node.Key]).Any(),
                 "Altered inventory definition bypassed allowlist.");
             Check(!PrerequisiteCatalog.PlanDownloads(allMissing, ["NO SUCH PACKAGE"]).Any(), "Unknown selection planned a download.");

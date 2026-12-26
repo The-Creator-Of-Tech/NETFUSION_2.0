@@ -60,16 +60,6 @@ jobs:
           $smoke = Join-Path $env:RUNNER_TEMP 'netfusion-smoke-publish\NetFusion.Desktop.exe'
           $prod = Join-Path $PWD 'desktop\dist\publish\NetFusion.Desktop.exe'
           ./desktop/tests/desktop-smoke.ps1 -ExePath $smoke -ProductionExePath $prod
-      - name: Provision required signed TShark for isolated offline fixture
-        run: ./desktop/tests/install-ci-tshark.ps1
-      - name: Independent native lifecycle ownership and fail-closed tests
-        run: |
-          $repo = "$PWD"
-          Push-Location desktop
-          try {
-            dotnet run --project tests/LifecycleSmoke/LifecycleSmoke.csproj -- $repo "$repo/desktop/dist/publish/resources"
-            if ($LASTEXITCODE -ne 0) { throw "Lifecycle smoke failed: $LASTEXITCODE" }
-          } finally { Pop-Location }
       - name: Independent prerequisite inventory and download-plan safety tests
         run: |
           Push-Location desktop
@@ -89,7 +79,25 @@ jobs:
             if ($name -notin @('NetFusion-2.0-Desktop-Setup-x64.exe','NetFusion-2.0-Desktop-Portable-x64.zip')) { throw 'Unexpected artifact name' }
             if ((Get-FileHash -Algorithm SHA256 (Join-Path $root $name)).Hash.ToLowerInvariant() -ne $hash) { throw "Checksum mismatch: $name" }
           }
-      - name: Preserve verified release candidate binaries and hashes
+      - name: Offline production TShark and Npcap prerequisite parser regression
+        run: |
+          python ./desktop/tests/npcap-prerequisite-smoke.py
+          if ($LASTEXITCODE -ne 0) { throw "Npcap parser regression failed" }
+          python ./desktop/tests/test_prerequisite_gate.py
+          if ($LASTEXITCODE -ne 0) { throw "Prerequisite gate regression failed" }
+      - name: Provision required signed TShark for isolated offline fixture
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Independent synthetic lifecycle and actual driver prerequisite fail-closed tests
+        run: |
+          $repo = "$PWD"
+          Push-Location desktop
+          try {
+            dotnet run --project tests/LifecycleSmoke/LifecycleSmoke.csproj -- $repo "$repo/desktop/dist/publish/resources"
+            if ($LASTEXITCODE -ne 0) { throw "Lifecycle smoke failed: $LASTEXITCODE" }
+          } finally { Pop-Location }
+      - name: Npcap runner inventory (no driver install or capture)
+        run: ./desktop/tests/verify-npcap-host.ps1 -HostedInventoryOnly
+      - name: Preserve packaging-tested candidate (not production release certification)
         uses: actions/upload-artifact@v4
         with:
           name: netfusion2-desktop-windows-x64

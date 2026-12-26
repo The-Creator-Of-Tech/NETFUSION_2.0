@@ -143,6 +143,48 @@ function Assert-LocalListeners([int]$port) {
     }
 }
 
+function Wait-DesktopReady($appChild, [string]$readyMarker) {
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(3)
+    try {
+        $ready = $false
+        $deadline = [DateTime]::UtcNow.AddMinutes(22)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($appChild.Process.HasExited) { throw "Desktop lifecycle exited before readiness: $($appChild.Process.ExitCode)" }
+            if (-not (Test-Path -LiteralPath $readyMarker -PathType Leaf)) { Start-Sleep -Seconds 3; continue }
+            try {
+                $response = $client.GetAsync('http://localhost:3000/login').GetAwaiter().GetResult()
+                try {
+                    if ([int]$response.StatusCode -eq 200) { $ready = $true; break }
+                } finally { $response.Dispose() }
+            } catch { }
+            Start-Sleep -Seconds 3
+        }
+        if (-not $ready) { throw 'Native stack failed readiness deadline.' }
+    } finally { $client.Dispose() }
+    if ((Get-Content -LiteralPath $readyMarker -Raw).Trim() -ne 'ready') {
+        throw 'Desktop lifecycle did not attest readiness.'
+    }
+    foreach ($port in @(3000,4000,8000)) { Assert-LocalListeners $port }
+
+}
+
+function Stop-DesktopAndAssert($appChild, [string]$readyMarker) {
+    # Stop through the actual lifecycle API, not an external port-based kill.
+    [IO.File]::WriteAllText("$readyMarker.stop", 'stop', [Text.Encoding]::ASCII)
+    if (-not $appChild.Process.WaitForExit(60000) -or $appChild.Process.ExitCode -ne 0) {
+        throw 'Desktop lifecycle did not stop cleanly.'
+    }
+    foreach ($port in @(3000,4000,8000)) {
+        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
+            throw "Desktop shutdown left a listener on $port."
+        }
+    }
+}
+
 $mysqlD = Find-Binary 'mysqld.exe' @(
     "$env:ProgramFiles\MySQL\MySQL Server 8.4\bin\mysqld.exe",
     "C:\tools\mysql\bin\mysqld.exe"
@@ -190,6 +232,7 @@ $script:allSecrets = @($mysqlPassword, $pgPassword, $mysqlRoot, $pgRoot)
 $mysqlChild = $null
 $appChild = $null
 $readyMarker = Join-Path $fixture 'desktop-native.ready'
+$loopbackProof = Join-Path $fixture 'actual-loopback-proof.json'
 $pgStarted = $false
 $mysqlRootSet = $false
 
@@ -254,9 +297,13 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # hook exercises the same Windows job ownership, wrapper startup and
     # health validation as the normal desktop UI, against this real workspace.
     $desktopPublish = Join-Path $fixture 'desktop-smoke'
-    Invoke-Checked 'dotnet' @('publish', 'desktop/NetFusion.Desktop/NetFusion.Desktop.csproj',
-        '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
-        '-p:DesktopSmoke=true', '-o', $desktopPublish)
+    Push-Location (Join-Path $repo 'desktop')
+    try {
+        Invoke-Checked 'dotnet' @('--version')
+        Invoke-Checked 'dotnet' @('publish', 'NetFusion.Desktop/NetFusion.Desktop.csproj',
+            '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
+            '-p:DesktopSmoke=true', '-o', $desktopPublish)
+    } finally { Pop-Location }
     $desktopExe = Join-Path $desktopPublish 'NetFusion.Desktop.exe'
     if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
         throw 'Windows native integration desktop executable missing.'
@@ -264,53 +311,37 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # First launch installs pinned dependencies, provisions the database and
     # builds Next. Redirect streams so generated secrets are not printed.
     $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
-    $handler = [Net.Http.HttpClientHandler]::new()
-    $handler.UseProxy = $false
-    $handler.AllowAutoRedirect = $false
-    $client = [Net.Http.HttpClient]::new($handler)
-    $client.Timeout = [TimeSpan]::FromSeconds(3)
-    try {
-        $ready = $false
-        $deadline = [DateTime]::UtcNow.AddMinutes(22)
-        while ([DateTime]::UtcNow -lt $deadline) {
-            if ($appChild.Process.HasExited) { throw "Desktop lifecycle exited before readiness: $($appChild.Process.ExitCode)" }
-            if (-not (Test-Path -LiteralPath $readyMarker -PathType Leaf)) { Start-Sleep -Seconds 3; continue }
-            try {
-                $response = $client.GetAsync('http://localhost:3000/login').GetAwaiter().GetResult()
-                try {
-                    if ([int]$response.StatusCode -eq 200) { $ready = $true; break }
-                } finally { $response.Dispose() }
-            } catch { }
-            Start-Sleep -Seconds 3
-        }
-        if (-not $ready) { throw 'Native stack failed readiness deadline.' }
-    } finally { $client.Dispose() }
-    if ((Get-Content -LiteralPath $readyMarker -Raw).Trim() -ne 'ready') {
-        throw 'Desktop lifecycle did not attest readiness.'
-    }
-    foreach ($port in @(3000,4000,8000)) { Assert-LocalListeners $port }
+    Wait-DesktopReady $appChild $readyMarker
 
     # Real HTTP acceptance, authenticated to the fresh local owner, using
-    # fictional telemetry and golden saved packet captures. No live packet capture,
-    # scan, external API, or Docker. No tests silently skipped.
+    # fictional telemetry, golden offline captures and real, authorized isolated
+    # loopback traffic only. No external targets, scan, external API or Docker.
     Invoke-Checked $python @('scripts/smoke.py')
-    Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot')
+    Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--actual-loopback', '--loopback-proof', $loopbackProof)
     Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
-    # Stop through the actual lifecycle API, not an external port-based kill.
-    [IO.File]::WriteAllText("$readyMarker.stop", 'stop', [Text.Encoding]::ASCII)
-    if (-not $appChild.Process.WaitForExit(60000) -or $appChild.Process.ExitCode -ne 0) {
-        throw 'Desktop lifecycle did not stop cleanly.'
-    }
-    foreach ($port in @(3000,4000,8000)) {
-        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
-            throw "Desktop shutdown left a listener on $port."
-        }
-    }
+    Stop-DesktopAndAssert $appChild $readyMarker
+    Stop-Owned $appChild
+    $appChild = $null
+    # Restart the entire desktop-owned stack against the same dedicated DBs
+    # and local evidence store. Verify persisted actual Npcap artifacts via a
+    # fresh authenticated session; never re-upload captures after shutdown.
+    $readyMarker = Join-Path $fixture 'desktop-native-restarted.ready'
+    $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
+    Wait-DesktopReady $appChild $readyMarker
+    Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--verify-loopback-proof', $loopbackProof)
+    Stop-DesktopAndAssert $appChild $readyMarker
+    Stop-Owned $appChild
+    $appChild = $null
+    Remove-Item -LiteralPath $loopbackProof
     # DB fixtures are independent of the desktop job and must stay reachable.
     Wait-Loopback $mysqlPort 'Independent MySQL fixture' $mysqlChild
     Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
-    Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, golden PCAP comparison, independent evidence pivot, clean app-owned shutdown, external DBs retained.'
+    Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, golden PCAP comparison, actual Npcap evidence/review/report retained across clean restart, independent evidence pivot, external DBs retained.'
 } catch {
+    if (Test-Path -LiteralPath "$readyMarker.error" -PathType Leaf) {
+        Write-Host 'Desktop readiness error marker (redacted):'
+        Show-Redacted (Get-Content -LiteralPath "$readyMarker.error" -Raw)
+    }
     if ($appChild -and $appChild.Process.HasExited) {
         Show-Redacted ($appChild.Out.GetAwaiter().GetResult())
         Show-Redacted ($appChild.Err.GetAwaiter().GetResult())
@@ -342,7 +373,7 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # Every path was fresh and generated by this script on the disposable
     # runner. Avoid recursive deletion if a DB lock survives; CI itself is
     # ephemeral. Do not upload private configs/logs/fixture databases.
-    foreach ($path in @($pgPwFile,$mysqlClient,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'))) {
+    foreach ($path in @($pgPwFile,$mysqlClient,$loopbackProof,(Join-Path $repo '.env'),(Join-Path $repo '.env.native'))) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
     }
 }

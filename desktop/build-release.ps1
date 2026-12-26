@@ -60,6 +60,17 @@ $private = @($archivable | Where-Object {
     ($_ -notmatch '(^|/)\.env(?:\.native)?\.example$')
 })
 if ($private.Count -ne 0) { throw 'Source archive contains prohibited state, data, or private configuration file names.' }
+
+# Never redistribute Npcap binaries/driver or the vendor installer. The
+# dependency is installed interactively by the licensed user, outside Setup.
+$npcapBinary = '(?i)^(?:npcap[^/\\]*\.(?:exe|msi|dll|sys|zip|cab)|wpcap\.dll|packet\.dll|npfinstall\.exe)$'
+if (@($archivable | Where-Object { [IO.Path]::GetFileName($_) -match $npcapBinary }).Count -ne 0) {
+    throw 'Source archive contains a restricted Npcap binary or installer.'
+}
+if (@(Get-ChildItem -Path $publish -Recurse -File | Where-Object { $_.Name -match $npcapBinary }).Count -ne 0) {
+    throw 'Desktop publish contains a restricted Npcap binary or installer.'
+}
+
 Invoke-Checked 'git' @('-C', $repo, 'archive', '--format=zip', '--prefix=NetFusion-2.0/', "--output=$workspaceZip", $revision)
 $workspaceSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $workspaceZip).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $resources 'Workspace-SHA256.txt'), "$workspaceSha  NetFusion-2.0-Workspace.zip`n", [Text.Encoding]::ASCII)

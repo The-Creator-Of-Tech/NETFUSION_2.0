@@ -1,0 +1,108 @@
+"""Policy and negative startup tests; no live capture, driver install or real Npcap positive."""
+from __future__ import annotations
+import contextlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SOURCE = Path(__file__).resolve().parents[2] / "scripts" / "start_desktop_native.py"
+SPEC = importlib.util.spec_from_file_location("netfusion_desktop_wrapper", SOURCE)
+wrapper = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(wrapper)
+
+class PrerequisitePolicyTests(unittest.TestCase):
+    def test_npcap_reviewed_stable_branch(self):
+        for token, expected in (
+            ("1.89", False), ("1.90", True), ("1.91", True), ("1.90.1", True),
+            ("1.90rc1", False), ("1.90-dev", False), ("2.0", False),
+        ):
+            with self.subTest(token=token):
+                self.assertEqual(wrapper.supported_npcap_banner(f"with Npcap version {token}, based on libpcap".encode()), expected)
+        self.assertFalse(wrapper.supported_npcap_banner(b"WinPcap version 4.1.3"))
+        self.assertFalse(wrapper.supported_npcap_banner(b"without Npcap or WinPcap"))
+
+    def test_interface_parser_native_only(self):
+        self.assertTrue(wrapper.has_native_npcap_interface(rb"1. \Device\NPF_Loopback (Loopback)"))
+        self.assertTrue(wrapper.has_native_npcap_interface(rb"1. \Device\NPF_{A3940B42-C4FC-408A-992A-4950283AFE0D} (Fixture)"))
+        self.assertFalse(wrapper.has_native_npcap_interface(rb"1. \Device\NPF_{------------------------------------}"))
+        self.assertFalse(wrapper.has_native_npcap_interface(rb"1. \Device\NPF_Loopback_fake"))
+        self.assertFalse(wrapper.has_native_npcap_interface(b"1. sshdump (remote capture)"))
+        self.assertFalse(wrapper.has_native_npcap_interface(b"1. etwdump"))
+
+    def test_readiness_requires_actual_api_and_tshark_banner_and_native_interface(self):
+        candidate = Path("synthetic-tshark")
+        supported = b"TShark (Wireshark) 4.6.11\nwith Npcap version 1.90, based on libpcap\n"
+        cases = [
+            (1, supported, rb"1. \Device\NPF_Loopback", False),
+            (0, b"without Npcap", rb"1. \Device\NPF_Loopback", False),
+            (0, supported, b"1. sshdump", False),
+            (0, supported, rb"1. \Device\NPF_Loopback", True),
+        ]
+        for code, banner, interfaces, expected in cases:
+            with self.subTest(api_exit=code, expected=expected):
+                # Synthetic orchestration only: neither executable nor driver
+                # runs here; the installed-driver positive is a separate gate.
+                with patch.object(wrapper.subprocess, "run", return_value=subprocess.CompletedProcess([], code)) as api, \
+                     patch.object(wrapper, "bounded_tool", return_value=interfaces) as tshark:
+                    if expected:
+                        wrapper.validate_windows_npcap(candidate, banner, {})
+                        tshark.assert_called_once_with(candidate, ["-n", "-D"], {}, timeout=10, limit=65536)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            wrapper.validate_windows_npcap(candidate, banner, {})
+                        if code != 0 or not wrapper.supported_npcap_banner(banner):
+                            tshark.assert_not_called()
+                    args = api.call_args.args[0]
+                    self.assertEqual(args[-1], "--npcap-api-check")
+                    self.assertEqual(api.call_args.kwargs["timeout"], 10)
+
+    def test_missing_decoder_refuses_native_start_without_state_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            shutil.copyfile(SOURCE, scripts / SOURCE.name)
+            missing = root / ("tshark.exe" if os.name == "nt" else "tshark")
+            (root / ".env.native").write_text(f"TSHARK_PATH={missing}\n")
+            (scripts / "setup.py").write_text("raise AssertionError('setup must not run')")
+            (scripts / "start_native.py").write_text("raise AssertionError('native must not run')")
+            # Hold the private control pipe open, as the desktop does. EOF
+            # deliberately cancels startup, not a failed decoder check.
+            with subprocess.Popen([sys.executable, "-I", "-u", str(scripts / SOURCE.name)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  cwd=root) as child:
+                try:
+                    child.stdin.write(b"START\r\n")
+                    child.stdin.flush()
+                    self.assertNotEqual(child.wait(timeout=5), 0)
+                    self.assertEqual(child.stdout.read().splitlines(),
+                                     [b"NF_DESKTOP:HANDSHAKE_OK", b"NF_DESKTOP:TSHARK_REQUIRED"])
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=2)
+            self.assertFalse((root / ".env").exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows driver can be present; never simulate actual runtime result")
+    def test_nonwindows_has_no_npcap_api_but_desktop_decoder_probe_remains_supported(self):
+        self.assertFalse(wrapper.probe_npcap_api())
+        # Exercise the control-flow branch without a Windows API call. This
+        # confirms policy routing only, not a real TShark positive.
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / ".env.native"
+            config.write_text("TSHARK_PATH=synthetic")
+            with patch.object(wrapper, "native_tshark_path", return_value=Path("synthetic")), \
+                 patch.object(wrapper, "bounded_tool", return_value=b"TShark (Wireshark) 4.6.11"), \
+                 patch.object(wrapper, "validate_windows_npcap") as driver, contextlib.redirect_stdout(io.StringIO()):
+                wrapper.validate_tshark(config)
+                driver.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()

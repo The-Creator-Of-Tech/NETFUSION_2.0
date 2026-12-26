@@ -35,6 +35,10 @@ internal static class PrerequisiteCatalog
             "PostgreSQL.PostgreSQL.16", "16.16-4", "https://www.postgresql.org/download/windows/"),
         new PrerequisiteDefinition("tshark", "TShark / Wireshark", true, 0, null,
             null, null, "https://www.wireshark.org/download.html"),
+        // Npcap is a separately licensed kernel driver. End users obtain
+        // it from its vendor, not a bundled or automated NetFusion installer.
+        new PrerequisiteDefinition("npcap", "Npcap packet capture driver", true, 1, null,
+            null, null, "https://npcap.com/#download"),
         // The Nmap catalog listing checked contains only outdated 7.60/7.80.
         // Do not silently download an obsolete installer or packet driver.
         new PrerequisiteDefinition("nmap", "Nmap", false, 0, null,
@@ -47,6 +51,7 @@ internal static class PrerequisiteCatalog
         if (def.Key == "tshark") return (version.Major == 4 && version.Minor == 6 && version.Build >= 11)
             || (version.Major == 5 && version.Minor == 0 && version.Build >= 1);
         if (def.Key == "postgres") return version.Major is 16 or 17;
+        if (def.Key == "npcap") return version.Major == 1 && version.Minor >= 90;
         return (def.Major == 0 || version.Major == def.Major)
             && (def.Minor is null || version.Minor == def.Minor);
     }
@@ -243,6 +248,62 @@ internal static class PrerequisiteInventory
         catch { return new(null, "version unavailable — " + path, onPath); }
     }
 
+    // Npcap's documentation describes native binary file version
+    // 5.<Npcap major>.<Npcap minor>.<build date>. Use numeric file properties,
+    // rather than a product string or executing/loading the capture DLL.
+    internal static Version? DecodeNpcapFileVersion(Version version) =>
+        version.Major == 5 && version.Build >= 0
+            ? new Version(version.Minor,version.Build) : null;
+
+    private static Version? ReadNpcapVersion(string path)
+    {
+        if (!File.Exists(path)) return null;
+        var info = FileVersionInfo.GetVersionInfo(path);
+        return DecodeNpcapFileVersion(new Version(info.FileMajorPart, info.FileMinorPart,
+            info.FileBuildPart, info.FilePrivatePart));
+    }
+
+    internal static PrerequisiteState ClassifyNpcap(bool serviceRegistered, bool driverPresent,
+        bool captureLibrariesPresent, Version? driverVersion, Version? libraryVersion)
+    {
+        if (!serviceRegistered && !driverPresent && !captureLibrariesPresent)
+            return PrerequisiteState.Missing;
+        if (!serviceRegistered || !driverPresent || !captureLibrariesPresent ||
+            driverVersion is null || libraryVersion is null || driverVersion != libraryVersion)
+            return PrerequisiteState.Unknown;
+        var def = PrerequisiteCatalog.Definitions.Single(d => d.Key == "npcap");
+        return PrerequisiteCatalog.IsCompatible(def,driverVersion)
+            ? PrerequisiteState.Ready : PrerequisiteState.Incompatible;
+    }
+
+    private static PrerequisiteResult Npcap(PrerequisiteDefinition def)
+    {
+        const string serviceKey = @"SYSTEM\CurrentControlSet\Services
+pcap";
+        using var registry = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        using var service = registry.OpenSubKey(serviceKey);
+        string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        string driver = Path.Combine(system,"drivers","npcap.sys");
+        string libraryDir = Path.Combine(system,"Npcap");
+        string wpcap = Path.Combine(libraryDir,"wpcap.dll");
+        string packet = Path.Combine(libraryDir,"Packet.dll");
+        bool hasDriver = File.Exists(driver);
+        bool hasLibraries = File.Exists(wpcap) && File.Exists(packet);
+        Version? driverVersion = ReadNpcapVersion(driver);
+        Version? libraryVersion = ReadNpcapVersion(wpcap);
+        Version? packetVersion = ReadNpcapVersion(packet);
+        if (libraryVersion != packetVersion) libraryVersion = null;
+        var state = ClassifyNpcap(service is not null,hasDriver,hasLibraries,driverVersion,libraryVersion);
+        // Detect partial installation even if neither complete pair is present.
+        if (state == PrerequisiteState.Missing && (File.Exists(wpcap) || File.Exists(packet)))
+            state = PrerequisiteState.Unknown;
+        string evidence = $"Npcap driver registration: {(service is null ? "not detected" : "detected")}; " +
+            $"driver version: {driverVersion?.ToString() ?? "unverified"}; capture DLL version: {libraryVersion?.ToString() ?? "unverified"}. ";
+        return new(def,state,evidence +
+            "Install/repair Npcap 1.90+ manually from its official vendor page under applicable Free/OEM license. " +
+            "Startup separately checks service and actual capture availability; no driver is installed or started by inventory.");
+    }
+
     // A selected workspace may explicitly name the required analyzer.
     // Inventory reads only file version metadata, never starts the configured
     // executable. Invalid explicit configuration cannot fall back to another binary.
@@ -271,7 +332,7 @@ internal static class PrerequisiteInventory
                 : PrerequisiteCatalog.IsCompatible(def, observation.Version)
                     ? PrerequisiteState.Ready : PrerequisiteState.Incompatible;
             return new(def, state, "Configured analyzer: " + observation.Detail +
-                ". Startup verifies executable behavior. Npcap is optional for live capture.");
+                ". Startup verifies executable behavior. Npcap is separately required for capture capability.");
         }
         catch
         {
@@ -282,6 +343,7 @@ internal static class PrerequisiteInventory
     private static PrerequisiteResult Inspect(PrerequisiteDefinition def, string? workspace)
     {
         if (def.Key == "webview") return WebView(def);
+        if (def.Key == "npcap") return Npcap(def);
         if (def.Key == "tshark" && ConfiguredTshark(def, workspace) is { } configured) return configured;
         string filename = def.Key switch {
             "node" => "node.exe", "python" => "python.exe", "mysql" => "mysqld.exe",
@@ -333,7 +395,7 @@ internal static class PrerequisiteInventory
         if (def.Key is "mysql" or "postgres")
             detail += " Server installation is separate from service and dedicated database configuration.";
         if (def.Key == "tshark")
-            detail += " Required for packet analysis (reviewed stable 4.6.11+ or 5.0.1+ branches). Select TShark in the Wireshark installer; Npcap is optional for live capture. Startup verifies executable behavior.";
+            detail += " Required for packet analysis (reviewed stable 4.6.11+ or 5.0.1+ branches). Select TShark in the Wireshark installer; Npcap is separately required for capture capability. Startup verifies executable behavior.";
         return new(def,state,detail);
     }
 

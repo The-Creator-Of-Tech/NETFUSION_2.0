@@ -138,7 +138,7 @@ internal sealed class MainForm : Form
         buttons.Controls.Add(initialize);
         buttons.Controls.Add(cancel);
         var note = Label("First launch may take several minutes. Native prerequisites: Node.js 24, Python 3.12, " +
-            "dedicated MySQL and PostgreSQL databases, required TShark (Wireshark), and a configured .env.native. " +
+            "dedicated MySQL and PostgreSQL databases, required TShark and Npcap, and a configured .env.native. " +
             "Consult the included installation guide; credentials are not displayed here.", 82, 10);
         // Dock Top order is reverse addition order.
         card.Controls.Add(note);
@@ -247,6 +247,8 @@ internal sealed class MainForm : Form
             ct.ThrowIfCancellationRequested();
             if (rows.Single(r => r.Definition.Key == "tshark").State != PrerequisiteState.Ready)
                 throw new InvalidOperationException("Required TShark could not be verified. Open the prerequisite checklist, install Wireshark with TShark selected, or configure an absolute local TSHARK_PATH in .env.native. Recheck and retry.");
+            if (rows.Single(r => r.Definition.Key == "npcap").State != PrerequisiteState.Ready)
+                throw new InvalidOperationException("Required Npcap driver installation could not be verified. Open the prerequisite checklist, select Npcap and its official vendor page, install or repair under the applicable license, then recheck. Do not use WinPcap as a substitute.");
             await lifecycle.StartAsync(root, ct);
             servicesReady = true;
             ct.ThrowIfCancellationRequested();

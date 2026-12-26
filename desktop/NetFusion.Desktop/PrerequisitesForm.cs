@@ -32,12 +32,12 @@ internal sealed class PrerequisitesForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 1, RowCount = 6 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        foreach (var row in new[] { 42F, 88F, 0F, 62F, 62F, 58F })
+        foreach (var row in new[] { 42F, 108F, 0F, 62F, 62F, 58F })
             layout.RowStyles.Add(row == 0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,row));
         var title = new Label { Dock = DockStyle.Fill, Font = new Font("Segoe UI",18F,FontStyle.Bold),
             Text = "Check this Windows workstation" };
         var intro = new Label { Dock = DockStyle.Fill, Text =
-            "Read-only version inventory. TShark is required; select it when installing Wireshark. Nmap and the Npcap driver for live capture are optional. Required missing packages are preselected. " +
+            "Read-only version inventory. TShark and Npcap are required; Nmap is optional. Select TShark in the Wireshark installer and obtain Npcap separately from its official vendor page (Free/OEM license terms apply). Required downloadable missing packages are preselected. " +
             "Downloads use Microsoft WinGet or a fixed checksum-verified Wireshark installer, not installation. Installers are not executed and license prompts are yours. " +
             "Verified catalog pins can lag current vendor security patches; use official vendor pages for newer releases." };
         inventory.Columns.Add("Component",280);
@@ -125,6 +125,8 @@ internal sealed class PrerequisitesForm : Form
                     row.Checked = d.Required && PrerequisiteCatalog.CanDownload(d) && result.State == PrerequisiteState.Missing;
                     if (result.State == PrerequisiteState.Incompatible) row.ForeColor = Color.DarkRed;
                     inventory.Items.Add(row);
+                    if (d.Key == "npcap" && result.State != PrerequisiteState.Ready)
+                        row.Selected = true;
                 }
             }
             finally { inventory.EndUpdate(); filling = false; }

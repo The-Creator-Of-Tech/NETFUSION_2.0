@@ -1,12 +1,16 @@
 """End-to-end evidence comparison against deterministic synthetic PCAPs in the disposable local pilot.
 This writes comparison/disposition data. It must NOT be run against a real customer project.
-No live scan/capture, external network or model calls.
+No live scans, external network or model calls. Optional actual-loopback mode
+uses bounded self-generated traffic on an authorized disposable host only.
 """
 from __future__ import annotations
 import argparse
 import hashlib
 import http.cookiejar
 import json
+import os
+import re
+import runpy
 import tempfile
 import time
 import urllib.error
@@ -29,11 +33,18 @@ def multipart(files):
     return b"".join(parts),f"multipart/form-data; boundary={boundary}"
 
 def run():
+    if not __debug__: raise RuntimeError("Acceptance assertions must not be disabled")
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument("--disposable-pilot",action="store_true",required=True,help="Confirm a disposable isolated project only")
     args.add_argument("--actual-loopback",action="store_true",help="Also capture only two private local TCP listeners using TShark on an authorized CI runner")
     args.add_argument("--verify-persisted",action="store_true",help="After collector restart, assert original comparison and saved browser disposition remain")
+    args.add_argument("--loopback-proof",type=Path,help="Write synthetic loopback comparison manifest for restart verification")
+    args.add_argument("--verify-loopback-proof",type=Path,help="Check persisted real-loopback evidence after a fresh app process")
     options=args.parse_args()
+    if options.loopback_proof and not options.actual_loopback:
+        args.error("--loopback-proof requires --actual-loopback")
+    if options.verify_loopback_proof and (options.actual_loopback or options.verify_persisted or options.loopback_proof):
+        args.error("--verify-loopback-proof is a separate post-restart mode")
     cfg=env_config()
     base="http://localhost:"+str(int(cfg.get("NETFUSION_PORT","3000")))
     project=str(uuid.UUID(cfg["NETFUSION_PROJECT_ID"]))
@@ -52,6 +63,28 @@ def run():
         code,raw,_=call(opener,path,method,body,ctype)
         assert code in expected, f"{method} {path.rsplit('/',1)[-1]} returned {code}, expected {expected}"
         return json.loads(raw)
+    def verify_actual(proof):
+        cid=proof["comparison_id"]
+        assert isinstance(cid,str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}",cid)
+        retrieved=json_call(session,prefix+"/compare/"+cid)
+        assert retrieved["comparison_id"]==cid
+        assert retrieved["findings"]==proof["findings"]
+        assert retrieved["observations"]==proof["observations"]
+        assert retrieved["compromised"]=="unknown"
+        for name in ("baseline","current"):
+            assert retrieved[name]["sha256"]==proof[name]["sha256"]
+            assert retrieved[name]["packet_count"]==proof[name]["packet_count"]
+        catalog=json_call(session,prefix+"/comparisons")["comparisons"]
+        assert sum(x["comparison_id"]==cid for x in catalog)==1
+        review=json_call(session,prefix+"/compare/"+cid+"/dispositions")["dispositions"]
+        assert any(r["finding_id"]==proof["finding_id"] and r["status"]=="needs_investigation" and r["note"]==proof["note"] for r in review)
+        code,raw,_=call(session,f"/api/projects/{project}/evidence-report/{cid}")
+        assert code==200 and len(raw)>100
+        report=raw.decode("utf-8")
+        for name in ("baseline","current"):
+            assert proof[name]["sha256"] in report
+        assert proof["note"] in report
+        assert "needs_investigation" in report.lower() or "needs investigation" in report.lower()
     deadline=time.monotonic()+240
     while True:
         try:
@@ -68,6 +101,11 @@ def run():
     fake_project=str(uuid.uuid4())
     assert call(session,f"/api/projects/{fake_project}/agent/evidence/comparisons")[0] in (403,404,409)
     print("PASS unrelated project denied")
+    if options.verify_loopback_proof:
+        proof=json.loads(options.verify_loopback_proof.read_text(encoding="utf-8"))
+        verify_actual(proof)
+        print("PASS fresh application processes retained real captured PCAP comparison, exact hashes, disposition and report without re-import")
+        return
     with tempfile.TemporaryDirectory(prefix="nf-analyst-") as folder:
         from generate_analyst_fixture import main as generate
         f=Path(folder);generate(f)
@@ -120,7 +158,10 @@ def run():
         assert "Synthetic CI observation" in rt
         print("PASS persisted analyst disposition and evidence report including source hash")
         if options.actual_loopback:
-            from loopback_fixture import generate as actual_generate
+            if os.name=="nt":
+                actual_generate=runpy.run_path(str(ROOT/"desktop/tests/windows-npcap-loopback.py"))["generate"]
+            else:
+                from loopback_fixture import generate as actual_generate
             ports=actual_generate(f)
             raw,typ=multipart([("baseline",f/"loopback-baseline.pcap"),("current",f/"loopback-current.pcap")])
             actual=json_call(session,prefix+"/compare","POST",raw,typ,expected=(200,201))
@@ -132,6 +173,20 @@ def run():
             assert bports=={ports[0]} and cports==set(ports),(bports,cports,ports)
             additions=[x for x in actual["findings"] if x["kind"]=="new_service"]
             assert len(additions)==1 and actual["compromised"]=="unknown"
+            if options.loopback_proof:
+                actual_id=actual["comparison_id"]
+                actual_fid=additions[0]["id"]
+                actual_note="Isolated loopback capture acceptance; review newly observed synthetic service"
+                json_call(session,prefix+"/compare/"+actual_id+"/dispositions/"+actual_fid,"PUT",json.dumps({"status":"needs_investigation","note":actual_note}).encode(),"application/json",expected=(200,201))
+                proof={"comparison_id":actual_id,"finding_id":actual_fid,"note":actual_note,
+                       "findings":actual["findings"],"observations":actual["observations"],
+                       **{name:{"sha256":actual[name]["sha256"],"packet_count":actual[name]["packet_count"]} for name in ("baseline","current")}}
+                verify_actual(proof)
+                # Exclusive creation: never overwrite an existing file. Contains only synthetic
+                # fixture IDs/hashes/observations, no credentials or raw packets.
+                with options.loopback_proof.open("x",encoding="utf-8") as dest:
+                    json.dump(proof,dest)
+                print("PASS actual captured evidence and analyst report retained")
             print("PASS actual OS-generated loopback captures: new completed TCP service identified correctly without external traffic")
     print("PASS golden analyst acceptance workflow. This is a controlled fixture test, not an IDS accuracy claim.")
 

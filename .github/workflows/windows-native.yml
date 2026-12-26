@@ -8,10 +8,11 @@ permissions:
 jobs:
   windows-native:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -25,6 +26,9 @@ jobs:
       - name: Install signed pinned Wireshark for offline PCAP decoding
         shell: pwsh
         run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Require existing licensed Npcap and prove isolated loopback capture
+        shell: pwsh
+        run: python ./desktop/tests/windows-npcap-loopback.py --authorized-disposable-host
       - name: Fresh Windows native desktop lifecycle, real authenticated evidence replay
         shell: pwsh
         run: ./desktop/tests/windows-native-stack.ps1
