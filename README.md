@@ -1,10 +1,14 @@
 # NetFusion 2.0
 
-> **Windows source-bootstrap pilot candidate:** The planned `v2.0.1-windows-source-bootstrap-pilot` uses the guided managed installation described in [Managed Windows installation](docs/MANAGED_WINDOWS_INSTALL.md). The new installer is not public yet; the previous verified pilot remains available separately.
+> **Windows source-bootstrap pilot now available:** [`v2.0.1-windows-source-bootstrap-pilot`](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot) uses guided managed installation. It is an unsigned, controlled local investigation prerelease, not enterprise certification.
 
 ## Download for Windows
 
-The planned source-bootstrap pilot will appear on the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases) only after its exact artifact passes verification and is published. Do not mistake the previous installer below or a source ZIP for the newer build.
+**[⬇ Download current Windows Desktop Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+
+[Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/SHA256SUMS.txt) · [Release notes](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot) · [Quick installation instructions](INSTALL-WINDOWS.md)
+
+The exact source-bootstrap installer and portable package passed package and service acceptance in hosted Windows. The current release source is `d6a52e78a4be04a39147e19fa8440d30bacd31b0`. First setup needs an internet connection and time to prepare private dependencies locally; a normal unchanged restart validates and reuses them. Final full launch timing on the target physical laptop is not yet measured.
 
 ### Previous verified Windows pilot
 
@@ -62,15 +66,15 @@ See [Analyst validation](docs/ANALYST_VALIDATION.md) for reproducible golden/loo
 
 Choose **Telemetry triage** to import authorized Zeek connection/DNS and Suricata EVE JSON Lines exports. Retain source bytes, show data coverage, correlate observed alert/connection records using site, sensor, identity, tuple and time constraints, inspect exact source lines, save human dispositions and export a signed investigation bundle. Missing and ambiguous evidence remain unknown; no unsupported active-threat claims or automated remediation. [Workflow, boundaries and operating limits](docs/TELEMETRY.md).
 
-## Restored source-backed investigation capabilities (development candidate)
+## Restored source-backed investigation capabilities (current pilot)
 
-The current development candidate replaces the previously paused surfaces with new authenticated, scoped workflows; it does not unlock unverified legacy APIs.
+The current pilot replaces the previously paused surfaces with authenticated, scoped workflows; it does not unlock unverified legacy APIs.
 
 - **Capture & traffic:** import and inspect one immutable PCAP/PCAPNG, download original verified bytes, inspect deterministic flows/DNS/transport observations, or start a time/port/scope-bounded authorized live capture. Native loopback collection requires a supported local driver; other interfaces require an explicit operator allowlist. See [Capture workbench](docs/CAPTURE_WORKBENCH.md).
 - **Threat intelligence:** review and import preserved, versioned official NVD / MITRE ATT&CK / ThreatFox export bytes, then use CVE and IOC explorers, actors/campaigns, techniques, sourced relationship graph and typed search. An empty or stale archive never establishes absence of a threat. See [Reviewed catalog](docs/REVIEWED_CATALOG.md).
 - **Reviewed workflows:** save and approve an exact playbook revision, preview deterministic evidence-based rules, configure idempotent internal review tasks, and track human task completion and audit events. No automatic external action execution. See [Reviewed workflows](docs/REVIEW_WORKFLOW.md).
 
-These capabilities are in the newer source-bootstrap candidate, not promised by the earlier public pilot installer. The new installer remains a controlled local pilot; exact artifact installation, licensed native capture and authenticated acceptance require verification before publication. No production detection accuracy, enterprise readiness or universal Windows compatibility is claimed.
+These capabilities are in the current source-bootstrap pilot, not promised by the earlier installer. Exact hosted backend/frontend, authenticated browser workflows, normal and long-path Windows restart, and managed MySQL/PostgreSQL lifecycle passed. The hosted live Npcap check remains blocked by the missing separately licensed driver; a bounded earlier physical loopback capture was verified independently. Final acceptance on each target PC still requires its own supported driver and local verification. No production detection accuracy, enterprise readiness or universal Windows compatibility is claimed.
 
 Unsupported legacy AI, correlation, mutable packet inspection and inferred-intelligence workflows are intentionally unavailable rather than displaying invented findings. Existing unsigned v1 comparisons are preserved but must be re-imported from original captures for v2 verification. See [Evidence integrity](docs/EVIDENCE_INTEGRITY.md).
 

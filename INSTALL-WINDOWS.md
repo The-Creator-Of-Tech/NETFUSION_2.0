@@ -1,8 +1,12 @@
 # Install NetFusion 2.0 on Windows
 
-## Managed source-bootstrap pilot (planned v2.0.1)
+## Managed source-bootstrap pilot (v2.0.1)
 
-The planned `v2.0.1-windows-source-bootstrap-pilot` release is not public yet. Once its exact artifact is verified and published, find it on the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases). It will contain `NetFusion-2.0-Desktop-Setup-x64.exe`, `NetFusion-2.0-Desktop-Portable-x64.zip` and `SHA256SUMS.txt`. Do not substitute the earlier installer or **Code → Download ZIP**, which is only source.
+**[Download current Windows x64 Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+
+[Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/SHA256SUMS.txt) · [Verified release notes](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot)
+
+Use this exact public prerelease, not the earlier installer or **Code → Download ZIP**, which is only source.
 
 ### Guided installation for the new source-bootstrap pilot
 

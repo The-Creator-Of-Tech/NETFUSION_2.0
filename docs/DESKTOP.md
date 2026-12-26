@@ -4,7 +4,7 @@ This is the dedicated Windows x64 desktop application for the **NetFusion 2.0** 
 
 ## Download and install
 
-1. Use the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases) for the planned `v2.0.1-windows-source-bootstrap-pilot` Setup and checksum assets once published. Until then the earlier pilot is still the only public installer, and uses the advanced/manual setup below. For reviewers only, a successful exact **NetFusion Windows desktop release gate** run exposes the temporary `netfusion2-desktop-source-bootstrap-windows-x64` CI artifact in [Actions](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/actions/workflows/desktop.yml). A CI artifact alone is not a released or production-certified build.
+1. Download the exact current [Windows Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Setup-x64.exe) and [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/SHA256SUMS.txt) from [the source-bootstrap pilot release](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot). The earlier pilot uses the advanced/manual setup below. The current public prerelease is unsigned and is not production-certified.
 2. Verify the distributed executable against `SHA256SUMS.txt`:
 
    ```powershell

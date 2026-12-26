@@ -1,6 +1,6 @@
-# Guided Windows installer (candidate; release not yet certified)
+# Guided Windows installer (source-bootstrap pilot; not production-certified)
 
-Once the planned source-bootstrap pilot is published on the official [GitHub Releases page](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases), double-click **NetFusion-2.0-Desktop-Setup-x64.exe** from that exact verified release rather than "Download ZIP" on the source page or the earlier manually configured pilot. Finish Setup and leave
+Download and verify the [current Windows installer](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Setup-x64.exe) against [its SHA-256 checksum](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/SHA256SUMS.txt) from the exact [source-bootstrap prerelease](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot), rather than "Download ZIP" on the source page or the earlier manually configured pilot. Run Setup as a normal user and leave
 "Launch NetFusion" selected. NetFusion opens its own desktop window and
 automatically prepares a private runtime and two dedicated local databases.
 It does not require Docker, a database administrator, Python/Node global PATH
