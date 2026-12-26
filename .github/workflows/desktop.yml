@@ -89,6 +89,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Prerequisite gate regression failed" }
           python ./desktop/tests/test_managed_databases.py
           if ($LASTEXITCODE -ne 0) { throw "Managed database ownership regression failed" }
+          python ./desktop/tests/test_prepared_dependencies.py
+          if ($LASTEXITCODE -ne 0) { throw "Prepared dependency cache regression failed" }
       - name: Independent synthetic lifecycle and actual driver prerequisite fail-closed tests
         run: |
           $repo = "$PWD"

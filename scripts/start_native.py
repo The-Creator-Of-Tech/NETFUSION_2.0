@@ -1,5 +1,5 @@
 """Local launcher (no Docker). Requires dedicated MySQL and PostgreSQL databases."""
-import os, shutil, socket, subprocess, sys, time
+import os, runpy, shutil, socket, subprocess, sys, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +45,7 @@ if sys.version_info[:2] != (3,12):
 port=int(cfg.get("NETFUSION_PORT","3000"))
 for p in (4000,8000,port):
     if port_ready(p): raise SystemExit(f"Local port {p} is in use. Stop its existing service or choose a free frontend port.")
-common={**os.environ, **{k:cfg[k] for k in ("NETFUSION_OWNER_ID","NETFUSION_OWNER_EMAIL","NETFUSION_PROJECT_ID","NETFUSION_SERVICE_TOKEN")}, "NETFUSION_BIND_HOST":"127.0.0.1", "NETFUSION_BACKEND_URL":"http://127.0.0.1:8000",
+common={**os.environ, "PYTHONDONTWRITEBYTECODE":"1", **{k:cfg[k] for k in ("NETFUSION_OWNER_ID","NETFUSION_OWNER_EMAIL","NETFUSION_PROJECT_ID","NETFUSION_SERVICE_TOKEN")}, "NETFUSION_BIND_HOST":"127.0.0.1", "NETFUSION_BACKEND_URL":"http://127.0.0.1:8000",
     "PRISMA_API_BASE_URL":"http://127.0.0.1:4000", "NETFUSION_DATA_DIR":str(RUNTIME/"evidence"),
     "NETFUSION_SQLITE_URL":"file:"+str(RUNTIME/"legacy.db").replace("\\","/"),
     "NETFUSION_ALLOWED_CIDRS":"", "NETFUSION_ENABLE_LIVE_CAPTURE":"0", "NETFUSION_ALLOW_EXTERNAL_AI":"0", "NETFUSION_ALLOW_EXTERNAL_LOOKUPS":"0"}
@@ -57,20 +57,53 @@ fe={**common,"NETFUSION_OWNER_PASSWORD":cfg["NETFUSION_OWNER_PASSWORD"],"DATABAS
     "NEXTAUTH_SECRET":cfg["NF_AUTH_SECRET"],"AUTH_URL":f"http://localhost:{port}","NEXTAUTH_URL":f"http://localhost:{port}",
     "AUTH_TRUST_HOST":"true","NEXT_TELEMETRY_DISABLED":"1"}
 venv=RUNTIME/"venv"; py=venv/("Scripts/python.exe" if os.name=="nt" else "bin/python")
-if not py.exists(): run([sys.executable,"-m","venv",venv],ROOT,os.environ.copy())
-run([py,"-m","pip","install","-r","requirements.txt","-c","requirements.lock.txt"],BACK,be)
-run([npm,"ci","--no-audit","--no-fund"],BACK,be)
-run([npx,"prisma","generate","--schema","prisma/schema.prisma"],BACK,be)
-run([npx,"prisma","generate","--schema","schema.sqlite.backup.prisma"],BACK,be)
-run([npx,"prisma","db","push","--schema","prisma/schema.prisma","--skip-generate"],BACK,be)
-run([npx,"prisma","db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],BACK,be)
-run([npm,"run","build"],BACK,be)
+managed = ((ROOT / ".managed-workspace").is_file() and
+           os.path.normcase(str(ROOT)) == os.path.normcase(os.environ.get("NF_MANAGED_WORKSPACE", "")))
+helper = runpy.run_path(str(ROOT / "scripts/prepared_dependencies.py"))
+receipt = RUNTIME / "prepared-dependencies.json"
+runtime_version = f"{sys.version}|{sys.executable}|{version}|{node}"
+cache = RUNTIME / "package-cache"
+cache.mkdir(exist_ok=True)
+for name in ("empty-user.npmrc", "empty-global.npmrc"):
+    path = cache / name
+    if path.is_symlink(): raise RuntimeError("Package cache configuration redirected.")
+    path.write_text("", encoding="ascii")
+build_be = helper["build_environment"](os.environ, cache, backend=True)
+build_fe = helper["build_environment"](os.environ, cache)
+def prisma(workspace, schema_args, env):
+    executable = workspace / "node_modules/prisma/build/index.js"
+    if not executable.is_file():
+        raise RuntimeError("Prepared Prisma CLI missing. Reopen NetFusion to repair dependencies.")
+    run([node, executable, *schema_args], workspace, env)
+
+prepared = managed and helper["valid_receipt"](ROOT, receipt, runtime_version)
+if not prepared:
+    receipt.unlink(missing_ok=True)
+    print("Preparing verified local application dependencies and builds.", flush=True)
+    if managed and venv.exists():
+        venv.rename(RUNTIME / ("venv-rejected-" + uuid.uuid4().hex))
+    if not py.exists(): run([sys.executable, "-B", "-m", "venv", venv], ROOT, build_be)
+    run([py, "-B", "-m", "pip", "install", "-r", "requirements.txt", "-c", "requirements.lock.txt"], BACK, build_be)
+    run([npm,"ci","--no-audit","--no-fund"],BACK,build_be)
+    prisma(BACK, ["generate","--schema","prisma/schema.prisma"],build_be)
+    prisma(BACK, ["generate","--schema","schema.sqlite.backup.prisma"],build_be)
+    run([npm,"run","build"],BACK,build_be)
+    run([npm,"ci","--no-audit","--no-fund"],FRONT,build_fe)
+    prisma(FRONT, ["generate"],build_fe)
+    run([npm,"run","build"],FRONT,build_fe)
+    if managed:
+        helper["write_receipt"](ROOT, receipt, runtime_version)
+else:
+    print("Verified prepared application dependencies; offline restart without rebuilding.", flush=True)
+
+# Only prepared local schema/provisioning CLIs receive actual app credentials.
+prisma(BACK, ["db","push","--schema","prisma/schema.prisma","--skip-generate"],be)
+prisma(BACK, ["db","push","--schema","schema.sqlite.backup.prisma","--skip-generate"],be)
 run([node,"dist/pilot-provision.js"],BACK,be)
-run([npm,"ci","--no-audit","--no-fund"],FRONT,fe)
-run([npx,"prisma","generate"],FRONT,fe)
-run([npx,"prisma","migrate","deploy"],FRONT,fe)
-run([npm,"run","db:bootstrap"],FRONT,fe)
-run([npm,"run","build"],FRONT,fe)
+prisma(FRONT, ["migrate","deploy"],fe)
+tsx = FRONT / "node_modules/tsx/dist/cli.mjs"
+if not tsx.is_file(): raise RuntimeError("Prepared local provisioning CLI missing.")
+run([node,tsx,"prisma/bootstrap.ts"],FRONT,fe)
 procs=[]; handles=[]
 def spawn(name,args,cwd,env):
     f=(RUNTIME/(name+".log")).open("ab"); handles.append(f)
@@ -78,7 +111,7 @@ def spawn(name,args,cwd,env):
     procs.append(p); return p
 try:
     gateway=spawn("gateway",[node,"dist/index.js"],BACK,be); wait_port(gateway,4000)
-    backend=spawn("backend",[py,"-m","uvicorn","main:app","--host","127.0.0.1","--port","8000","--workers","1"],BACK,be); wait_port(backend,8000)
+    backend=spawn("backend",[py,"-B","-m","uvicorn","main:app","--host","127.0.0.1","--port","8000","--workers","1"],BACK,be); wait_port(backend,8000)
     frontend=spawn("frontend",[node,str(FRONT/"node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",str(port)],FRONT,fe); wait_port(frontend,port)
     print(f"NetFusion local candidate: http://localhost:{port} — Ctrl+C to stop. Review runtime logs locally.")
     while all(p.poll() is None for p in procs): time.sleep(1)
