@@ -305,7 +305,11 @@ def exercise(root, phase):
     step = "new-configuration" if phase == "cold" else "retained-configuration"
     try:
         if phase == "cold":
-            workspace.mkdir(mode=0o700)
+            # The C# fixture root already grants only the explicit current user,
+            # SYSTEM and administrators. Inherit that ACL; Python 3.12.4+ on
+            # Windows gives mode=0700 a separate OWNER RIGHTS ACL, which can
+            # deny PostgreSQL's restricted token when the runner is elevated.
+            workspace.mkdir()
             (workspace / ".managed-workspace").write_text("a" * 64, encoding="ascii")
             require(setup["publish_new_config"](workspace / ".env", setup["new_config"]()))
             native = {
