@@ -1,0 +1,3474 @@
+{
+  "cases": [
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        3,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": true,
+      "manifest_envelope_bytes": 1840,
+      "name": "telemetry_small_exact",
+      "reference_count": 3,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        3,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1838,
+      "name": "windows_small_exact",
+      "reference_count": 3,
+      "supplied_bytes": 377,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        6,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": true,
+      "manifest_envelope_bytes": 3066,
+      "name": "mixed_formats_exact",
+      "reference_count": 6,
+      "supplied_bytes": 423,
+      "supplied_file_count": 2
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        3,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1840,
+      "name": "duplicate_supplied_bytes_renamed",
+      "reference_count": 3,
+      "supplied_bytes": 92,
+      "supplied_file_count": 2
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        5,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 2877,
+      "name": "same_evidence_distinct_observations",
+      "reference_count": 5,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        7,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 2619,
+      "name": "medium_5k_exact",
+      "reference_count": 7,
+      "supplied_bytes": 844347,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        12,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 3592,
+      "name": "dense_25k_telemetry",
+      "reference_count": 12,
+      "supplied_bytes": 4241166,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        12,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 3590,
+      "name": "dense_25k_windows",
+      "reference_count": 12,
+      "supplied_bytes": 3247226,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        30,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": true,
+      "manifest_envelope_bytes": 9024,
+      "name": "multiple_archive_handoff",
+      "reference_count": 30,
+      "supplied_bytes": 7488815,
+      "supplied_file_count": 4
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        24,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 6570,
+      "name": "large_with_unrelated_file",
+      "reference_count": 24,
+      "supplied_bytes": 7488411,
+      "supplied_file_count": 3
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        0,
+        6,
+        0
+      ],
+      "expected_status": "missing_source",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 3066,
+      "name": "missing_all",
+      "reference_count": 6,
+      "supplied_bytes": 0,
+      "supplied_file_count": 0
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        3,
+        3,
+        0
+      ],
+      "expected_status": "missing_source",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 3066,
+      "name": "missing_one",
+      "reference_count": 6,
+      "supplied_bytes": 377,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        0,
+        3,
+        0
+      ],
+      "expected_status": "missing_source",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1840,
+      "name": "same_records_changed_line_endings",
+      "reference_count": 3,
+      "supplied_bytes": 45,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        0,
+        3,
+        0
+      ],
+      "expected_status": "missing_source",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1840,
+      "name": "wrong_artifact_supplied",
+      "reference_count": 3,
+      "supplied_bytes": 19,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": null,
+      "expected_status": "mismatch",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1840,
+      "name": "manifest_digest_mismatch",
+      "reference_count": 3,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": null,
+      "expected_status": "mismatch",
+      "independent_expected_digest": true,
+      "manifest_envelope_bytes": 1840,
+      "name": "independent_digest_mismatch",
+      "reference_count": 3,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        2,
+        0,
+        1
+      ],
+      "expected_status": "mismatch",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1840,
+      "name": "wrong_line_hash_manifest_recomputed",
+      "reference_count": 3,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        2,
+        0,
+        1
+      ],
+      "expected_status": "mismatch",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1840,
+      "name": "nonexistent_line_manifest_recomputed",
+      "reference_count": 3,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        3,
+        0,
+        0
+      ],
+      "expected_status": "consistent",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 1869,
+      "name": "changed_unanchored_narrative",
+      "reference_count": 3,
+      "supplied_bytes": 46,
+      "supplied_file_count": 1
+    },
+    {
+      "expected_counts_consistent_missing_mismatch": [
+        2,
+        3,
+        1
+      ],
+      "expected_status": "mismatch",
+      "independent_expected_digest": false,
+      "manifest_envelope_bytes": 3066,
+      "name": "source_missing_and_other_line_wrong",
+      "reference_count": 6,
+      "supplied_bytes": 377,
+      "supplied_file_count": 1
+    }
+  ],
+  "dataset": {
+    "dense_telemetry": {
+      "bytes": 4241166,
+      "lines": 25000
+    },
+    "dense_windows": {
+      "bytes": 3247226,
+      "lines": 25000
+    },
+    "duplicate_renamed": {
+      "bytes": 46,
+      "lines": 3
+    },
+    "medium_telemetry": {
+      "bytes": 844347,
+      "lines": 5000
+    },
+    "rewritten": {
+      "bytes": 45,
+      "lines": 3
+    },
+    "small_telemetry": {
+      "bytes": 46,
+      "lines": 3
+    },
+    "small_windows": {
+      "bytes": 377,
+      "lines": 3
+    },
+    "unrelated": {
+      "bytes": 19,
+      "lines": 1
+    }
+  },
+  "environment": {
+    "logical_cpu_count_os_reported": 9,
+    "machine": "x86_64",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.16"
+  },
+  "implementation_files_sha256": {
+    "benchmark_case_handoff.py": "a95f8697859cb7d4bf118807186806da4a6b848f023569a3f865bfd8e66a6268",
+    "verify_case_handoff.py": "2ca1bcb4dbae94196d20744d6dfa345672d0629c3607dcf2144a980202dca4f6"
+  },
+  "method": {
+    "baseline": "independent straightforward SHA-256, JSON parsing and exact-line lookup for trusted generated fixtures; not a hardened or security-equivalent implementation",
+    "cache_condition": "warm filesystem cache after three entire suite passes; cold IO not measured",
+    "case_count": 20,
+    "case_scope": "synthetic local byte fixtures; source/site labels and event content are not authenticated; no real incidents, no customer data, no live collection",
+    "human": "not measured; no analyst trial, product competitor installation or workflow timing",
+    "limitations": "single execution on one environment; mixed-suite summary is descriptive, not a performance SLO or professional productivity claim",
+    "method_order": "alternated per case and repetition; case order rotated by 7 each pass; same fixtures",
+    "netfusion": "actual standalone verifier with bounded strict schema/admission and local file checks",
+    "oracle": "predefined expected outcomes and counts; hashes derived from separately retained generated row bytes before timing, not the production parser",
+    "origin": "unknown for both methods, including where an independently supplied digest matches",
+    "p95": "nearest-rank empirical p95; ten per-case samples imply p95=max",
+    "resources": "memory, energy and sustained throughput not measured",
+    "scope": "machine recipient byte/reference consistency checks only",
+    "semantic_truth": "not verified; changed unanchored narrative may be byte-consistent",
+    "sender": "not measured; both methods use identical pre-generated envelopes",
+    "timed_repeats": 10,
+    "timing": "perf_counter_ns around function call incl. manifest parse/hash, explicit file reads/hash, referenced line digest checks; excludes fixture generation, sender packaging, printing and result comparison",
+    "warmups": 3
+  },
+  "oracle_evaluations": 520,
+  "oracle_failures": [],
+  "raw_trials": [
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 226930,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 160421,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 61462,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 184927,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 178306,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 47061,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 39980,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 343615,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 2468825,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 1571483,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 6114712,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 16573014,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 17782795,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 6142985,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 13537991,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 30990253,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 27026550,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 14442757,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 74972,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 143164,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 217485,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 55423,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 31858,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 102223,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 152238,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 1451382,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 12849,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 101662,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 19579,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9564,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 256804,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 804124,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 109314,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 38307,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 112098,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 558126,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 807223,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 88973,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 223024,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 874299,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 1
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 117413039,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 26272727,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 25420867,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 14612215,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 89063,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 148672,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 373899,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 71236,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 35944,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 180800,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 163695,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 39960,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 10165,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 18117,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 13310,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9043,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 39449,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 123124,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 101582,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 35243,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 30065,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 117045,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 130075,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 47020,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 29574,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 88472,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 267040,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 41111,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 48453,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 157485,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 457004,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 49764,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 65558,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 1681477,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 5470578,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 2062827,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 7163121,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 13778902,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 13980404,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 5799209,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 2
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 62113,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 75563,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 81962,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 199108,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 114551,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 73389,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 35753,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 110966,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 130765,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 48122,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 29524,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 91927,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 95353,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 34702,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 44306,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 138477,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 114391,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 38628,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 60891,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 145218,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 2400683,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 988540,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 5334734,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 11064460,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 16820625,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 8340463,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 14313954,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 30428657,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 27783437,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 14763396,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 147100,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 517695,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 337915,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 90235,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 146489,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 141011,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 232909,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 41122,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 11207,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 18988,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 3
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 54752,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 432247,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 287791,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 83625,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 41472,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 154831,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 2438449,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 1567035,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 8493136,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 12901895,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 14783365,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 6551516,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 14958438,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 39374531,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 26914312,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 18095512,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 83314,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 527970,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 258257,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 61792,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 33931,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 288732,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 122804,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 37506,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 10445,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 17075,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 14862,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 8984,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 38207,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 288392,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 106489,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 39138,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 32138,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 94972,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 120510,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 45308,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 29414,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 416273,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 119990,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 39589,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 4
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 30988115,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 13971111,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 77936,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 145898,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 312147,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 58808,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 33460,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 143875,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 106349,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 33991,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 9975,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 14942,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 14161,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9364,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 31197,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 93980,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 88593,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 33851,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 28192,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 86629,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 337075,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 83655,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 33100,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 182884,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 106639,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 37116,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 45568,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 146690,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 115282,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 38468,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 35002,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 114011,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 2448544,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 968309,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 4932582,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 10806504,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 13304673,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 5879720,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 12183093,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 40320727,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 5
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 87961,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 204977,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 129173,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 41913,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 33531,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 105558,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 139288,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 49304,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 30917,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 92048,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 94201,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 35182,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 45498,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 434290,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 146239,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 46360,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 39038,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 127261,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 3971033,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 893037,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 5440923,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 14148315,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 14029528,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 5693111,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 12746778,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 25111794,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 24603473,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 13217423,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 83324,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 225137,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 349052,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 61051,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 33921,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 111907,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 190985,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 40231,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 10887,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 19570,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 16014,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9274,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 6
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 133220,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 77766,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 42033,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 152448,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 2396496,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 1314698,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 6290765,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 11876476,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 16302310,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 7087306,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 15127592,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 29186453,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 28349650,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 18968059,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 91157,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 1096452,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 486288,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 75283,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 65127,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 246458,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 113600,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 38718,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 10966,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 17206,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 15112,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9343,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 33280,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 98968,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 99268,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 43515,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 75122,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 223545,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 287210,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 132138,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 49744,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 119619,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 166890,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 321300,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 204826,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 497545,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 7
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 205327,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 156264,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 488141,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 142152,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 40070,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 292007,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 155593,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 39118,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 19629,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 137716,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 19429,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 10395,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 43895,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 226709,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 128102,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 41282,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 32078,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 137095,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 188993,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 51697,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 31347,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 150545,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 165438,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 66739,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 49724,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 344766,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 443323,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 60020,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 40241,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 282933,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 5449486,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 1331733,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 6513549,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 16751001,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 23683027,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 8392320,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 17874412,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 39384857,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 28532724,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 17738799,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 8
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 403374,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 60711,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 37757,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 125859,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 277045,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 55854,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 114812,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 115232,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 102974,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 38308,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 46389,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 152979,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 120661,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 53720,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 598005,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 154602,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 3610684,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 1234737,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 7571302,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 11466653,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 14808923,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 5831699,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 12523614,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 31176951,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 30752326,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 16740525,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 85658,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 349453,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 734009,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 67902,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 34461,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 128292,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 105157,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 36905,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 10516,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 16444,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 14772,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9364,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 33359,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 282162,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 9
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 64246,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "same_evidence_distinct_observations",
+      "elapsed_ns": 345097,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 3344907,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "medium_5k_exact",
+      "elapsed_ns": 1161138,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 7333896,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "dense_25k_telemetry",
+      "elapsed_ns": 15206038,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 27483644,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "dense_25k_windows",
+      "elapsed_ns": 14659065,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 16071694,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "multiple_archive_handoff",
+      "elapsed_ns": 41815434,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 33693828,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "large_with_unrelated_file",
+      "elapsed_ns": 13395068,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 80361,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "missing_all",
+      "elapsed_ns": 335532,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 237976,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "missing_one",
+      "elapsed_ns": 59760,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 33440,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "same_records_changed_line_endings",
+      "elapsed_ns": 106660,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 194161,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "wrong_artifact_supplied",
+      "elapsed_ns": 93991,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 12929,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "manifest_digest_mismatch",
+      "elapsed_ns": 19610,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 15854,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "independent_digest_mismatch",
+      "elapsed_ns": 9193,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 66339,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "wrong_line_hash_manifest_recomputed",
+      "elapsed_ns": 161211,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 106739,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "nonexistent_line_manifest_recomputed",
+      "elapsed_ns": 39269,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 31998,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "changed_unanchored_narrative",
+      "elapsed_ns": 95633,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 122012,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "source_missing_and_other_line_wrong",
+      "elapsed_ns": 45929,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 28492,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "telemetry_small_exact",
+      "elapsed_ns": 89364,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 147410,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "windows_small_exact",
+      "elapsed_ns": 44156,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 49554,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "mixed_formats_exact",
+      "elapsed_ns": 158377,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 125377,
+      "method": "netfusion_offline_verifier",
+      "oracle_match": true,
+      "trial": 10
+    },
+    {
+      "case": "duplicate_supplied_bytes_renamed",
+      "elapsed_ns": 41762,
+      "method": "straightforward_sha_baseline",
+      "oracle_match": true,
+      "trial": 10
+    }
+  ],
+  "recorded_utc": "2026-12-27T14:39:49.448165+00:00",
+  "schema": "netfusion-handoff-machine-benchmark-v1",
+  "summary": {
+    "netfusion_offline_verifier": {
+      "per_case": {
+        "changed_unanchored_narrative": {
+          "max_ms": 0.558126,
+          "median_ms": 0.114005,
+          "min_ms": 0.086629,
+          "p95_ms": 0.558126,
+          "samples": 10
+        },
+        "dense_25k_telemetry": {
+          "max_ms": 16.751001,
+          "median_ms": 13.340398,
+          "min_ms": 10.806504,
+          "p95_ms": 16.751001,
+          "samples": 10
+        },
+        "dense_25k_windows": {
+          "max_ms": 27.483644,
+          "median_ms": 15.555616,
+          "min_ms": 13.304673,
+          "p95_ms": 27.483644,
+          "samples": 10
+        },
+        "duplicate_supplied_bytes_renamed": {
+          "max_ms": 0.457004,
+          "median_ms": 0.13973,
+          "min_ms": 0.114391,
+          "p95_ms": 0.457004,
+          "samples": 10
+        },
+        "independent_digest_mismatch": {
+          "max_ms": 0.062113,
+          "median_ms": 0.015483,
+          "min_ms": 0.01331,
+          "p95_ms": 0.062113,
+          "samples": 10
+        },
+        "large_with_unrelated_file": {
+          "max_ms": 33.693828,
+          "median_ms": 28.066544,
+          "min_ms": 24.603473,
+          "p95_ms": 33.693828,
+          "samples": 10
+        },
+        "manifest_digest_mismatch": {
+          "max_ms": 0.137716,
+          "median_ms": 0.018552,
+          "min_ms": 0.014942,
+          "p95_ms": 0.137716,
+          "samples": 10
+        },
+        "medium_5k_exact": {
+          "max_ms": 5.470578,
+          "median_ms": 2.906866,
+          "min_ms": 2.396496,
+          "p95_ms": 5.470578,
+          "samples": 10
+        },
+        "missing_all": {
+          "max_ms": 1.096452,
+          "median_ms": 0.280334,
+          "min_ms": 0.143164,
+          "p95_ms": 1.096452,
+          "samples": 10
+        },
+        "missing_one": {
+          "max_ms": 0.734009,
+          "median_ms": 0.343483,
+          "min_ms": 0.217485,
+          "p95_ms": 0.734009,
+          "samples": 10
+        },
+        "mixed_formats_exact": {
+          "max_ms": 0.497545,
+          "median_ms": 0.171652,
+          "min_ms": 0.138477,
+          "p95_ms": 0.497545,
+          "samples": 10
+        },
+        "multiple_archive_handoff": {
+          "max_ms": 41.815434,
+          "median_ms": 31.083602,
+          "min_ms": 25.111794,
+          "p95_ms": 41.815434,
+          "samples": 10
+        },
+        "nonexistent_line_manifest_recomputed": {
+          "max_ms": 0.403374,
+          "median_ms": 0.108026,
+          "min_ms": 0.088593,
+          "p95_ms": 0.403374,
+          "samples": 10
+        },
+        "same_evidence_distinct_observations": {
+          "max_ms": 1.681477,
+          "median_ms": 0.154717,
+          "min_ms": 0.114011,
+          "p95_ms": 1.681477,
+          "samples": 10
+        },
+        "same_records_changed_line_endings": {
+          "max_ms": 0.292007,
+          "median_ms": 0.142443,
+          "min_ms": 0.102223,
+          "p95_ms": 0.292007,
+          "samples": 10
+        },
+        "source_missing_and_other_line_wrong": {
+          "max_ms": 0.807223,
+          "median_ms": 0.16414,
+          "min_ms": 0.12051,
+          "p95_ms": 0.807223,
+          "samples": 10
+        },
+        "telemetry_small_exact": {
+          "max_ms": 0.874299,
+          "median_ms": 0.117426,
+          "min_ms": 0.088472,
+          "p95_ms": 0.874299,
+          "samples": 10
+        },
+        "windows_small_exact": {
+          "max_ms": 0.26704,
+          "median_ms": 0.1337,
+          "min_ms": 0.094201,
+          "p95_ms": 0.26704,
+          "samples": 10
+        },
+        "wrong_artifact_supplied": {
+          "max_ms": 0.232909,
+          "median_ms": 0.153916,
+          "min_ms": 0.105157,
+          "p95_ms": 0.232909,
+          "samples": 10
+        },
+        "wrong_line_hash_manifest_recomputed": {
+          "max_ms": 0.804124,
+          "median_ms": 0.202043,
+          "min_ms": 0.09398,
+          "p95_ms": 0.804124,
+          "samples": 10
+        }
+      },
+      "suite_raw_ns": [
+        99664652,
+        88945275,
+        90949249,
+        99663747,
+        99877718,
+        84249843,
+        91865214,
+        117118149,
+        94898552,
+        123804864
+      ],
+      "suite_total_compute_ms": {
+        "max_ms": 123.804864,
+        "median_ms": 97.281149,
+        "min_ms": 84.249843,
+        "p95_ms": 123.804864,
+        "samples": 10
+      }
+    },
+    "straightforward_sha_baseline": {
+      "per_case": {
+        "changed_unanchored_narrative": {
+          "max_ms": 0.112098,
+          "median_ms": 0.032835,
+          "min_ms": 0.028192,
+          "p95_ms": 0.112098,
+          "samples": 10
+        },
+        "dense_25k_telemetry": {
+          "max_ms": 8.493136,
+          "median_ms": 6.402157,
+          "min_ms": 4.932582,
+          "p95_ms": 8.493136,
+          "samples": 10
+        },
+        "dense_25k_windows": {
+          "max_ms": 14.659065,
+          "median_ms": 6.347251,
+          "min_ms": 5.693111,
+          "p95_ms": 14.659065,
+          "samples": 10
+        },
+        "duplicate_supplied_bytes_renamed": {
+          "max_ms": 0.083625,
+          "median_ms": 0.048412,
+          "min_ms": 0.038468,
+          "p95_ms": 0.083625,
+          "samples": 10
+        },
+        "independent_digest_mismatch": {
+          "max_ms": 0.075563,
+          "median_ms": 0.009354,
+          "min_ms": 0.008984,
+          "p95_ms": 0.075563,
+          "samples": 10
+        },
+        "large_with_unrelated_file": {
+          "max_ms": 18.968059,
+          "median_ms": 14.687805,
+          "min_ms": 13.217423,
+          "p95_ms": 18.968059,
+          "samples": 10
+        },
+        "manifest_digest_mismatch": {
+          "max_ms": 0.019629,
+          "median_ms": 0.010927,
+          "min_ms": 0.009975,
+          "p95_ms": 0.019629,
+          "samples": 10
+        },
+        "medium_5k_exact": {
+          "max_ms": 2.062827,
+          "median_ms": 1.274717,
+          "min_ms": 0.893037,
+          "p95_ms": 2.062827,
+          "samples": 10
+        },
+        "missing_all": {
+          "max_ms": 0.205327,
+          "median_ms": 0.084491,
+          "min_ms": 0.074972,
+          "p95_ms": 0.205327,
+          "samples": 10
+        },
+        "missing_one": {
+          "max_ms": 0.142152,
+          "median_ms": 0.064847,
+          "min_ms": 0.055423,
+          "p95_ms": 0.142152,
+          "samples": 10
+        },
+        "mixed_formats_exact": {
+          "max_ms": 0.204826,
+          "median_ms": 0.049003,
+          "min_ms": 0.044306,
+          "p95_ms": 0.204826,
+          "samples": 10
+        },
+        "multiple_archive_handoff": {
+          "max_ms": 117.413039,
+          "median_ms": 14.636196,
+          "min_ms": 12.183093,
+          "p95_ms": 117.413039,
+          "samples": 10
+        },
+        "nonexistent_line_manifest_recomputed": {
+          "max_ms": 0.073389,
+          "median_ms": 0.040275,
+          "min_ms": 0.033851,
+          "p95_ms": 0.073389,
+          "samples": 10
+        },
+        "same_evidence_distinct_observations": {
+          "max_ms": 0.598005,
+          "median_ms": 0.041752,
+          "min_ms": 0.035002,
+          "p95_ms": 0.598005,
+          "samples": 10
+        },
+        "same_records_changed_line_endings": {
+          "max_ms": 0.146489,
+          "median_ms": 0.034196,
+          "min_ms": 0.031858,
+          "p95_ms": 0.146489,
+          "samples": 10
+        },
+        "source_missing_and_other_line_wrong": {
+          "max_ms": 0.132138,
+          "median_ms": 0.0505,
+          "min_ms": 0.045308,
+          "p95_ms": 0.132138,
+          "samples": 10
+        },
+        "telemetry_small_exact": {
+          "max_ms": 0.223024,
+          "median_ms": 0.031132,
+          "min_ms": 0.028492,
+          "p95_ms": 0.223024,
+          "samples": 10
+        },
+        "windows_small_exact": {
+          "max_ms": 0.3213,
+          "median_ms": 0.04035,
+          "min_ms": 0.034702,
+          "p95_ms": 0.3213,
+          "samples": 10
+        },
+        "wrong_artifact_supplied": {
+          "max_ms": 1.451382,
+          "median_ms": 0.039539,
+          "min_ms": 0.033991,
+          "p95_ms": 1.451382,
+          "samples": 10
+        },
+        "wrong_line_hash_manifest_recomputed": {
+          "max_ms": 0.256804,
+          "median_ms": 0.041672,
+          "min_ms": 0.031197,
+          "p95_ms": 0.256804,
+          "samples": 10
+        }
+      },
+      "suite_raw_ns": [
+        44474106,
+        147692059,
+        44700080,
+        50305252,
+        38524498,
+        38639664,
+        50058738,
+        52724527,
+        45185598,
+        53322280
+      ],
+      "suite_total_compute_ms": {
+        "max_ms": 147.692059,
+        "median_ms": 47.622168,
+        "min_ms": 38.524498,
+        "p95_ms": 147.692059,
+        "samples": 10
+      }
+    }
+  }
+}

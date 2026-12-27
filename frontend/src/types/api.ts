@@ -644,8 +644,36 @@ export interface UpdateRuleRequest {
   tags?: string[];
 }
 
+/** Retained source descriptor; server independently reverifies every attachment. */
+export interface CaseEvidenceDescriptor {
+  sourceType: 'sensor_alert' | 'windows_rule';
+  archiveId: string;
+  observationId: string;
+  offset: number;
+}
+
+export interface CaseEvidenceAttachment extends CaseEvidenceDescriptor {
+  id: string;
+  createdAt: string;
+  observationLabel: string;
+  sourceRefs: { artifactSha256: string; lineNumber: number; lineSha256: string }[];
+  sourceFormat: string;
+  sourceScope: { siteId: string; sensorId: string };
+  observedTime: string;
+  sourceSchema: string;
+  ruleVersion?: number | string | null;
+  verification: 'source_reverified';
+}
+
+export interface CaseHandoffEnvelope {
+  format: 'netfusion-case-handoff-v1';
+  manifestJson: string;
+  manifestSha256: string;
+}
+
 export interface CreateCaseRequest {
   title: string;
+  evidence?: CaseEvidenceDescriptor;
   description?: string;
   priority: CasePriority;
   ownerId?: string;

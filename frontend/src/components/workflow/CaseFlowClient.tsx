@@ -1,12 +1,15 @@
 "use client";
 
-import { useState,useEffect } from "react";
+import { useState,useEffect,useId,useRef } from "react";
 import Link from "next/link";
 import { useCaseFlows } from "@/hooks/useCaseFlows";
 import { usePagination } from "@/hooks/usePagination";
-import type { CasePriority, CaseStatus, CaseFlow, CreateCaseRequest, TaskStatus } from "@/types/api";
+import type { CasePriority, CaseStatus, CaseFlow, CreateCaseRequest, TaskStatus, CaseEvidenceDescriptor } from "@/types/api";
+import CaseEvidencePanel from "./CaseEvidencePanel";
+import {caseEvidencePath} from "@/lib/case-handoff-ui";
+import {socJson} from "@/lib/soc-json";
 
-export interface EvidenceCaseDraft{title:string;description:string;source:string}
+export interface EvidenceCaseDraft{title:string;description:string;source:string;evidence?:CaseEvidenceDescriptor}
 interface Props { projectId: string; editable?:boolean;draftContext?:EvidenceCaseDraft;initialCaseId?:string }
 
 const STATUS_STYLE: Record<string, { bg: string; text: string }> = {
@@ -25,49 +28,91 @@ const PRIORITY_STYLE: Record<string, string> = {
 const STATUSES: CaseStatus[] = ["open","in_progress","pending","resolved","closed","reopened"];
 const PRIORITIES: CasePriority[] = ["critical","high","medium","low"];
 
-function CreateCaseModal({ create, onClose, onCreate,context }: { create:(b:CreateCaseRequest)=>Promise<CaseFlow>; onClose: () => void; onCreate: () => void;context?:EvidenceCaseDraft }) {
+function CreateCaseModal({create,onClose,onCreate,context,cases,projectId}: {create:(b:CreateCaseRequest)=>Promise<CaseFlow>;onClose:()=>void;onCreate:(row:CaseFlow)=>void;context?:EvidenceCaseDraft;cases:CaseFlow[];projectId:string}) {
   const [title, setTitle] = useState(context?.title??"");
   const [desc, setDesc] = useState(context?.description??"");
   const [priority, setPriority] = useState<CasePriority>("medium");
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
+  const [existingId,setExistingId]=useState("");
+  const dialog=useRef<HTMLDivElement>(null),titleInput=useRef<HTMLInputElement>(null);
+  const closeRef=useRef(onClose),busyRef=useRef(loading);
+  const labelId=useId();
+  closeRef.current=onClose;busyRef.current=loading;
+  useEffect(()=>{
+    const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    titleInput.current?.focus();
+    const keydown=(event:KeyboardEvent)=>{
+      if(event.key==="Escape"){event.preventDefault();if(!busyRef.current)closeRef.current();return;}
+      if(event.key!=="Tab"||!dialog.current)return;
+      const controls=Array.from(dialog.current.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href]')).filter(el=>el.getClientRects().length>0);
+      const first=controls[0],last=controls[controls.length-1];
+      if(!first||!last)return;
+      if(event.shiftKey&&(document.activeElement===first||!dialog.current.contains(document.activeElement))){event.preventDefault();last.focus();}
+      else if(!event.shiftKey&&(document.activeElement===last||!dialog.current.contains(document.activeElement))){event.preventDefault();first.focus();}
+    };
+    document.addEventListener("keydown",keydown);
+    return()=>{document.removeEventListener("keydown",keydown);if(previous?.isConnected)previous.focus();};
+  },[]);
+
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     if (!title.trim()) { setErr("Title is required"); return; }
     setLoading(true); setErr("");
-    try { await create({ title: title.trim(), description: desc.trim() || undefined, priority }); onCreate(); }
+    try { const row=await create({ title: title.trim(), description: desc.trim() || undefined, priority, ...(context?.evidence?{evidence:context.evidence}:{}) }); onCreate(row); }
     catch (e: unknown) { setErr(e instanceof Error ? e.message : "Failed to create"); }
     finally { setLoading(false); }
   }
 
+  async function attachExisting(){
+    if(loading||!context?.evidence)return;
+    const row=cases.find(c=>c.id===existingId&&c.projectId===projectId);
+    if(!row){setErr("Select an existing case.");return;}
+    setLoading(true);setErr("");
+    try{
+      await socJson(caseEvidencePath(projectId,row.id,"evidence"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(context.evidence)});
+      onCreate(row);
+    }catch(e){setErr(e instanceof Error?e.message:"Could not attach evidence");}
+    finally{setLoading(false);}
+  }
+
   return (
-    <div role="dialog" aria-modal="true" aria-label="New Case" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="bg-surface border border-border rounded-2xl w-full max-w-md p-6">
+    <div role="dialog" aria-modal="true" aria-label="New Case" ref={dialog} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-surface border border-border rounded-2xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-base font-bold text-foreground">New Case</h2>
-          <button onClick={onClose} className="text-muted hover:text-foreground">
+          <button type="button" aria-label="Close new case" disabled={loading} onClick={onClose} className="text-muted hover:text-foreground">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" /></svg>
           </button>
         </div>
-        {context&&<p className="nf-muted mb-3">Prefilled from server-validated observation. Review these references before creating a case. <Link className="text-accent font-bold" href={context.source}>Open source evidence</Link></p>}<form onSubmit={submit} className="space-y-4">
+        {context&&<div className="nf-muted mb-3 space-y-2">
+          <p>Prefilled from server-validated observation. Review these references before creating a case. <Link className="text-accent font-bold" href={context.source}>Open source evidence</Link></p>
+          {context.evidence?<p><strong>Structured attachment:</strong> the selected source will be reverified and attached on save, independently of the editable notes.</p>:<p>Manual draft only. Structured attachment is unavailable for this selection; editing or saving this description does not attach verified evidence.</p>}
+          {context.evidence&&cases.length>0&&<div className="border border-border rounded-lg p-2 space-y-2">
+            <label className="block text-xs">Or attach to an existing case<select value={existingId} disabled={loading} onChange={e=>setExistingId(e.target.value)} className="nf-input w-full" aria-label="Existing case for attachment"><option value="">Choose a case</option>{cases.map(c=><option key={c.id} value={c.id}>{c.title} ({c.status})</option>)}</select></label>
+            <button type="button" disabled={loading||!existingId} className="nf-button" onClick={()=>void attachExisting()}>Attach selected evidence to existing case</button>
+          </div>}
+        </div>}
+        <form onSubmit={submit} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-muted mb-1">Title *</label>
-            <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Case title..." className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
+            <label htmlFor={labelId+"-title"} className="block text-xs font-semibold text-muted mb-1">Title *</label>
+            <input id={labelId+"-title"} ref={titleInput} value={title} onChange={e => setTitle(e.target.value)} placeholder="Case title..." className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-muted mb-1">Description</label>
-            <textarea value={desc} onChange={e => setDesc(e.target.value)} rows={2} className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none" placeholder="Optional..." />
+            <label htmlFor={labelId+"-desc"} className="block text-xs font-semibold text-muted mb-1">Description</label>
+            <textarea id={labelId+"-desc"} value={desc} onChange={e => setDesc(e.target.value)} rows={2} className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none" placeholder="Optional..." />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-muted mb-1">Priority</label>
-            <select value={priority} onChange={e => setPriority(e.target.value as CasePriority)} className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
+            <label htmlFor={labelId+"-priority"} className="block text-xs font-semibold text-muted mb-1">Priority</label>
+            <select id={labelId+"-priority"} value={priority} onChange={e => setPriority(e.target.value as CasePriority)} className="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
               {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
-          {err && <p className="text-xs text-red-400">{err}</p>}
+          {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
           <div className="flex gap-2 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 px-3 py-2 text-xs font-semibold border border-border rounded-lg text-muted hover:text-foreground transition-colors">Cancel</button>
+            <button type="button" disabled={loading} onClick={onClose} className="flex-1 px-3 py-2 text-xs font-semibold border border-border rounded-lg text-muted hover:text-foreground transition-colors">Cancel</button>
             <button type="submit" disabled={loading} className="flex-1 px-3 py-2 text-xs font-semibold bg-accent text-white rounded-lg hover:bg-accent/80 transition-colors disabled:opacity-50">{loading ? "Creating…" : "Create Case"}</button>
           </div>
         </form>
@@ -82,6 +127,8 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [priorityFilter, setPriorityFilter] = useState("ALL");
   const [showCreate, setShowCreate] = useState(Boolean(editable&&draftContext));
+  const [pendingDraft,setPendingDraft]=useState(draftContext);
+  const [evidenceGeneration,setEvidenceGeneration]=useState(0);
   const [addingNote, setAddingNote] = useState(false);
   const [noteContent, setNoteContent] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
@@ -117,7 +164,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
 
   return (
     <div className="p-6">
-      {showCreate && <CreateCaseModal context={draftContext} create={create} onClose={() => setShowCreate(false)} onCreate={() => setShowCreate(false)} />}
+      {showCreate && <CreateCaseModal context={pendingDraft} cases={cases} projectId={projectId} create={create} onClose={()=>{setShowCreate(false);setPendingDraft(undefined);}} onCreate={row=>{setShowCreate(false);setPendingDraft(undefined);if(pendingDraft?.evidence){select(row);setEvidenceGeneration(n=>n+1);}}} />}
       <div className="flex items-start justify-between mb-5">
         <div>
           <h1 className="text-lg font-bold text-foreground">Case Flow</h1>
@@ -143,19 +190,19 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
           <div className="flex flex-col sm:flex-row gap-3 mb-4">
             <div className="relative flex-1">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>
-              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search cases..." className="w-full bg-surface border border-border rounded-lg pl-9 pr-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
+              <input aria-label="Search cases" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search cases..." className="w-full bg-surface border border-border rounded-lg pl-9 pr-3 py-2 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
             </div>
-            <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="bg-surface border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
+            <select aria-label="Filter case status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="bg-surface border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
               <option value="ALL">All Statuses</option>
               {STATUSES.map(s => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
             </select>
-            <select value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)} className="bg-surface border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
+            <select aria-label="Filter case priority" value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)} className="bg-surface border border-border rounded-lg px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
               <option value="ALL">All Priorities</option>
               {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </div>
 
-          <div className="flex gap-5">
+          <div className="flex flex-col xl:flex-row gap-5">
             <div className="flex-1 min-w-0">
               <div className="bg-surface border border-border rounded-xl overflow-hidden">
                 <table className="w-full text-sm">
@@ -217,12 +264,13 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
             </div>
 
             {selected && (
-              <div className="w-80 shrink-0 bg-surface border border-border rounded-xl p-5 h-fit sticky top-4 space-y-4 max-h-[80vh] overflow-y-auto">
+              <div className="w-full xl:w-96 shrink-0 min-w-0 bg-surface border border-border rounded-xl p-5 h-fit space-y-4 xl:sticky xl:top-4 xl:max-h-[80vh] overflow-y-auto">
                 <div className="flex items-start justify-between">
                   <p className="text-sm font-bold text-foreground">{selected.title}</p>
-                  <button onClick={() => select(null)} className="text-muted hover:text-foreground transition-colors text-sm">✕</button>
+                  <button aria-label="Close case details" onClick={() => select(null)} className="text-muted hover:text-foreground transition-colors text-sm">✕</button>
                 </div>
-                {selected.description && <p className="text-xs text-muted leading-relaxed">{selected.description}</p>}
+                {selected.description && <p className="text-xs text-muted leading-relaxed break-words whitespace-pre-wrap">{selected.description}</p>}
+                <CaseEvidencePanel key={projectId+":"+selected.id+":"+evidenceGeneration} projectId={projectId} caseId={selected.id} editable={editable}/>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="bg-surface-2 rounded-lg p-2"><p className="text-muted mb-0.5">Status</p><p className={`font-medium ${STATUS_STYLE[selected.status]?.text ?? "text-foreground"}`}>{selected.status.replace(/_/g, ' ')}</p></div>
                   <div className="bg-surface-2 rounded-lg p-2"><p className="text-muted mb-0.5">Priority</p><p className={`font-medium capitalize ${PRIORITY_STYLE[selected.priority]}`}>{selected.priority}</p></div>
@@ -230,7 +278,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
                 {/* Change status */}
                 <div>
                   <p className="text-[10px] font-bold text-muted/50 uppercase tracking-widest mb-1.5">Change Status</p>
-                  <select value={selected.status} disabled={!editable||saving} onChange={e=>{void update(selected.id,{status:e.target.value as CaseStatus}).catch(()=>{});}} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
+                  <select aria-label="Change case status" value={selected.status} disabled={!editable||saving} onChange={e=>{void update(selected.id,{status:e.target.value as CaseStatus}).catch(()=>{});}} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
                     {STATUSES.map(s => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
                   </select>
                 </div>
@@ -244,7 +292,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
                     </div>
                   ))}
                   <div className="flex gap-2 mt-2">
-                    <input value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="New task title..." className="flex-1 bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
+                    <input aria-label="New task title" value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="New task title..." className="flex-1 bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
                     <button disabled={!editable} onClick={async () => { if (editable&&taskTitle.trim()) { try{await addTask(selected.id,{title:taskTitle.trim()});setTaskTitle("");}catch{} } }} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Add</button>
                   </div>
                 </div>
@@ -256,7 +304,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext,in
                   ))}
                   {addingNote ? (
                     <div className="space-y-2">
-                      <textarea value={noteContent} onChange={e => setNoteContent(e.target.value)} rows={2} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none" placeholder="Write a note..." />
+                      <textarea aria-label="Case note" value={noteContent} onChange={e => setNoteContent(e.target.value)} rows={2} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none" placeholder="Write a note..." />
                       <div className="flex gap-1">
                         <button disabled={!editable} onClick={async () => { if (editable&&noteContent.trim()) { try{await addNote(selected.id,{content:noteContent.trim()});setNoteContent("");setAddingNote(false);}catch{} }}} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Save</button>
                         <button onClick={() => { setAddingNote(false); setNoteContent(""); }} className="px-2 py-1 text-xs border border-border rounded-lg text-muted hover:text-foreground transition-colors">Cancel</button>

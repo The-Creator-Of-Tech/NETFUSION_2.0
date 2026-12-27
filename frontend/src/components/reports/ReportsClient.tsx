@@ -43,7 +43,7 @@ function formatDate(iso: string) {
 // ── Statistics Bar ─────────────────────────────────────────────────────────────
 
 function StatisticsBar({ projectId }: { projectId: string }) {
-  const { statistics, loading, refresh } = useReportStatistics(projectId);
+  const { statistics, loading, error } = useReportStatistics(projectId);
 
   const cards = [
     { label: "Total Reports",    value: statistics?.total     ?? 0, color: "text-accent" },
@@ -58,7 +58,7 @@ function StatisticsBar({ projectId }: { projectId: string }) {
       {cards.map((c) => (
         <div key={c.label} className="bg-surface border border-border rounded-xl px-4 py-3">
           <p className={`text-xl font-bold ${c.color}`}>
-            {loading ? <span className="animate-pulse">—</span> : c.value}
+            {loading ? <span className="animate-pulse">—</span> : error ? "Unavailable" : c.value}
           </p>
           <p className="text-xs text-muted mt-0.5">{c.label}</p>
         </div>
@@ -313,7 +313,7 @@ function GeneratePanel({ projectId, projectName = "", onClose }: GeneratePanelPr
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
             <h2 className="text-sm font-semibold text-foreground">Generate Report</h2>
-            <p className="text-xs text-muted mt-0.5">AI-powered security investigation report</p>
+            <p className="text-xs text-muted mt-0.5">Evidence-based security investigation report</p>
           </div>
           {!loading && (
             <button onClick={onClose} className="text-muted hover:text-foreground p-1 rounded transition-colors">

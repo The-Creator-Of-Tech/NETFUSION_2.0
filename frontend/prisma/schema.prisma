@@ -285,9 +285,26 @@ model ManualCase {
   closedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  evidence CaseEvidence[]
+  @@unique([id, projectId])
   @@index([projectId, updatedAt])
 }
 
+model CaseEvidence {
+  id String @id @default(uuid())
+  projectId String
+  caseId String
+  case ManualCase @relation(fields: [caseId, projectId], references: [id, projectId], onDelete: Cascade)
+  sourceType String @db.VarChar(32)
+  archiveId String @db.VarChar(64)
+  observationId String @db.VarChar(64)
+  offset Int
+  snapshot Json
+  snapshotSha256 String @db.VarChar(64)
+  createdById String
+  createdAt DateTime @default(now())
+  @@unique([caseId, projectId, sourceType, archiveId, observationId], map: "CaseEvidence_case_source_key")
+}
 
 model SocAlertTriage {
   id String @id @default(uuid())

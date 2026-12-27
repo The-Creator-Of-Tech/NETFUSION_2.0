@@ -12,12 +12,14 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeout
 from analyst_smoke import env_config
+from case_handoff_acceptance import run_case_handoff_acceptance
 
 def run():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disposable-pilot",action="store_true",required=True)
     parser.add_argument("--screenshot",type=Path)
     args=parser.parse_args()
+    subprocess.run([sys.executable,"-m","unittest","discover","-s",str(Path(__file__).parent),"-p","test_verify_case_handoff.py"],check=True)
     cfg=env_config()
     url=f"http://localhost:{int(cfg.get('NETFUSION_PORT','3000'))}"
     project=str(uuid.UUID(cfg["NETFUSION_PROJECT_ID"]))
@@ -223,6 +225,7 @@ def run():
             expect(page.get_by_text("retained",exact=True)).to_be_visible(timeout=20000)
             print("PASS real SOC source expectation, linked review, Windows evidence pivot, unified inbox and durable queue")
 
+            run_case_handoff_acceptance(page,url,base,project,tag,p,endpoint)
             assert not errors,"Browser JavaScript errors were recorded"
             print("PASS real telemetry page navigation, three imports, correlation/source references, review, report digest, reload persistence and desktop/mobile viewport")
         finally:
