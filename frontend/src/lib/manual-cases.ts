@@ -78,3 +78,14 @@ export async function manualCaseRoute(req:Request,p:Params,op:Op):Promise<Respon
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
  }catch(e){if(e instanceof GatewayError)return gatewayFailure(e);if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==="P2034")return json({error:"Case changed; reload before retrying"},409);return json({error:"Case storage unavailable; no successful save confirmed"},503);}
 }
+
+// Retention policy must not reveal route behavior to anonymous or nonmember callers.
+export async function rejectCaseDeletion(req:Request,projectId:string):Promise<Response>{
+ try{
+  const user=(await auth())?.user?.id;
+  if(!user)return json({error:"Unauthorized"},401);
+  rejectCrossOrigin(req);
+  if(!await guardProject(projectId,user,"write"))return json({error:"Forbidden"},403);
+  return json({error:"Case history is retained; close cases or mark tasks skipped."},405);
+ }catch(e){if(e instanceof GatewayError)return gatewayFailure(e);return json({error:"Case access unavailable"},503);}
+}

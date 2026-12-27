@@ -1,1 +1,3 @@
-export async function DELETE(){return Response.json({error:"Case history is retained; close cases or mark tasks skipped."},{status:405});}
+import {rejectCaseDeletion} from "@/lib/manual-cases";
+type Context={params:Promise<{id:string;caseId:string;noteId:string}>};
+export async function DELETE(req:Request,ctx:Context){return rejectCaseDeletion(req,(await ctx.params).id);}

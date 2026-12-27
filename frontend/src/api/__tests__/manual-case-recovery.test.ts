@@ -3,7 +3,7 @@ const m=vi.hoisted(()=>({auth:vi.fn(),guard:vi.fn(),tx:vi.fn(),create:vi.fn(),fi
 vi.mock("@/lib/auth",()=>({auth:m.auth}));
 vi.mock("@/lib/project-access",()=>({guardProject:m.guard}));
 vi.mock("@/lib/prisma",()=>({prisma:{manualCase:{findMany:m.list,findFirst:m.find},$transaction:m.tx}}));
-import {manualCaseRoute} from "@/lib/manual-cases";
+import {manualCaseRoute,rejectCaseDeletion} from "@/lib/manual-cases";
 const p={id:"pilot",caseId:"case-1"},date=new Date("2026-12-27T00:00:00Z");
 let rows:any[];
 const req=(method:string,body?:unknown)=>new Request("http://localhost/api/projects/pilot/workflow/cases",{method,...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -24,6 +24,12 @@ describe("manual case persistence contract",()=>{
   expect(await(await manualCaseRoute(req("POST",{}),p,"close")).json()).toMatchObject({status:"closed",closedAt:expect.any(String)});
   expect(await(await manualCaseRoute(req("POST",{}),p,"reopen")).json()).toMatchObject({status:"reopened"});
   expect(await(await manualCaseRoute(req("GET"),p,"list")).json()).toMatchObject({total:1,cases:[{id:"case-1",tasks:[{status:"done"}]}]});expect(m.timeline).toHaveBeenCalledTimes(6);
+ });
+ it("denies anonymous and nonmember deletion before retention response",async()=>{
+  m.auth.mockResolvedValueOnce(null);expect((await rejectCaseDeletion(req("DELETE"),"pilot")).status).toBe(401);
+  m.guard.mockResolvedValueOnce(false);expect((await rejectCaseDeletion(req("DELETE"),"pilot")).status).toBe(403);
+  expect((await rejectCaseDeletion(req("DELETE"),"pilot")).status).toBe(405);
+  expect(m.tx).not.toHaveBeenCalled();
  });
  it("rejects viewer writes, cross project ID, spoofed actor and conflict",async()=>{
   m.guard.mockResolvedValueOnce(false);expect((await manualCaseRoute(req("POST",{title:"QA",priority:"low"}),p,"create")).status).toBe(403);
