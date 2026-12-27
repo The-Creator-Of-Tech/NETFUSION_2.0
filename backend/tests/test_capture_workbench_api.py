@@ -14,7 +14,6 @@ import socket
 import struct
 import threading
 import time
-from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -26,6 +25,7 @@ from services import bounded_live_capture as live
 from services import capture_workbench as store
 from services.offline_evidence import EvidenceError
 from tests import golden_pcap as golden
+from tests.capture_stream_probe import loopback_fixture
 
 OWNER = "11111111-1111-4111-8111-111111111111"
 PROJECT = "22222222-2222-4222-8222-222222222222"
@@ -205,13 +205,9 @@ def fake_device():
     return live.Device("a"*24, "lo", (ipaddress.IPv4Network("127.0.0.1/32"),), True)
 
 
-def loopback_fixture(port=12345):
-    ip="127.0.0.1"
-    with patch.dict(golden.MAC,{ip:b"\x02\x00\x00\x00\x00\x01"}):
-        packets=[golden.tcp(ip,ip,51000,port,1000,0,0x02,1),
-                 golden.tcp(ip,ip,port,51000,3000,1001,0x12,2),
-                 golden.tcp(ip,ip,51000,port,1001,3001,0x10,3)]
-    return golden.pcap_bytes(packets,golden.CURRENT_TIME)
+def launch_fixture(args,**options):
+    return REAL_POPEN([sys.executable,"-m","tests.capture_stream_probe"],
+                      cwd=Path(__file__).resolve().parents[1],**options)
 
 
 def start_body(**kwargs):
@@ -334,10 +330,7 @@ def test_live_discards_out_of_scope_and_cancelled_bytes(setup,monkeypatch):
     row=wait_for_terminal(c,h,sid)
     assert row["status"]=="no_packets" and row["excluded_frames"]==13
     assert c.get(PREFIX+"/captures",headers=h).json()["total"]==0
-    def launch(args,**options):
-        return subprocess.Popen_orig([sys.executable,"-u","-c","import sys,time;sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]));sys.stdout.flush();time.sleep(60)",loopback_fixture().hex()],**options)
-    monkeypatch.setattr(subprocess,"Popen_orig",REAL_POPEN,raising=False)
-    monkeypatch.setattr(live.subprocess,"Popen",launch)
+    monkeypatch.setattr(live.subprocess,"Popen",launch_fixture)
     sid=c.post(PREFIX+"/live/start",headers=h,json=start_body(duration_seconds=None)).json()["session_id"]
     deadline=time.monotonic()+5
     while c.get(PREFIX+"/live/"+sid+"/frames",headers=h).json()["total"]<3:
@@ -373,10 +366,7 @@ def test_continuous_stop_rotates_and_pages_real_stream(setup,monkeypatch):
     c,h,root=setup
     monkeypatch.setattr(live,"devices",lambda:(Path("/trusted/dumpcap"),[fake_device()]))
     monkeypatch.setattr(live,"MAX_FRAMES",2) # Force segment boundaries in a tiny fixture.
-    body=loopback_fixture()
-    def launch(args,**options):
-        return REAL_POPEN([sys.executable,"-u","-c","import sys,time;sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]));sys.stdout.flush();time.sleep(60)",body.hex()],**options)
-    monkeypatch.setattr(live.subprocess,"Popen",launch)
+    monkeypatch.setattr(live.subprocess,"Popen",launch_fixture)
     sid=c.post(PREFIX+"/live/start",headers=h,json={"interface_id":"a"*24,"authorization_confirmed":True,"max_size_mib":2}).json()["session_id"]
     until=time.monotonic()+5
     while True:
@@ -404,10 +394,7 @@ def test_segment_budget_stops_without_losing_published_chunks(setup,monkeypatch)
     monkeypatch.setattr(live,"devices",lambda:(Path("/trusted/dumpcap"),[fake_device()]))
     monkeypatch.setattr(live,"MAX_FRAMES",2)
     monkeypatch.setattr(live,"MAX_SEGMENTS",1)
-    body=loopback_fixture()
-    def launch(args,**options):
-        return REAL_POPEN([sys.executable,"-u","-c","import sys,time;sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]));sys.stdout.flush();time.sleep(60)",body.hex()],**options)
-    monkeypatch.setattr(live.subprocess,"Popen",launch)
+    monkeypatch.setattr(live.subprocess,"Popen",launch_fixture)
     sid=c.post(PREFIX+"/live/start",headers=h,json={"interface_id":"a"*24,"authorization_confirmed":True,"max_size_mib":2}).json()["session_id"]
     row=wait_for_terminal(c,h,sid)
     assert row["status"]=="completed" and row["packet_count"]==2 and row["excluded_frames"]==1
