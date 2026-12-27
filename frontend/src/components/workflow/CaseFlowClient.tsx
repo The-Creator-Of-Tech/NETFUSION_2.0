@@ -252,7 +252,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
                 <div>
                   <p className="text-[10px] font-bold text-muted/50 uppercase tracking-widest mb-1.5">Notes ({selected.notes.length})</p>
                   {selected.notes.map(n => (
-                    <div key={n.id} className="bg-surface-2 rounded-lg p-2 mb-1 text-xs text-foreground"><p className="text-muted">{n.authorName??"Unknown author"} · {new Date(n.createdAt).toLocaleString()}</p>{n.content}</div>
+                    <div key={n.id} className="bg-surface-2 rounded-lg p-2 mb-1 text-xs text-foreground"><p className="text-muted">{n.authorName??"Unknown author"} · {new Date(n.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap break-words">{n.content}</p></div>
                   ))}
                   {addingNote ? (
                     <div className="space-y-2">

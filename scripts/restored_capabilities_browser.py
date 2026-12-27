@@ -93,7 +93,10 @@ def main():
             expect(page.get_by_label("Status for Review synthetic PCAP")).to_have_value("done")
             page.get_by_role("button",name="+ Add note").click()
             page.get_by_placeholder("Write a note...").fill("QA synthetic analyst note")
-            page.get_by_role("button",name="Save",exact=True).click()
+            with page.expect_response(lambda response: "/workflow/cases/" in response.url and response.url.endswith("/notes") and response.request.method=="POST",timeout=15000) as note_save:
+                page.get_by_role("button",name="Save",exact=True).click()
+            assert note_save.value.ok, note_save.value.text()
+            assert any(n["content"]=="QA synthetic analyst note" for n in note_save.value.json()["notes"])
             expect(page.get_by_text("QA synthetic analyst note",exact=True)).to_be_visible()
             case_row.get_by_title("Close",exact=True).click()
             expect(case_row).to_contain_text("closed")
