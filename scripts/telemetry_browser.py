@@ -145,6 +145,15 @@ def run():
             page.get_by_role("button",name="Correlate selected logs").click()
             expect(details.get_by_text("Sensor observation / Corroborated")).to_be_visible(timeout=20000)
             print("PASS unmatched alert → exact destination pivot → source-line evidence → add missing archive → corroborated connection")
+            page.set_viewport_size({"width":1440,"height":960})
+            page.get_by_role("link",name="Draft case from alert").click()
+            expect(page.get_by_role("heading",name="New Case")).to_be_visible(timeout=25000)
+            assert "Not a confirmed incident" in page.get_by_placeholder("Optional...").input_value()
+            assert "line SHA-256" in page.get_by_placeholder("Optional...").input_value()
+            title=page.get_by_placeholder("Case title...").input_value()
+            page.get_by_role("dialog",name="New Case").get_by_role("button",name="Create Case",exact=True).click()
+            expect(page.get_by_role("row").filter(has_text=title).first).to_be_visible(timeout=20000)
+
             assert not errors,"Browser JavaScript errors were recorded"
             print("PASS real telemetry page navigation, three imports, correlation/source references, review, report digest, reload persistence and desktop/mobile viewport")
         finally:

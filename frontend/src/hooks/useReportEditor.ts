@@ -6,24 +6,25 @@
  */
 
 import { useCallback } from 'react';
-import { reportsStore } from '../store/reports';
+import { useScopedReportsStore } from './report-context';
 import type { GenerateReportRequest, ReportRow } from '../types/reports';
 
 export function useReportEditor(projectId: string) {
+  const reportsStore=useScopedReportsStore();
   const state = reportsStore.useStore();
 
   const generate = useCallback(
     async (
       payload: GenerateReportRequest,
-    ): Promise<{ blobUrl: string; filename: string; reportRow: ReportRow }> => {
+    ): Promise<{ blobUrl: string; filename: string; reportRow: ReportRow|null }> => {
       return reportsStore.generateReport(projectId, payload);
     },
-    [projectId],
+    [projectId,reportsStore],
   );
 
   const clearGenerateError = useCallback(() => {
     reportsStore.clearError('generate');
-  }, []);
+  }, [reportsStore]);
 
   return {
     loading:  state.loading.generate,

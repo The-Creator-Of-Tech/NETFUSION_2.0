@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
+import {collectPacketIdentity,type HostIdentity} from "@/lib/packet-identity";
 import type { ProjectRole } from "@/lib/project-access";
 
 const MAX_UPLOAD = 24 * 1024 * 1024;
@@ -28,17 +29,18 @@ type Artifact = {
   time_range_ns: {earliest: string | null; latest: string | null};
 };
 type Summary = { capture_id: string; artifact: Artifact; source: string; created_at: string; engine_version: string };
-type Detail = Summary & { observations: Observations; limitations: string[]; compromised: string; previous_analysis?: {engine_version:string;signature:string} };
+type Detail = Summary & { live_session?:HostIdentity; observations: Observations; limitations: string[]; compromised: string; previous_analysis?: {engine_version:string;signature:string} };
 type Traffic = { capture_id: string; artifact: Artifact; observations: Observations; flow_packets_shown: number; engine_version: string; historical: boolean; limitations: string[]; compromised: string };
+type Claim={source:string;name:string;frame_numbers:number[]};
 type Frame = {
   frame_number: number; captured_bytes: number; original_bytes: number; timestamp_ns: string | null;
   section: number; interface: number; link_type: number; status: string;
   source_ip: string | null; destination_ip: string | null; protocol: string | null;
-  source_port: number | null; destination_port: number | null; capture_id?: string;
+  source_port: number | null; destination_port: number | null; capture_id?: string; source_link_mac?:string|null; destination_link_mac?:string|null; vlan_ids?:number[]; advertised_names?:Claim[];
 };
 type FrameSet = { capture_id: string; total: number; offset: number; limit: number; frames: Frame[]; frame_decoder_version:string; stored_engine_version:string };
 type CaptureProtocol = "any" | "tcp" | "udp" | "icmp";
-type Interface = { id: string; name: string; description?: string; mode?: "host" | "sensor"; scope: string[]; loopback: boolean };
+type Interface = { id: string; name: string; description?: string; mode?: "host" | "sensor"; scope: string[]; loopback: boolean; host_name?:string|null };
 type Interfaces = { enabled: boolean; interfaces: Interface[]; reason: string | null; max_size_mib?: number; default_size_mib?: number; max_segment_frames?: number; max_segment_mib?: number };
 type LiveFrames = { session_id: string; total: number; offset: number; limit: number; frames: Frame[] };
 type LiveSession = {
@@ -153,21 +155,46 @@ function ObservedTraffic({data}: {data: Traffic}) {
     <section className={panel}><h2 className="nf-heading">Observation limits</h2><ul className="list-disc ml-4 space-y-1 text-sm text-muted">{data.limitations.map((line, i) => <li key={i}>{line}</li>)}</ul></section>
   </div>;
 }
-function Frames({data, onPage, live = false}: {data: FrameSet | LiveFrames; onPage: (offset: number) => void; live?: boolean}) {
+function Frames({data, onPage, live = false,base,dns=[],host}: {data: FrameSet | LiveFrames; onPage: (offset: number) => void; live?: boolean;base?:string;dns?:Observed[];host?:HostIdentity}) {
+ const [selection,setSelection]=useState<{frame:Frame;side:"source"|"destination"}|null>(null);
+ const entry=selection?data.frames.find(f=>f.frame_number===selection.frame.frame_number&&f.source_ip===selection.frame.source_ip&&f.destination_ip===selection.frame.destination_ip&&f.timestamp_ns===selection.frame.timestamp_ns&&f.capture_id===selection.frame.capture_id):null;
+ const endpoint=entry&&selection?collectPacketIdentity((selection.side==="source"?entry.source_ip:entry.destination_ip)!,selection.side==="source"?entry.source_link_mac:entry.destination_link_mac,entry,dns,host):null;
+ const identityKey=entry&&selection&&"capture_id" in data?`${data.capture_id}/${entry.frame_number}/${selection.side}`:null;
+ const [result,setResult]=useState<{key:string;names:Claim[];error?:string}|null>(null);
+ useEffect(()=>{if(!identityKey||!base)return;const controller=new AbortController();const [capture,frame,side]=identityKey.split("/");
+  void request<{capture_id:string;frame_number:number;side:string;advertised_names:Claim[]}>(`${base}/captures/${capture}/identity/${frame}/${side}`,{signal:controller.signal}).then(r=>{
+   if(r.capture_id!==capture||r.frame_number!==Number(frame)||r.side!==side||!Array.isArray(r.advertised_names))throw Error("Mismatched identity response");
+   if(!controller.signal.aborted)setResult({key:identityKey,names:r.advertised_names});
+  }).catch(e=>{if(!controller.signal.aborted)setResult({key:identityKey,names:[],error:e.message});});return()=>controller.abort();
+ },[identityKey,base]);
+ const claims=live&&entry&&endpoint?.linkMac?data.frames.filter(f=>f.source_ip===endpoint.ip&&f.source_link_mac===endpoint.linkMac&&f.section===entry.section&&f.interface===entry.interface&&(f.vlan_ids??[]).join(",")===(entry.vlan_ids??[]).join(",")).flatMap(f=>f.advertised_names??[]):result?.key===identityKey?result.names:[];
+ const endpointCell=(frame:Frame,side:"source"|"destination")=>{const ip=side==="source"?frame.source_ip:frame.destination_ip;const port=side==="source"?frame.source_port:frame.destination_port;return ip?<><button type="button" aria-label={`Inspect ${side} IP ${ip}, frame ${frame.frame_number}`} className="text-accent underline" onClick={()=>setSelection({frame,side})}>{ip}</button>{port!==null&&`:${port}`}</>:"—";};
+
   return <section className={panel}>
     <div className="flex flex-wrap items-center justify-between mb-3"><h2 className="nf-heading">{live ? "Live packet metadata" : "Packet frame metadata"}</h2>
       <span className={muted}>{data.frames.length ? data.offset + 1 : 0}–{data.offset + data.frames.length} of {data.total}</span></div>
     {"frame_decoder_version" in data && data.frame_decoder_version !== data.stored_engine_version && <p role="status" className={muted}>Frame table uses current decoder {data.frame_decoder_version}; stored historical observations remain under {data.stored_engine_version}.</p>}
-    <p className={muted + " mb-3"}>{live ? "Only observed headers are displayed. The active segment is provisional until sealed and verified; previously sealed segments are immutable." : "Only observed headers are displayed. Original packet bytes can be downloaded under the authorized project."}</p>
+    <p className={muted + " mb-3"}>{live ? "Observed headers and matching name announcements are displayed. The active segment is provisional until sealed and verified; previously sealed segments are immutable." : "Observed headers and matching name announcements are displayed. Original packet bytes can be downloaded under the authorized project."}</p>
     <div className="overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="text-left border-b border-border">
       {["Frame", "Recorded time", "Source", "Destination", "Protocol", "Captured/original bytes", "Coverage", ...(live ? ["Evidence"] : [])].map(h => <th key={h} className="p-2">{h}</th>)}
     </tr></thead><tbody>{data.frames.map(frame => <tr className="border-b border-border" key={frame.frame_number}>
       <td className="p-2 font-mono">{frame.frame_number}</td><td className="p-2 whitespace-nowrap">{ns(frame.timestamp_ns)}</td>
-      <td className="p-2 font-mono">{display(frame.source_ip)}{frame.source_port !== null ? ":" + frame.source_port : ""}</td>
-      <td className="p-2 font-mono">{display(frame.destination_ip)}{frame.destination_port !== null ? ":" + frame.destination_port : ""}</td>
+      <td className="p-2 font-mono">{endpointCell(frame,"source")}</td>
+      <td className="p-2 font-mono">{endpointCell(frame,"destination")}</td>
       <td className="p-2">{display(frame.protocol)}</td><td className="p-2">{frame.captured_bytes}/{frame.original_bytes}</td>
       <td className="p-2">{human(frame.status)} · {frame.section}/{frame.interface}</td>{live && <td className="p-2">{frame.capture_id && HASH.test(frame.capture_id) ? <span title={frame.capture_id}>Sealed {frame.capture_id.slice(0,8)}</span> : "Active segment"}</td>}
     </tr>)}</tbody></table></div>
+    {endpoint&&entry&&selection&&<section role="dialog" aria-label="Packet endpoint identity" className="fixed bottom-4 right-4 z-50 w-[min(32rem,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto border border-accent bg-surface rounded-lg p-4 shadow-2xl">
+      <div className="flex justify-between"><h3 className="nf-heading">Endpoint identity · {endpoint.ip}</h3><button className="nf-button" onClick={()=>setSelection(null)}>Close identity</button></div>
+      <p className={muted}>Frame {entry.frame_number} · {selection.side} · scope {entry.section}/{entry.interface}</p>
+      <p className="text-sm mt-2">Observed Ethernet hop MAC: <strong>{endpoint.linkMac??"Unknown"}</strong></p>
+      <p className="text-sm">Device hostname (local OS at capture time): <strong>{endpoint.hostName??"Unknown"}</strong></p>
+      <h4 className="font-semibold mt-3">Device-advertised names ({live?"visible frames":"verified capture"})</h4>
+      {claims.length?<ul>{claims.map((n,i)=><li key={i}>{n.name} · {n.source} · frames {n.frame_numbers.join(", ")}</li>)}</ul>:<p className={muted}>{identityKey&&result?.key!==identityKey?"Searching recorded metadata…":result?.error??"No matching self-advertised name recorded."}</p>}
+      <h4 className="font-semibold mt-3">Names observed in matching DNS answers</h4>
+      {endpoint.dnsNames.length?<ul>{endpoint.dnsNames.map((n,i)=><li key={i}>{n.name} · frames {n.frames.join(", ")}</li>)}</ul>:<p className={muted}>No matching paired DNS name in this scope.</p>}
+      <p className={muted+" mt-3"}>MAC may identify a router or gateway, not the remote endpoint. DNS and advertised names are unauthenticated claims. No external lookup was made.</p>
+    </section>}
     <div className="flex gap-2 mt-3"><button className="nf-button" disabled={data.offset === 0} onClick={() => onPage(Math.max(0, data.offset - FRAME_PAGE))}>Previous</button><button className="nf-button" disabled={data.offset + data.frames.length >= data.total} onClick={() => onPage(data.offset + FRAME_PAGE)}>Next</button></div>
   </section>;
 }
@@ -393,7 +420,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
         <label className="block mt-3 text-sm"><input className="mr-2" type="checkbox" checked={followLatest} onChange={e => {setFollowLatest(e.target.checked); if(e.target.checked) setLiveOffset(0);}}/>Follow latest packets</label>
         {liveFrameError && <p role="status" className={muted}>{liveFrameError}</p>}
       </section>}
-      {activeSession && liveFrames?.session_id === activeId && liveFrames && <Frames data={liveFrames} live onPage={n => {setFollowLatest(false);setLiveOffset(n);}}/>}
+      {activeSession && liveFrames?.session_id === activeId && liveFrames && <Frames key={activeId} data={liveFrames} live host={activeSession.interface} onPage={n => {setFollowLatest(false);setLiveOffset(n);}}/>}
       <section className={panel}><div className="flex justify-between gap-3"><h2 className="nf-heading">Recorded live sessions</h2><button className="nf-button" onClick={() => {setError(""); void refreshLive().catch(fail);}}>Refresh</button></div>
         {sessions === null ? <p role="status" className={muted}>Loading verified live sessions…</p> : !sessions.length ? <p className="text-muted mt-2">No live capture sessions recorded.</p> : <div className="space-y-2 mt-3">{sessions.map(s => <article className="border border-border rounded-lg p-3" key={s.session_id}>
           <div className="flex flex-wrap justify-between gap-2"><strong>{human(s.status)}</strong><span className={muted}>{new Date(s.created_at).toLocaleString()}</span></div>
@@ -425,7 +452,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
         {record.previous_analysis && <p className={muted}>Prior signed {record.previous_analysis.engine_version} analysis preserved. <a className="text-accent underline" target="_blank" rel="noreferrer" href={base + "/captures/" + record.capture_id + "/history"}>Open immutable analysis history</a>.</p>}
         <div className="flex flex-wrap gap-2 mt-3"><a className="nf-button" href={base + "/captures/" + record.capture_id + "/download"}>Download original verified bytes</a><Link className="nf-primary" href={dashboard + "/traffic?capture=" + record.capture_id}>Inspect observed traffic</Link></div>
         <details className="mt-3"><summary className="cursor-pointer">Capture coverage and limitations</summary><dl className="text-xs mt-3">{Object.entries(record.artifact.coverage).map(([key,value]) => <div className="flex justify-between gap-3" key={key}><dt>{human(key)}</dt><dd>{value}</dd></div>)}</dl><ul className="list-disc ml-4 text-sm text-muted">{record.limitations.map((line,i) => <li key={i}>{line}</li>)}</ul></details>
-      </section>{frames ? <Frames data={frames} onPage={setOffset}/> : !error && <p role="status" className={muted}>Verifying frame metadata…</p>}</>}
+      </section>{frames ? <Frames key={record.capture_id} data={frames} base={base} dns={record.observations.dns} host={record.live_session} onPage={setOffset}/> : !error && <p role="status" className={muted}>Verifying frame metadata…</p>}</>}
       {mode === "traffic" && trafficData && <ObservedTraffic data={trafficData}/>}
     </>}
   </div>;

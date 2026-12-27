@@ -6,17 +6,18 @@
  */
 
 import { useCallback } from 'react';
-import { reportsStore } from '../store/reports';
+import { useScopedReportsStore } from './report-context';
 import type { ReportRow, ExportFormat } from '../types/reports';
 
 export function useReportExport(projectId: string) {
+  const reportsStore=useScopedReportsStore();
   const state = reportsStore.useStore();
 
   const exportReport = useCallback(
     async (report: ReportRow, format: ExportFormat): Promise<void> => {
       await reportsStore.exportReport(projectId, report, format);
     },
-    [projectId],
+    [projectId,reportsStore],
   );
 
   const resetExport = useCallback(() => {
@@ -27,7 +28,7 @@ export function useReportExport(projectId: string) {
       error: null,
     });
     reportsStore.clearError('export');
-  }, []);
+  }, [reportsStore]);
 
   return {
     exportProgress: state.exportProgress,

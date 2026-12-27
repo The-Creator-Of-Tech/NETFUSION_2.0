@@ -27,6 +27,7 @@ export default async function ProjectScansPage({ params: promisedParams }: Props
   return (
     <ScansPageClient
       projectId={params.id}
+      editable={role!=="VIEWER"}
       initialScans={serialized}
     />
   );

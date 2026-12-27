@@ -119,6 +119,7 @@ const initialState: ReportsState = {
 // ─── Store class ──────────────────────────────────────────────────────────────
 
 export class ReportsStore extends Store<ReportsState> {
+  private listGeneration=0;
   constructor() {
     super(initialState);
   }
@@ -305,21 +306,23 @@ export class ReportsStore extends Store<ReportsState> {
   // ─── Async: Load list ───────────────────────────────────────────────────────
 
   async loadReports(projectId: string): Promise<void> {
+    const generation=++this.listGeneration;
     this.setLoading('list', true);
     this.setError('list', null);
     try {
       const res = await request.get<{ reports: ReportRow[] }>(
         Endpoints.projects.reports.list(projectId),
       );
+      if(generation!==this.listGeneration)return;
       const reports = res.reports ?? [];
       this.setReports(reports);
       this.setTotal(reports.length);
       this.setState({ lastRefreshedAt: new Date().toISOString() });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load reports';
-      this.setError('list', msg);
+      if(generation===this.listGeneration)this.setError('list', msg);
     } finally {
-      this.setLoading('list', false);
+      if(generation===this.listGeneration)this.setLoading('list', false);
     }
   }
 
@@ -350,7 +353,7 @@ export class ReportsStore extends Store<ReportsState> {
     projectId: string,
     payload: GenerateReportRequest,
     onProgress?: (msg: string) => void,
-  ): Promise<{ blobUrl: string; filename: string; reportRow: ReportRow }> {
+  ): Promise<{ blobUrl: string; filename: string; reportRow: ReportRow|null }> {
     this.setLoading('generate', true);
     this.setError('generate', null);
     this.setGenerateProgress('Fetching project data…');
@@ -382,22 +385,9 @@ export class ReportsStore extends Store<ReportsState> {
       const match = cd.match(/filename="([^"]+)"/);
       const filename = match?.[1] ?? 'report.pdf';
 
-      // Optimistic report row (will be refreshed from server)
-      const reportRow: ReportRow = {
-        id: Date.now().toString(),
-        title: payload.title,
-        riskLevel: 'MEDIUM',
-        sections: payload.sections,
-        createdAt: new Date().toISOString(),
-        generatedBy: 'You',
-      };
-
-      // Insert optimistically then refresh the real list
-      this.addReport(reportRow);
-      this.setTotal(this.getState().reports.length);
-
-      // Background refresh to get the real record
-      this.loadReports(projectId).catch(() => {});
+      await this.loadReports(projectId);
+      const reportId=res.headers.get('X-NetFusion-Report-Id');
+      const reportRow=this.getState().reports.find(r=>r.id===reportId)??null;
 
       return { blobUrl, filename, reportRow };
     } catch (err: unknown) {

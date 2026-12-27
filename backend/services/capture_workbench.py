@@ -24,7 +24,7 @@ from api.evidence.compare_router import _atomic_json, _seal, _verify
 from core.access import MAX_COMPARE_UPLOAD, MAX_STORAGE, current_scope
 from core.runtime_paths import data_dir
 from services.offline_evidence import (
-    EvidenceError, VERSION, HISTORICAL_VERSIONS, decode_frame,
+    EvidenceError, VERSION, HISTORICAL_VERSIONS, LINK_ETHERNET, decode_frame,
     analyze, frames, sha256_file,
 )
 
@@ -292,6 +292,7 @@ def frame_row(number, raw, original, interface, timestamp, linktype, endian) -> 
         "timestamp_ns": str(timestamp) if timestamp is not None else None,
         "status": "unparsed", "source_ip": None, "destination_ip": None,
         "protocol": None, "source_port": None, "destination_port": None, "vlan_ids": [],
+        "source_link_mac": None, "destination_link_mac": None, "advertised_names": [],
     }
     if len(raw) < original:
         row["status"] = "truncated"
@@ -303,6 +304,9 @@ def frame_row(number, raw, original, interface, timestamp, linktype, endian) -> 
         if packet is not None:
             row["source_ip"]=str(ipaddress.ip_address(packet.src))
             row["destination_ip"]=str(ipaddress.ip_address(packet.dst))
+            if linktype==LINK_ETHERNET and len(raw)>=14:
+                row["source_link_mac"]=raw[6:12].hex(":")
+                row["destination_link_mac"]=raw[:6].hex(":")
         if packet is not None and status=="unsupported":
             if isinstance(packet,dpkt.ip.IP) and packet.p==1: row["protocol"]="ICMP"
             elif isinstance(packet,dpkt.ip6.IP6) and packet.p==58: row["protocol"]="ICMPv6"
@@ -310,9 +314,67 @@ def frame_row(number, raw, original, interface, timestamp, linktype, endian) -> 
             transport=packet.data
             row["protocol"]="TCP" if isinstance(transport,dpkt.tcp.TCP) else "UDP"
             row.update(source_port=transport.sport,destination_port=transport.dport)
+            if linktype==LINK_ETHERNET:
+                row["advertised_names"]=[{"source":source,"name":name,"frame_numbers":[number]} for source,name in _advertised_hostnames(packet,raw)][:32]
     except (dpkt.UnpackError, ValueError, AttributeError, IndexError, TypeError, struct.error):
         row["status"] = "malformed"
     return row
+
+
+def _advertised_hostnames(packet, raw):
+    """Only observed claims from an endpoint, not queried names or remote probes."""
+    udp=packet.data
+    if not isinstance(udp,dpkt.udp.UDP) or len(udp.data)>4096: return []
+    source=ipaddress.ip_address(packet.src)
+    if source.is_unspecified or source.is_multicast: return []
+    try:
+        if udp.sport==5353:
+            dns=dpkt.dns.DNS(udp.data)
+            if not dns.qr or dns.tc or dns.rcode or dns.opcode!=dpkt.dns.DNS_QUERY: return []
+            names=[]
+            for rr in dns.an[:64]:
+                if (rr.cls & 0x7fff)!=dpkt.dns.DNS_IN: continue
+                addr=getattr(rr,"ip",None) if rr.type==dpkt.dns.DNS_A else getattr(rr,"ip6",None) if rr.type==dpkt.dns.DNS_AAAA else None
+                name=rr.name.rstrip(".")
+                if addr==packet.src and len(name)<=253 and re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.local",name,re.I):
+                    names.append(("mDNS address announcement",name))
+            return names
+        if source.version==4 and udp.sport==68 and udp.dport==67:
+            dhcp=dpkt.dhcp.DHCP(udp.data)
+            if dhcp.op!=1 or dhcp.hrd!=1 or dhcp.hln!=6 or dhcp.ciaddr!=int(source) or dhcp.chaddr[:6]!=raw[6:12] or dhcp.magic!=0x63825363: return []
+            hosts=[v for k,v in dhcp.opts if k==dpkt.dhcp.DHCP_OPT_HOSTNAME]
+            if len(hosts)!=1: return []
+            name=hosts[0].decode("ascii")
+            if len(name)<=253 and re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*",name): return [("DHCP client hostname",name)]
+    except (dpkt.UnpackError,ValueError,AttributeError,IndexError,TypeError,struct.error,UnicodeError): pass
+    return []
+
+
+def capture_identity(capture_id,frame_number,side):
+    if side not in {"source","destination"} or not 1<=frame_number<=100000: raise HTTPException(422,"Invalid frame identity selection")
+    with LOCK:
+        _,path=_verified_record(capture_id,state_dirs())
+        try:
+            selected=next((frame_row(*f) for f in frames(path) if f[0]==frame_number),None)
+            if not selected or not selected[side+"_ip"]: raise HTTPException(404,"Endpoint not present in selected frame")
+            ip,mac=selected[side+"_ip"],selected[side+"_link_mac"]
+            scope=(selected["section"],selected["interface"]); names={}
+            if mac and selected["link_type"]==LINK_ETHERNET:
+                for number,raw,original,interface,_,link,endian in frames(path):
+                    if interface!=scope or link!=LINK_ETHERNET or len(raw)<original or len(raw)<14 or raw[6:12].hex(":")!=mac: continue
+                    try:
+                        packet,vlans,status=decode_frame(raw,link,endian)
+                        if status!="decoded" or list(vlans)!=selected["vlan_ids"] or str(ipaddress.ip_address(packet.src))!=ip: continue
+                        for source,name in _advertised_hostnames(packet,raw):
+                            key=(source,name)
+                            if key not in names and len(names)>=32: continue
+                            refs=names.setdefault(key,[])
+                            if len(refs)<16 and number not in refs: refs.append(number)
+                    except (dpkt.UnpackError,ValueError,AttributeError,IndexError,TypeError,struct.error): continue
+            if sha256_file(path)!=capture_id: raise HTTPException(409,"Stored capture changed during identity analysis")
+            return {"capture_id":capture_id,"frame_number":frame_number,"side":side,"ip":ip,"observed_link_mac":mac,
+                    "advertised_names":[{"source":source,"name":name,"frame_numbers":refs} for (source,name),refs in sorted(names.items())]}
+        except EvidenceError: raise HTTPException(409,"Stored capture cannot be decoded")
 
 
 def capture_frames(capture_id: str, offset: int, limit: int) -> dict:

@@ -109,7 +109,10 @@ export interface DashboardState {
   // Health Widgets
   health: {
     database: 'healthy' | 'unhealthy' | 'unknown';
-    backend: 'healthy' | 'unhealthy' | 'unknown';
+    backend: 'healthy' | 'unhealthy' | 'unknown' | 'degraded';
+    nmap: 'healthy' | 'unhealthy' | 'unknown';
+    tshark: 'healthy' | 'unhealthy' | 'unknown';
+    scanScope: 'healthy' | 'unhealthy' | 'unknown';
     captureAgent: 'healthy' | 'unhealthy' | 'unknown';
     aiProviders: 'healthy' | 'unhealthy' | 'unknown';
     repositoryServer: 'healthy' | 'unhealthy' | 'unknown';
@@ -183,6 +186,7 @@ const initialState: DashboardState = {
   health: {
     database: 'unknown',
     backend: 'unknown',
+    nmap:'unknown',tshark:'unknown',scanScope:'unknown',
     captureAgent: 'unknown',
     aiProviders: 'unknown',
     repositoryServer: 'unknown',
@@ -432,8 +436,8 @@ export class DashboardStore extends Store<DashboardState> {
     const status=(value:unknown):"healthy"|"unhealthy"|"unknown"=>value==="healthy"||value==="unhealthy"?value:"unknown";
     try {
       const res=await request.get<any>('/api/health');
-      this.setState({health:{database:status(res.database),backend:status(res.backend),captureAgent:status(res.captureAgent),aiProviders:status(res.aiProviders),repositoryServer:status(res.repositoryServer)}});
-    } catch {this.setState({health:{database:"unknown",backend:"unknown",captureAgent:"unknown",aiProviders:"unknown",repositoryServer:"unknown"}});}
+      this.setState({health:{database:status(res.database),backend:res.backend==="degraded"?"degraded":status(res.backend),nmap:status(res.nmap),tshark:status(res.tshark),scanScope:status(res.scanScope),captureAgent:status(res.captureAgent),aiProviders:status(res.aiProviders),repositoryServer:status(res.repositoryServer)}});
+    } catch {this.setState({health:{database:"unknown",backend:"unknown",nmap:"unknown",tshark:"unknown",scanScope:"unknown",captureAgent:"unknown",aiProviders:"unknown",repositoryServer:"unknown"}});}
   }
 
   loadInvestigations(): void {

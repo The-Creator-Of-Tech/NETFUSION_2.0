@@ -40,11 +40,8 @@ function getDeviceIcon(asset: AssetRow): string {
   return "💻";
 }
 
-function getRiskLabel(findingsCount: number): { label: string; cls: string } {
-  if (findingsCount === 0) return { label: "Clean",  cls: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" };
-  if (findingsCount <= 2)  return { label: "Low",    cls: "text-blue-400 bg-blue-500/10 border-blue-500/20" };
-  if (findingsCount <= 5)  return { label: "Medium", cls: "text-yellow-400 bg-yellow-500/10 border-yellow-500/20" };
-  return                          { label: "High",   cls: "text-red-400 bg-red-500/10 border-red-500/20" };
+function getRiskLabel(count:number):{label:string;cls:string}{
+ return count===0?{label:"None recorded",cls:"text-muted bg-surface-2 border-border"}:{label:`${count} recorded`,cls:"text-accent bg-accent/10 border-accent/20"};
 }
 
 function relativeTime(iso: string): string {
@@ -228,7 +225,7 @@ export default function AssetsClient({ projectId, initialAssets }: Props) {
           { key: "date", label: "Date Added" },
           { key: "ip", label: "IP Address" },
           { key: "hostname", label: "Hostname" },
-          { key: "risk", label: "Risk Level" },
+          { key: "risk", label: "Finding Count" },
         ].map((opt) => (
           <button
             key={opt.key}
@@ -366,16 +363,16 @@ function DeviceIdentityCard({ asset, onClick }: { asset: AssetRow; onClick: () =
         </div>
         {asset.ip && (
           <div className="flex items-center justify-between">
-            <span className="text-muted/70 text-[10px] uppercase tracking-wider font-semibold">Current IP</span>
+            <span className="text-muted/70 text-[10px] uppercase tracking-wider font-semibold">Recorded IP</span>
             <span className="font-mono text-[11px] text-cyan-400">{asset.ip}</span>
           </div>
         )}
         <div className="flex items-center justify-between">
-          <span className="text-muted/70 text-[10px] uppercase tracking-wider font-semibold">Risk</span>
+          <span className="text-muted/70 text-[10px] uppercase tracking-wider font-semibold">Findings</span>
           <span className={`text-[10px] px-1.5 py-0.5 rounded border font-bold ${risk.cls}`}>{risk.label}</span>
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-muted/70 text-[10px] uppercase tracking-wider font-semibold">Last Seen</span>
+          <span className="text-muted/70 text-[10px] uppercase tracking-wider font-semibold">Record Added</span>
           <span className="text-[11px] text-muted">{relativeTime(asset.createdAt)}</span>
         </div>
         {asset._count.findings > 0 && (

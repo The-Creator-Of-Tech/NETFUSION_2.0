@@ -64,6 +64,7 @@ model Project {
   scans           Scan[]
   captureSession  CaptureSession?
   playbooks       Playbook[]
+  manualCases     ManualCase[]
 }
 
 // ─── ProjectMember ────────────────────────────────────────────────────────────
@@ -265,3 +266,22 @@ model CaptureSession {
   updatedAt         DateTime  @updatedAt
 }
 
+
+// Analyst records separate from legacy workflow-engine case flow history.
+model ManualCase {
+  id String @id @default(uuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title String @db.VarChar(191)
+  description String @db.Text
+  status String @default("open")
+  priority String
+  ownerId String
+  ownerName String
+  tasks Json
+  notes Json
+  closedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([projectId, updatedAt])
+}

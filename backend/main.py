@@ -102,7 +102,11 @@ def readiness():
     except requests.RequestException:
         checks["persistence"] = False
     from fastapi.responses import JSONResponse
-    return JSONResponse({"status": "ready" if all(checks.values()) else "degraded", "checks": checks}, status_code=200 if all(checks.values()) else 503)
+    try:
+        scan_scope_configured=bool([ipaddress.ip_network(part.strip(),strict=True) for part in os.getenv("NETFUSION_ALLOWED_CIDRS","").split(",") if part.strip()])
+    except ValueError:
+        scan_scope_configured=False
+    return JSONResponse({"status": "ready" if all(checks.values()) else "degraded", "checks": checks, "scan_scope_configured":scan_scope_configured}, status_code=200 if all(checks.values()) else 503)
 
 from api.router import root_router
 app.include_router(root_router)

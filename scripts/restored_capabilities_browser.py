@@ -57,6 +57,12 @@ def main():
             page.get_by_role("button",name="Import capture",exact=True).click()
             expect(page.get_by_role("heading",name="Packet frame metadata")).to_be_visible(timeout=60000)
             expect(page.get_by_text(proof["capture_sha"],exact=False).first).to_be_visible()
+            page.get_by_role("button",name=re.compile(r"Inspect source IP .*frame 1$")).click()
+            identity=page.get_by_role("dialog",name="Packet endpoint identity")
+            expect(identity).to_be_visible()
+            expect(identity.get_by_text("02:00:00:00:00:10",exact=True)).to_be_visible()
+            identity.get_by_role("button",name="Close identity").click()
+
             with page.expect_download() as downloading:page.get_by_role("link",name="Download original verified bytes").click()
             path=downloading.value.path();assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==proof["capture_sha"]
             snap("restored-single-pcap")
@@ -70,6 +76,39 @@ def main():
             # must report availability honestly; licensed native gate tests start.
             expect(page.get_by_role("heading",name="Recorded live sessions")).to_be_visible(timeout=20000);snap("restored-live-capture")
             print("PASS actual capture upload, verified byte download, sourced traffic UI and live eligibility page")
+
+            nav("/workflow/cases","Case Flow")
+            name="QA synthetic browser case "+uuid.uuid4().hex[:8]
+            page.get_by_role("button",name="+ New Case").click()
+            page.get_by_placeholder("Case title...").fill(name)
+            page.get_by_placeholder("Optional...").fill("Fixture only; not a real incident")
+            page.get_by_role("dialog",name="New Case").get_by_role("button",name="Create Case",exact=True).click()
+            case_row=page.get_by_role("row").filter(has_text=name)
+            expect(case_row).to_be_visible(timeout=20000)
+            case_row.click()
+            page.get_by_placeholder("New task title...").fill("Review synthetic PCAP")
+            page.get_by_role("button",name="Add",exact=True).click()
+            expect(page.get_by_text("Review synthetic PCAP",exact=True)).to_be_visible()
+            page.get_by_label("Status for Review synthetic PCAP").select_option("done")
+            expect(page.get_by_label("Status for Review synthetic PCAP")).to_have_value("done")
+            page.get_by_role("button",name="+ Add note").click()
+            page.get_by_placeholder("Write a note...").fill("QA synthetic analyst note")
+            with page.expect_response(lambda response: "/workflow/cases/" in response.url and response.url.endswith("/notes") and response.request.method=="POST",timeout=15000) as note_save:
+                page.get_by_role("button",name="Save",exact=True).click()
+            assert note_save.value.ok, note_save.value.text()
+            assert any(n["content"]=="QA synthetic analyst note" for n in note_save.value.json()["notes"])
+            expect(page.get_by_text("QA synthetic analyst note",exact=True)).to_be_visible()
+            case_row.get_by_title("Close",exact=True).click()
+            expect(case_row).to_contain_text("closed")
+            case_row.get_by_title("Reopen",exact=True).click()
+            expect(case_row).to_contain_text("reopened")
+            page.reload()
+            expect(case_row).to_be_visible(timeout=20000)
+            case_row.click()
+            expect(page.get_by_text("QA synthetic analyst note",exact=True)).to_be_visible()
+            expect(page.get_by_label("Status for Review synthetic PCAP")).to_have_value("done")
+            snap("restored-manual-case")
+            print("PASS actual DB case create, task completion, note, close, reopen and reload")
 
             nav("/knowledge/cve","CVE Explorer")
             acquired,sources=catalog_test_sources();source,nvd=sources[0]
