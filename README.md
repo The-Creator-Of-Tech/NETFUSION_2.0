@@ -24,6 +24,10 @@ Evidence-first network investigation workspace. This is a separate, security-rem
 
 The original repositories remain unchanged. This repository is a clean source snapshot without old Git history, credentials, database files, customer captures or stored sessions.
 
+## Product direction: portable investigation handoff candidate
+
+This development branch prioritizes a source-reference handoff for incident responders working with authorized offline exports. Structured evidence attachments and a standalone recipient verifier are the narrow hypothesis under test. Established SIEMs and network-analysis tools remain complementary; competitive superiority and production readiness are not established. The public installer linked above is the older pilot, not this candidate. See [product decision and measurable pilot gates](docs/PRODUCT_DECISION.md) and [selected evidence handoff](docs/CASE_HANDOFF.md).
+
 ## Dedicated Windows desktop application
 
 NetFusion 2.0 now includes a Windows x64 desktop client that embeds the existing investigation workspace in a dedicated, origin-restricted WebView2 window. The optional per-user installer and portable package are built by the Windows desktop CI workflow. See [Desktop installation and operating instructions](docs/DESKTOP.md) and [Desktop security boundaries](docs/DESKTOP_SECURITY.md).

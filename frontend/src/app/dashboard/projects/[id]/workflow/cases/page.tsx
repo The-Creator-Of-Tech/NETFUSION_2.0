@@ -4,6 +4,7 @@ import CaseFlowClient,{type EvidenceCaseDraft} from "@/components/workflow/CaseF
 import { authorizeAgent,scopedFetch } from "@/lib/agent-gateway";
 import {endpointDraftQuery,makeEndpointCaseDraft} from "@/lib/endpoint-case-draft";
 import {alertDraftQuery,makeAlertCaseDraft} from "@/lib/alert-case-draft";
+import {singleArchiveCaseEvidence,endpointCaseEvidence} from "@/lib/case-handoff-ui";
 import { parseComparison,validEvidenceID } from "@/lib/evidence-workbench";
 export default async function CasesPage({params,searchParams}:{params:Promise<{id:string}>;searchParams:Promise<{comparison?:string;finding?:string;alert?:string;ids?:string|string[];offset?:string;endpointArchive?:string;endpointLead?:string;case?:string}>}){
  const {id}=await params;const {session,role}=await requireProjectPage(id);const query=await searchParams;
@@ -14,7 +15,7 @@ export default async function CasesPage({params,searchParams}:{params:Promise<{i
    if(role==="VIEWER"||query.alert||query.ids||query.comparison||query.finding)throw Error("Invalid selected source");
    const refs=endpointDraftQuery(query.endpointArchive,query.endpointLead);const scope=await authorizeAgent(id,session.user.id,"GET");
    const r=await scopedFetch("/endpoint/imports/"+refs.archive+"/detections/"+refs.lead,scope,{signal:AbortSignal.timeout(15000)});
-   if(!r.ok)throw Error("Evidence unavailable");draftContext=makeEndpointCaseDraft(await r.json(),refs,id);
+   if(!r.ok)throw Error("Evidence unavailable");draftContext={...makeEndpointCaseDraft(await r.json(),refs,id),evidence:endpointCaseEvidence(refs)};
   }catch{contextError="Selected Windows lead could not be verified. No case draft created.";}
  }else if(query.alert||query.ids){
   try{
@@ -24,7 +25,7 @@ export default async function CasesPage({params,searchParams}:{params:Promise<{i
    const q=new URLSearchParams(refs.ids.map(id=>["ids",id]));q.set("offset",String(refs.offset));q.set("limit","50");
    const r=await scopedFetch("/telemetry/correlate?"+q.toString(),scope,{signal:AbortSignal.timeout(15000)});
    if(!r.ok)throw Error("Telemetry unavailable");
-   draftContext=makeAlertCaseDraft(await r.json(),refs,id);
+   draftContext={...makeAlertCaseDraft(await r.json(),refs,id),evidence:singleArchiveCaseEvidence(refs)};
   }catch{contextError="Selected alert could not be verified. No case draft created.";}
  }else if(query.comparison||query.finding){
   try{
@@ -46,5 +47,5 @@ export default async function CasesPage({params,searchParams}:{params:Promise<{i
    ].join("\n"),source};
   }catch{contextError="The selected evidence could not be verified. No case draft was created; return to the evidence workspace to retry.";}
  }
- return <Suspense>{contextError&&<p role="alert" className="nf-panel p-4 text-danger m-4">{contextError}</p>}<CaseFlowClient key={id+":"+ (initialCaseId??"")} initialCaseId={initialCaseId} projectId={id} editable={role!=="VIEWER"} draftContext={draftContext}/></Suspense>;
+ return <Suspense>{contextError&&<p role="alert" className="nf-panel p-4 text-danger m-4">{contextError}</p>}<CaseFlowClient key={id+":"+(initialCaseId??"")+":"+(draftContext?.source??"")} initialCaseId={initialCaseId} projectId={id} editable={role!=="VIEWER"} draftContext={draftContext}/></Suspense>;
 }

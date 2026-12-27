@@ -5,6 +5,7 @@ import {prisma} from "@/lib/prisma";
 import {guardProject} from "@/lib/project-access";
 import {boundedBody,GatewayError,gatewayFailure,rejectCrossOrigin} from "@/lib/agent-gateway";
 import type {CaseFlow,CaseNote,CaseTask} from "@/types/api";
+import {parseEvidenceDescriptor,resolveCaseEvidence,saveCaseEvidence} from "@/lib/case-evidence";
 const STATUSES=["open","in_progress","pending","resolved","closed","reopened"] as const;
 const PRIORITIES=["critical","high","medium","low"] as const;
 const TASK_STATES=["todo","in_progress","done","skipped"] as const;
@@ -39,11 +40,13 @@ export async function manualCaseRoute(req:Request,p:Params,op:Op):Promise<Respon
   if(raw?.length){try{body=JSON.parse(new TextDecoder().decode(raw));}catch{return json({error:"Invalid JSON"},400);}}
   if(op==="list"){const rows=await prisma.manualCase.findMany({where:{projectId:p.id},orderBy:[{updatedAt:"desc"},{id:"desc"}]});return json({cases:rows.map(toCase),total:rows.length});}
   if(!write){const row=await prisma.manualCase.findFirst({where:{id:p.caseId,projectId:p.id}});if(!row)return json({error:"Case not found"},404);const c=toCase(row);return json(op==="tasks"?{tasks:c.tasks}:op==="notes"?{notes:c.notes}:c);}
+  const createBody=op==="create"?fields(body,["title","description","priority","evidence"]):null;
+  const evidenceSnapshot=createBody&&Object.prototype.hasOwnProperty.call(createBody,"evidence")?await resolveCaseEvidence(p.id,user,parseEvidenceDescriptor(createBody.evidence)):null;
   return await prisma.$transaction(async tx=>{
    const actor=await tx.user.findUnique({where:{id:user},select:{name:true}});if(!actor)return json({error:"Unauthorized"},401);
    const now=new Date();let row:ManualCase;let action:string=op;
    if(op==="create"){
-    const b=fields(body,["title","description","priority"]);
+    const b=createBody!;
     row=await tx.manualCase.create({data:{projectId:p.id,title:text(b.title,"title",191),description:text(b.description,"description",10000,true),priority:enumValue(b.priority,PRIORITIES,"priority"),ownerId:user,ownerName:actor.name,tasks:[],notes:[]}});
    }else{
     const previous=await tx.manualCase.findFirst({where:{id:p.caseId,projectId:p.id}});
@@ -74,6 +77,7 @@ export async function manualCaseRoute(req:Request,p:Params,op:Op):Promise<Respon
     row=await tx.manualCase.findUniqueOrThrow({where:{id:previous.id}});
    }
    await tx.timelineEntry.create({data:{projectId:p.id,userId:user,source:"workflow",action:`Manual case: ${action}`,title:row.title,investigationId:row.id,metadata:{model:"ManualCase",recordId:row.id,operation:action}}});
+   if(evidenceSnapshot)await saveCaseEvidence(tx,p.id,row.id,user,evidenceSnapshot);
    return json(toCase(row),op==="create"?201:200);
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
  }catch(e){if(e instanceof GatewayError)return gatewayFailure(e);if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==="P2034")return json({error:"Case changed; reload before retrying"},409);return json({error:"Case storage unavailable; no successful save confirmed"},503);}
