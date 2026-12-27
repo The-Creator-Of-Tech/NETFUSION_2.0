@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import type { ProjectRole } from "@/lib/project-access";
@@ -7,7 +7,7 @@ import type { ProjectRole } from "@/lib/project-access";
 const MAX_UPLOAD = 24 * 1024 * 1024;
 const PAGE = 25;
 const FRAME_PAGE = 50;
-const ACTIVE = new Set(["starting", "running", "cancelling"]);
+const ACTIVE = new Set(["starting", "running", "stopping", "cancelling"]);
 const HASH = /^[a-f0-9]{64}$/;
 const CURRENT_ENGINE = "netfusion-offline-evidence-v4";
 const RECEIVED_ENGINES = new Set([CURRENT_ENGINE,"netfusion-offline-evidence-v2","netfusion-offline-evidence-v3"]);
@@ -34,13 +34,17 @@ type Frame = {
   frame_number: number; captured_bytes: number; original_bytes: number; timestamp_ns: string | null;
   section: number; interface: number; link_type: number; status: string;
   source_ip: string | null; destination_ip: string | null; protocol: string | null;
-  source_port: number | null; destination_port: number | null;
+  source_port: number | null; destination_port: number | null; capture_id?: string;
 };
 type FrameSet = { capture_id: string; total: number; offset: number; limit: number; frames: Frame[]; frame_decoder_version:string; stored_engine_version:string };
-type Interface = { id: string; name: string; scope: string[]; loopback: boolean };
-type Interfaces = { enabled: boolean; interfaces: Interface[]; reason: string | null };
+type CaptureProtocol = "any" | "tcp" | "udp" | "icmp";
+type Interface = { id: string; name: string; description?: string; mode?: "host" | "sensor"; scope: string[]; loopback: boolean };
+type Interfaces = { enabled: boolean; interfaces: Interface[]; reason: string | null; max_size_mib?: number; default_size_mib?: number; max_segment_frames?: number; max_segment_mib?: number };
+type LiveFrames = { session_id: string; total: number; offset: number; limit: number; frames: Frame[] };
 type LiveSession = {
-  session_id: string; interface: Interface; duration_seconds: number; port: number; status: string;
+  session_id: string; interface: Interface; duration_seconds: number | null; port: number | null; status: string;
+  byte_size?: number; max_size_mib?: number; protocol?: CaptureProtocol; excluded_frames?: number; partial_record_discarded?: boolean;
+  capture_ids?: string[]; segments?: {capture_id: string; packet_count: number; byte_size: number}[];
   capture_id: string | null; packet_count: number | null; reason: string | null; created_at: string;
 };
 
@@ -85,7 +89,11 @@ function session(value: unknown): value is LiveSession {
   return object(value) && typeof value.session_id === "string" && /^[a-f0-9]{32}$/.test(value.session_id) &&
     typeof value.status === "string" && object(value.interface) && typeof value.interface.name === "string" &&
     Array.isArray(value.interface.scope) && typeof value.created_at === "string" &&
-    (value.capture_id === null || (typeof value.capture_id === "string" && HASH.test(value.capture_id)));
+    (value.capture_id === null || (typeof value.capture_id === "string" && HASH.test(value.capture_id))) &&
+    (value.capture_ids === undefined || (Array.isArray(value.capture_ids) && value.capture_ids.every(id => typeof id === "string" && HASH.test(id)))) &&
+    (value.segments === undefined || (Array.isArray(value.segments) && value.segments.every(segment =>
+      object(segment) && typeof segment.capture_id === "string" && HASH.test(segment.capture_id) &&
+      Number.isSafeInteger(segment.packet_count) && Number.isSafeInteger(segment.byte_size))));
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {cache: "no-store", ...init});
@@ -145,20 +153,20 @@ function ObservedTraffic({data}: {data: Traffic}) {
     <section className={panel}><h2 className="nf-heading">Observation limits</h2><ul className="list-disc ml-4 space-y-1 text-sm text-muted">{data.limitations.map((line, i) => <li key={i}>{line}</li>)}</ul></section>
   </div>;
 }
-function Frames({data, onPage}: {data: FrameSet; onPage: (offset: number) => void}) {
+function Frames({data, onPage, live = false}: {data: FrameSet | LiveFrames; onPage: (offset: number) => void; live?: boolean}) {
   return <section className={panel}>
-    <div className="flex flex-wrap items-center justify-between mb-3"><h2 className="nf-heading">Packet frame metadata</h2>
-      <span className={muted}>{data.total ? data.offset + 1 : 0}–{data.offset + data.frames.length} of {data.total}</span></div>
-    {data.frame_decoder_version !== data.stored_engine_version && <p role="status" className={muted}>Frame table uses current decoder {data.frame_decoder_version}; stored historical observations remain under {data.stored_engine_version}.</p>}
-    <p className={muted + " mb-3"}>Only observed headers are displayed. Original packet bytes can be downloaded under the authorized project.</p>
+    <div className="flex flex-wrap items-center justify-between mb-3"><h2 className="nf-heading">{live ? "Live packet metadata" : "Packet frame metadata"}</h2>
+      <span className={muted}>{data.frames.length ? data.offset + 1 : 0}–{data.offset + data.frames.length} of {data.total}</span></div>
+    {"frame_decoder_version" in data && data.frame_decoder_version !== data.stored_engine_version && <p role="status" className={muted}>Frame table uses current decoder {data.frame_decoder_version}; stored historical observations remain under {data.stored_engine_version}.</p>}
+    <p className={muted + " mb-3"}>{live ? "Only observed headers are displayed. The active segment is provisional until sealed and verified; previously sealed segments are immutable." : "Only observed headers are displayed. Original packet bytes can be downloaded under the authorized project."}</p>
     <div className="overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="text-left border-b border-border">
-      {["Frame", "Recorded time", "Source", "Destination", "Protocol", "Captured/original bytes", "Coverage"].map(h => <th key={h} className="p-2">{h}</th>)}
+      {["Frame", "Recorded time", "Source", "Destination", "Protocol", "Captured/original bytes", "Coverage", ...(live ? ["Evidence"] : [])].map(h => <th key={h} className="p-2">{h}</th>)}
     </tr></thead><tbody>{data.frames.map(frame => <tr className="border-b border-border" key={frame.frame_number}>
       <td className="p-2 font-mono">{frame.frame_number}</td><td className="p-2 whitespace-nowrap">{ns(frame.timestamp_ns)}</td>
       <td className="p-2 font-mono">{display(frame.source_ip)}{frame.source_port !== null ? ":" + frame.source_port : ""}</td>
       <td className="p-2 font-mono">{display(frame.destination_ip)}{frame.destination_port !== null ? ":" + frame.destination_port : ""}</td>
       <td className="p-2">{display(frame.protocol)}</td><td className="p-2">{frame.captured_bytes}/{frame.original_bytes}</td>
-      <td className="p-2">{human(frame.status)} · {frame.section}/{frame.interface}</td>
+      <td className="p-2">{human(frame.status)} · {frame.section}/{frame.interface}</td>{live && <td className="p-2">{frame.capture_id && HASH.test(frame.capture_id) ? <span title={frame.capture_id}>Sealed {frame.capture_id.slice(0,8)}</span> : "Active segment"}</td>}
     </tr>)}</tbody></table></div>
     <div className="flex gap-2 mt-3"><button className="nf-button" disabled={data.offset === 0} onClick={() => onPage(Math.max(0, data.offset - FRAME_PAGE))}>Previous</button><button className="nf-button" disabled={data.offset + data.frames.length >= data.total} onClick={() => onPage(data.offset + FRAME_PAGE)}>Next</button></div>
   </section>;
@@ -178,18 +186,30 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
   const [file, setFile] = useState<File | null>(null), [authorized, setAuthorized] = useState(false);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [interfaces, setInterfaces] = useState<Interfaces | null>(null);
-  const [device, setDevice] = useState(""), [duration, setDuration] = useState(10), [port, setPort] = useState("");
+  const [device, setDevice] = useState(""), [duration, setDuration] = useState(""), [port, setPort] = useState("");
+  const [protocol, setProtocol] = useState<CaptureProtocol>("any"), [size, setSize] = useState("");
+  const [liveFrames, setLiveFrames] = useState<LiveFrames | null>(null);
+  const [liveOffset, setLiveOffset] = useState(0), [followLatest, setFollowLatest] = useState(true);
+  const [liveFrameError, setLiveFrameError] = useState("");
   const [sessions, setSessions] = useState<LiveSession[] | null>(null);
+  const liveRequest = useRef(0);
   const [liveAuthorized, setLiveAuthorized] = useState(false);
   const refreshHistory = useCallback(async () => {
     const data = await request<{captures: unknown[]; total: number}>(base + "/captures?offset=" + page + "&limit=" + PAGE);
     if (!Array.isArray(data.captures) || !data.captures.every(summary) || typeof data.total !== "number") throw new Error("Invalid capture history");
     setHistory(data.captures); setTotal(data.total);
   }, [base, page]);
-  const refreshLive = useCallback(async () => {
-    const data = await request<{sessions: unknown[]}>(base + "/live");
-    if (!Array.isArray(data.sessions) || !data.sessions.every(session)) throw new Error("Invalid live session history");
-    setSessions(data.sessions);
+  const refreshLive = useCallback(async (activeSessionId?: string, signal?: AbortSignal) => {
+    const sequence = ++liveRequest.current;
+    if (activeSessionId) {
+      const data = await request<unknown>(base + "/live/" + activeSessionId, {signal});
+      if (!session(data) || data.session_id !== activeSessionId) throw new Error("Invalid live session provenance");
+      if (!signal?.aborted && sequence === liveRequest.current) setSessions(previous => [data, ...(previous || []).filter(row => row.session_id !== data.session_id)]);
+    } else {
+      const data = await request<{sessions: unknown[]}>(base + "/live", {signal});
+      if (!Array.isArray(data.sessions) || !data.sessions.every(session)) throw new Error("Invalid live session history");
+      if (!signal?.aborted && sequence === liveRequest.current) setSessions(data.sessions);
+    }
   }, [base]);
   const refreshInterfaces = useCallback(async () => {
     const data = await request<Interfaces>(base + "/interfaces");
@@ -197,6 +217,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
         !data.interfaces.every(d => /^[a-f0-9]{24}$/.test(d.id) && Array.isArray(d.scope) && typeof d.name === "string"))
       throw new Error("Invalid capture interface response");
     setInterfaces(data); setDevice(current => data.interfaces.some(d => d.id === current) ? current : data.interfaces[0]?.id || "");
+    setLiveAuthorized(false);
   }, [base]);
   function fail(e: unknown) { setError(e instanceof Error ? e.message : "Capture operation unavailable"); }
   useEffect(() => {
@@ -240,12 +261,50 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
     }).catch(e => {if (!controller.signal.aborted) fail(e);});
     return () => controller.abort();
   }, [configured, selected, record, mode, base, offset]);
-  const active = sessions?.some(s => ACTIVE.has(s.status)) || false;
+  const activeSession = sessions?.find(s => ACTIVE.has(s.status));
+  const active = !!activeSession;
+  const activeId = activeSession?.session_id;
+  const selectedDevice = interfaces?.interfaces.find(item => item.id === device);
+  useEffect(() => { setLiveOffset(0); setFollowLatest(true); setLiveFrames(null); setLiveFrameError(""); }, [activeId]);
   useEffect(() => {
-    if (!configured || mode !== "live" || !active) return;
-    const timer = window.setInterval(() => {void refreshLive().catch(fail);}, 1000);
-    return () => window.clearInterval(timer);
-  }, [configured, mode, active, refreshLive]);
+    if (!configured || mode !== "live") return;
+    const controller = new AbortController();
+    const delay = activeId ? 2000 : 5000;
+    let timer: number | undefined;
+    async function poll() {
+      try { await refreshLive(activeId, controller.signal); } catch (e) { if (!controller.signal.aborted) fail(e); }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, delay);
+    }
+    timer = window.setTimeout(poll, delay);
+    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+  }, [configured, mode, activeId, refreshLive]);
+  useEffect(() => {
+    if (!configured || mode !== "live" || !activeId) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const load = (pageOffset: number) => request<LiveFrames>(base + "/live/" + activeId + "/frames?offset=" + pageOffset + "&limit=" + FRAME_PAGE, {signal: controller.signal});
+        const verify = (value: LiveFrames, requested: number) => {
+          if (value.session_id !== activeId || !Array.isArray(value.frames) || !Number.isSafeInteger(value.total) || value.total < 0 ||
+              value.offset !== requested || value.limit !== FRAME_PAGE || value.frames.length > FRAME_PAGE ||
+              value.frames.some((f, i) => !f || f.frame_number !== requested + i + 1)) throw new Error("Invalid live frame provenance");
+          return value;
+        };
+        let value = verify(await load(liveOffset), liveOffset);
+        if (followLatest && value.total > liveOffset + FRAME_PAGE) {
+          const latest = Math.floor((value.total - 1) / FRAME_PAGE) * FRAME_PAGE;
+          value = verify(await load(latest), latest);
+        }
+        if (!controller.signal.aborted) { setLiveFrames(value); setLiveFrameError(""); }
+      } catch (e) {
+        if (!controller.signal.aborted) setLiveFrameError(e instanceof Error ? e.message : "Live packet metadata unavailable");
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 1500);
+    }
+    void poll();
+    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+  }, [base, configured, mode, activeId, liveOffset, followLatest]);
 
   async function intake(event: FormEvent) {
     event.preventDefault();
@@ -263,24 +322,29 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
   }
   async function start(event: FormEvent) {
     event.preventDefault();
-    if (!interfaces?.enabled || !device || !liveAuthorized || !writable || busy || active) return;
-    const portNumber = Number(port);
-    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535 || !Number.isInteger(duration) || duration < 1 || duration > 30) {
-      setError("Specify a port from 1–65535 and duration from 1–30 seconds."); return;
+    if (!interfaces?.enabled || !device || !liveAuthorized || !writable || busy || active || sessions === null) return;
+    const portNumber = port === "" ? null : Number(port);
+    const durationNumber = duration === "" ? null : Number(duration);
+    const sizeNumber = size === "" ? interfaces.default_size_mib || 128 : Number(size);
+    if ((portNumber !== null && (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535 || protocol === "icmp")) ||
+        (durationNumber !== null && (!Number.isSafeInteger(durationNumber) || durationNumber < 1 || durationNumber > 86400)) ||
+        !Number.isInteger(sizeNumber) || sizeNumber < 1 || sizeNumber > (interfaces.max_size_mib || 256)) {
+      setError("Choose valid filters, duration and capture size. ICMP has no TCP/UDP port."); return;
     }
     setBusy(true); setError("");
     try {
       const result = await request<unknown>(base + "/live/start", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({interface_id: device, duration_seconds: duration, port: portNumber, authorization_confirmed: true})});
+        body: JSON.stringify({interface_id: device, duration_seconds: durationNumber, port: portNumber, protocol, max_size_mib: sizeNumber, authorization_confirmed: true})});
       if (!session(result)) throw new Error("Invalid capture session response");
+      ++liveRequest.current;
       setSessions(previous => [result, ...(previous || []).filter(row => row.session_id !== result.session_id)]);
       setLiveAuthorized(false); await refreshLive();
     } catch (e) { fail(e); }
     finally { setBusy(false); }
   }
-  async function cancel(id: string) {
+  async function finish(id: string, action: "stop" | "cancel") {
     setBusy(true); setError("");
-    try { await request(base + "/live/" + id + "/cancel", {method: "POST"}); await refreshLive(); }
+    try { await request(base + "/live/" + id + "/" + action, {method: "POST"}); await refreshLive(); }
     catch (e) { fail(e); }
     finally { setBusy(false); }
   }
@@ -288,32 +352,56 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
   const title = mode === "pcap" ? "Single PCAP Analysis" : mode === "traffic" ? "Traffic Intelligence" : "Live Capture";
   if (!configured) return <div className="nf-page"><div className={panel}><h1 className="nf-title">{title}</h1><p>This collector is not configured for this project. No capture data was accessed.</p></div></div>;
   return <div className="nf-page space-y-4 text-foreground">
-    <header><p className="nf-eyebrow">Evidence / {mode === "live" ? "Authorized local collection" : "Immutable captures"}</p><h1 className="nf-title">{title}</h1>
-      <p className="text-muted mt-2">{mode === "live" ? "Collect bounded packets on an explicitly authorized local interface. Capture is never automatic." : "Inspect verified packet evidence and observed network activity, not inferred compromise."}</p>
+    <header><p className="nf-eyebrow">Evidence / {mode === "live" ? "Authorized passive collection" : "Immutable captures"}</p><h1 className="nf-title">{title}</h1>
+      <p className="text-muted mt-2">{mode === "live" ? "Collect real packets from your host or a configured authorized network sensor. Capture starts only on request." : "Inspect verified packet evidence and observed network activity, not inferred compromise."}</p>
       <div className="flex flex-wrap gap-2 mt-3"><span className="nf-status">{writable ? "Analyst access" : "Read-only access"}</span><Link className="nf-button" href={dashboard + "/pcap"}>Single capture</Link><Link className="nf-button" href={dashboard + "/capture"}>Live capture</Link><Link className="nf-button" href={dashboard + "/traffic"}>Traffic intelligence</Link><Link className="nf-button" href={dashboard + "/evidence"}>Compare captures</Link></div>
     </header>
     <div className="nf-inline-strip">Only use authorized evidence. A packet capture alone cannot establish whether a system is vulnerable, malicious, or compromised.</div>
     {error && <div role="alert" className={panel + " text-danger"}>{error}</div>}
     {mode === "live" ? <>
-      <section className={panel}><div className="flex justify-between items-center gap-3"><h2 className="nf-heading">Capture scope and prerequisites</h2><button className="nf-button" disabled={busy} onClick={() => {setError(""); void refreshInterfaces().catch(fail);}}>Refresh interfaces</button></div>
+      {!activeSession && <section className={panel}><div className="flex justify-between items-center gap-3"><h2 className="nf-heading">Capture scope and prerequisites</h2><button className="nf-button" disabled={busy} onClick={() => {setError(""); void refreshInterfaces().catch(fail);}}>Refresh interfaces</button></div>
         {interfaces === null ? <p role="status" className={muted}>Checking local capture availability…</p> : !interfaces.enabled ? <p className="text-muted">{interfaces.reason || "Live capture unavailable. No packets are being collected."}</p> : <>
-          <p className={muted + " mt-2"}>Only locally allowlisted interfaces and address ranges are available. Capture is non-promiscuous, limited to 30 seconds, 1,000 frames and the selected TCP/UDP port; no custom filters or probes.</p>
+          <div className="grid sm:grid-cols-2 gap-3 mt-3">
+            <div className="nf-inline-strip"><strong>Host capture</strong><p className={muted}>Non-promiscuous collection of traffic to or from this host on an available interface.</p></div>
+            <div className="nf-inline-strip"><strong>Network sensor capture</strong><p className={muted}>Requires an operator-configured authorized monitoring interface (SPAN/mirror, TAP or router sensor). Visibility is limited to traffic actually delivered by the hardware; an ordinary Wi-Fi interface cannot see every device.</p></div>
+          </div>
           {writable ? <form className="mt-4 space-y-3" onSubmit={start}>
-            <label className="block text-sm">Authorized interface <select className="nf-input block mt-1" value={device} disabled={active || busy} onChange={e => {setDevice(e.target.value);setLiveAuthorized(false);}}>{interfaces.interfaces.map(item => <option key={item.id} value={item.id}>{item.name} ({item.scope.join(", ")})</option>)}</select></label>
-            <div className="grid sm:grid-cols-2 gap-3"><label className="text-sm">TCP/UDP port <input className="nf-input block mt-1" type="number" min="1" max="65535" required value={port} disabled={active || busy} onChange={e => {setPort(e.target.value);setLiveAuthorized(false);}}/></label>
-              <label className="text-sm">Duration (seconds) <input className="nf-input block mt-1" type="number" min="1" max="30" required value={duration} disabled={active || busy} onChange={e => {setDuration(Number(e.target.value));setLiveAuthorized(false);}}/></label></div>
-            <label className="block text-sm"><input type="checkbox" className="mr-2" required checked={liveAuthorized} disabled={active || busy} onChange={e => setLiveAuthorized(e.target.checked)}/>I am authorized to record the shown interface, endpoint scope and selected port for this capture.</label>
-            <button className="nf-primary" disabled={!liveAuthorized || !device || !port || active || busy}>{active ? "A live session is active" : busy ? "Starting…" : "Start bounded capture"}</button>
-          </form> : <p className="text-muted">Read-only viewers cannot start or cancel capture sessions.</p>}
+            <label className="block text-sm">Authorized interface <select className="nf-input block mt-1 w-full" value={device} disabled={active || busy} onChange={e => {setDevice(e.target.value);setLiveAuthorized(false);}}>{interfaces.interfaces.map(item => <option key={item.id} value={item.id}>{item.mode === "sensor" ? "Network sensor" : "Host"} · {item.description || item.name} ({item.scope.join(", ")})</option>)}</select></label>
+            {selectedDevice && <p className={muted + " break-all"}>Interface: {selectedDevice.name} · Scope: {selectedDevice.scope.join(", ")}</p>}
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="text-sm">Protocol filter <select className="nf-input block mt-1 w-full" value={protocol} disabled={active || busy} onChange={e => {const next = e.target.value as CaptureProtocol; setProtocol(next); if(next === "icmp") setPort(""); setLiveAuthorized(false);}}><option value="any">Any supported protocol</option><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option></select></label>
+              <label className="text-sm">TCP/UDP port (optional) <input className="nf-input block mt-1 w-full" type="number" min="1" max="65535" placeholder="Any port" value={port} disabled={active || busy || protocol === "icmp"} onChange={e => {setPort(e.target.value);setLiveAuthorized(false);}}/></label>
+              <label className="text-sm">Duration in seconds (optional) <input className="nf-input block mt-1 w-full" type="number" min="1" max="86400" placeholder="Until stopped or limit reached" value={duration} disabled={active || busy} onChange={e => {setDuration(e.target.value);setLiveAuthorized(false);}}/></label>
+              <label className="text-sm">Session storage budget (MiB, optional) <input className="nf-input block mt-1 w-full" type="number" min="1" max={interfaces.max_size_mib || 256} placeholder={String(interfaces.default_size_mib || 128)} value={size} disabled={active || busy} onChange={e => {setSize(e.target.value);setLiveAuthorized(false);}}/></label>
+            </div>
+            <p className={muted}>Collection runs until you stop it or a selected/resource limit is reached. Evidence is archived in consecutive segments of up to {(interfaces.max_segment_frames || 100000).toLocaleString()} frames or {interfaces.max_segment_mib || 16} MiB each, without a session-wide frame limit. The default session storage budget is {interfaces.default_size_mib || 128} MiB (maximum {interfaces.max_size_mib || 256} MiB). Disk/project quotas may stop collection sooner. No active probes or automatic capture.</p>
+            <label className="block text-sm"><input type="checkbox" className="mr-2" required checked={liveAuthorized} disabled={active || busy} onChange={e => setLiveAuthorized(e.target.checked)}/>{selectedDevice?.mode === "sensor" ? "I am authorized by the network owner/operator to collect and retain traffic delivered to this monitoring interface within the displayed scope." : "I am authorized to collect and retain this host’s traffic on the selected interface within the displayed scope."}</label>
+            <button className="nf-primary" disabled={!liveAuthorized || !device || active || busy || sessions === null}>{active ? "A live session is active" : busy ? "Starting…" : "Start capture"}</button>
+          </form> : <p className="text-muted">Read-only viewers cannot start, stop or cancel capture sessions.</p>}
         </>}
-      </section>
+      </section>}
+      {activeSession && <section className={panel}>
+        <div className="flex flex-wrap justify-between gap-2"><h2 className="nf-heading">Active capture</h2><span className="nf-status">{human(activeSession.status)}</span></div>
+        <p className={muted + " mt-2 break-all"}>{activeSession.interface.mode === "sensor" ? "Network sensor" : "Host capture"} · {activeSession.interface.scope.join(", ")} · {activeSession.protocol || "TCP/UDP"} · {activeSession.port == null ? "Any port" : "Port " + activeSession.port} · {activeSession.duration_seconds == null ? "Until stopped/limit" : activeSession.duration_seconds + "s max"} · {activeSession.max_size_mib || "—"} MiB session budget</p>
+        <div className="grid sm:grid-cols-3 gap-3 mt-3">
+          <div><p className={muted}>Observed frames (provisional)</p><strong className="text-xl">{liveFrames && liveFrames.session_id === activeId ? liveFrames.total : display(activeSession.packet_count)}</strong></div>
+          <div><p className={muted}>Collected file size</p><strong className="text-xl">{typeof activeSession.byte_size === "number" ? activeSession.byte_size.toLocaleString() + " bytes" : "—"}</strong></div>
+          <div><p className={muted}>Interface</p><strong className="break-all">{activeSession.interface.description || activeSession.interface.name}</strong></div>
+        </div>
+        {typeof activeSession.excluded_frames === "number" && <p className={muted + " mt-2"}>{activeSession.excluded_frames.toLocaleString()} out-of-scope or unverifiable frames excluded.</p>}
+        {writable && <div className="flex flex-wrap gap-2 mt-3"><button className="nf-primary" disabled={busy || ["cancelling","stopping"].includes(activeSession.status)} onClick={() => {void finish(activeSession.session_id,"stop");}}>Stop and save capture</button><button className="nf-button" disabled={busy || ["cancelling","stopping"].includes(activeSession.status)} onClick={() => {if(window.confirm("Discard the current unsealed segment? Previously sealed evidence will remain archived.")) void finish(activeSession.session_id,"cancel");}}>Cancel unsealed segment</button></div>}
+        <label className="block mt-3 text-sm"><input className="mr-2" type="checkbox" checked={followLatest} onChange={e => {setFollowLatest(e.target.checked); if(e.target.checked) setLiveOffset(0);}}/>Follow latest packets</label>
+        {liveFrameError && <p role="status" className={muted}>{liveFrameError}</p>}
+      </section>}
+      {activeSession && liveFrames?.session_id === activeId && liveFrames && <Frames data={liveFrames} live onPage={n => {setFollowLatest(false);setLiveOffset(n);}}/>}
       <section className={panel}><div className="flex justify-between gap-3"><h2 className="nf-heading">Recorded live sessions</h2><button className="nf-button" onClick={() => {setError(""); void refreshLive().catch(fail);}}>Refresh</button></div>
         {sessions === null ? <p role="status" className={muted}>Loading verified live sessions…</p> : !sessions.length ? <p className="text-muted mt-2">No live capture sessions recorded.</p> : <div className="space-y-2 mt-3">{sessions.map(s => <article className="border border-border rounded-lg p-3" key={s.session_id}>
           <div className="flex flex-wrap justify-between gap-2"><strong>{human(s.status)}</strong><span className={muted}>{new Date(s.created_at).toLocaleString()}</span></div>
-          <p className="text-sm break-all">{s.interface.name} · {s.interface.scope.join(", ")} · port {s.port} · {s.duration_seconds}s max</p>
-          {s.reason && <p className={muted}>{s.reason}</p>}{s.status === "running" && <p className={muted}>Local collection process launched; packet result is not yet verified.</p>}
-          {s.capture_id && s.status === "completed" && <div className="flex gap-2 mt-2"><Link className="nf-button" href={dashboard + "/pcap?capture=" + s.capture_id}>Inspect {s.packet_count} recorded frames</Link><Link className="nf-button" href={dashboard + "/traffic?capture=" + s.capture_id}>Observed traffic</Link></div>}
-          {writable && ACTIVE.has(s.status) && <button className="nf-button mt-2" disabled={busy || s.status === "cancelling"} onClick={() => {void cancel(s.session_id);}}>Cancel and discard partial capture</button>}
+          <p className="text-sm break-all">{s.interface.description || s.interface.name} · {s.interface.mode === "sensor" ? "Network sensor" : "Host"} · {s.interface.scope.join(", ")} · {s.protocol || "TCP/UDP"} · {s.port == null ? "Any port" : "Port " + s.port} · {s.duration_seconds == null ? "Until stopped/limit" : s.duration_seconds + "s max"}{s.max_size_mib ? " · " + s.max_size_mib + " MiB max" : ""}</p>
+          {s.reason && <p className={muted}>{s.reason}</p>}{typeof s.excluded_frames === "number" && <p className={muted}>{s.excluded_frames.toLocaleString()} out-of-scope or unverifiable frames excluded.</p>}{s.partial_record_discarded && <p className={muted}>An incomplete final packet record was discarded; prior complete verified records were preserved.</p>}{s.status === "running" && <p className={muted}>Local collection process launched; packet result is not yet verified.</p>}
+          {s.segments?.length ? <div className="space-y-2 mt-2"><strong className="text-sm">{s.segments.length} verified segment{s.segments.length === 1 ? "" : "s"}</strong>{s.segments.map((segment, i) => <div key={i} className="flex flex-wrap gap-2 items-center"><span className={muted}>Segment {i + 1} · {segment.packet_count.toLocaleString()} frames · {segment.byte_size.toLocaleString()} bytes</span><Link className="nf-button" href={dashboard + "/pcap?capture=" + segment.capture_id}>Inspect packets</Link><Link className="nf-button" href={dashboard + "/traffic?capture=" + segment.capture_id}>Observed traffic</Link></div>)}</div> :
+          s.capture_id && s.status === "completed" && <div className="flex gap-2 mt-2"><Link className="nf-button" href={dashboard + "/pcap?capture=" + s.capture_id}>Inspect {s.packet_count} recorded frames</Link><Link className="nf-button" href={dashboard + "/traffic?capture=" + s.capture_id}>Observed traffic</Link></div>}
+
         </article>)}</div>}
       </section>
     </> : <>

@@ -67,6 +67,7 @@ if common["NETFUSION_ENABLE_BOUNDED_CAPTURE"] not in {"0", "1"}:
     raise SystemExit("NETFUSION_ENABLE_BOUNDED_CAPTURE must be 0 or 1")
 common["NETFUSION_CAPTURE_INTERFACES"] = native.get("NETFUSION_CAPTURE_INTERFACES", "")
 common["NETFUSION_CAPTURE_CIDRS"] = native.get("NETFUSION_CAPTURE_CIDRS", "")
+common["NETFUSION_CAPTURE_SENSOR_INTERFACES"] = native.get("NETFUSION_CAPTURE_SENSOR_INTERFACES", "")
 common["NETFUSION_TSHARK_PATH"]=native.get("TSHARK_PATH") or shutil.which("tshark") or ("C:/Program Files/Wireshark/tshark.exe" if os.name=="nt" else "tshark")
 common["NETFUSION_NMAP_PATH"]=native.get("NMAP_COMMAND") or shutil.which("nmap") or "nmap"
 # No user secrets are printed, and only child-process environments receive credentials.

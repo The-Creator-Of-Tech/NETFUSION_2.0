@@ -46,6 +46,17 @@ def safe_popen(args,*a,**kw):
             # Only fixed, disposable workflow probe modes. The child blocks
             # sockets/subprocesses itself and verifies synthetic scope/path.
             return real_popen(arguments,*a,**kw)
+        # Exact fixed localhost PCAP emitter only; no caller arguments,
+        # arbitrary source text, executable path, shell or network access.
+        fixture_env={k:v for k,v in os.environ.items()
+                     if k.upper() in {"PATH","SYSTEMROOT","WINDIR","TEMP","TMP","TMPDIR","LANG","LC_ALL"}}
+        fixture_env.update(LC_ALL="C",LANG="C")
+        if (arguments==[sys.executable,"-m","tests.capture_stream_probe"]
+            and not a and set(kw)=={"cwd","stdin","stdout","stderr","env"}
+            and Path(kw["cwd"]).resolve()==Path(__file__).resolve().parents[1]
+            and kw["stdin"]==subprocess.DEVNULL and kw["stdout"]==subprocess.PIPE
+            and kw["stderr"]==subprocess.DEVNULL and kw["env"]==fixture_env):
+            return real_popen(arguments,*a,**kw)
         if tshark and arguments and Path(arguments[0]).resolve()==Path(tshark).resolve() and "-r" in arguments and "-i" not in arguments and "-w" not in arguments:
             idx=arguments.index("-r")
             local=Path(arguments[idx+1]).resolve()

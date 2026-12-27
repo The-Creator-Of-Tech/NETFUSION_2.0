@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
@@ -15,7 +15,7 @@ from services.capture_workbench import (
     list_captures, read_capture, stage_path,
 )
 from services.bounded_live_capture import (
-    cancel_live, get_session, list_interfaces, list_sessions, shutdown_live, start_live,
+    cancel_live, get_session, list_interfaces, list_sessions, shutdown_live, start_live, stop_live, session_frames, DEFAULT_SIZE_MIB, MAX_SIZE_MIB, MAX_DURATION,
 )
 
 router = APIRouter(prefix="/capture-workbench", tags=["Immutable single capture workbench"])
@@ -127,14 +127,16 @@ def interfaces():
 class LiveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     interface_id: Annotated[str, Field(pattern="^[0-9a-f]{24}$")]
-    duration_seconds: Annotated[StrictInt, Field(ge=1, le=30)]
-    port: Annotated[StrictInt, Field(ge=1, le=65535)]
+    duration_seconds: Annotated[StrictInt, Field(ge=1, le=MAX_DURATION)] | None = None
+    port: Annotated[StrictInt, Field(ge=1, le=65535)] | None = None
+    protocol: Literal["any","tcp","udp","icmp"] = "any"
+    max_size_mib: Annotated[StrictInt, Field(ge=1,le=MAX_SIZE_MIB)] = DEFAULT_SIZE_MIB
     authorization_confirmed: StrictBool
 
 
 @router.post("/live/start", status_code=202)
 def collect(request: LiveRequest):
-    return start_live(request.interface_id, request.duration_seconds, request.port, request.authorization_confirmed)
+    return start_live(request.interface_id, request.duration_seconds, request.port, request.authorization_confirmed, request.protocol, request.max_size_mib)
 
 
 @router.get("/live")
@@ -145,6 +147,18 @@ def sessions(offset: int = Query(default=0, ge=0, le=1000), limit: int = Query(d
 @router.get("/live/{session_id}")
 def session(session_id: str):
     return get_session(session_id)
+
+
+@router.get("/live/{session_id}/frames")
+def live_frames(session_id: str, offset: int=Query(default=0,ge=0,le=100_000_000),limit: int=Query(default=50,ge=1,le=100)):
+    return session_frames(session_id,offset,limit)
+
+
+@router.post("/live/{session_id}/stop")
+async def stop(session_id: str, request: Request):
+    async for chunk in request.stream():
+        if chunk: raise HTTPException(400,"Stop request must not contain data")
+    return await run_in_threadpool(stop_live,session_id)
 
 
 @router.post("/live/{session_id}/cancel")

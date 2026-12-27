@@ -126,7 +126,7 @@ def actual_bounded_loopback(pilot):
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(1)
         port=listener.getsockname()[1]
-        result=pilot.json("/captures/live/start","POST",{"interface_id":loop["id"],"duration_seconds":8,"port":port,"authorization_confirmed":True},expected=(202,))
+        result=pilot.json("/captures/live/start","POST",{"interface_id":loop["id"],"port":port,"protocol":"tcp","max_size_mib":8,"authorization_confirmed":True},expected=(202,))
         sid=result["session_id"]
         try:
             until=time.monotonic()+6
@@ -137,6 +137,10 @@ def actual_bounded_loopback(pilot):
                         peer.sendall(b"NetFusion synthetic authorized loopback fixture")
                         require(accepted.recv(128)==b"NetFusion synthetic authorized loopback fixture","Local fixture exchange incomplete")
                 time.sleep(.4)
+            page=pilot.json("/captures/live/"+sid+"/frames?offset=0&limit=100")
+            require(page["total"]>0,"Live packet table did not receive actual localhost frames")
+            require(all(f["source_ip"]==f["destination_ip"]=="127.0.0.1" and port in (f["source_port"],f["destination_port"]) for f in page["frames"]),"Live packet table escaped authorized localhost fixture")
+            pilot.call("/captures/live/"+sid+"/stop","POST",b"")
             deadline=time.monotonic()+35
             while True:
                 row=pilot.json("/captures/live/"+sid)
@@ -144,14 +148,14 @@ def actual_bounded_loopback(pilot):
                     break
                 require(time.monotonic()<deadline,"Bounded live capture did not finish")
                 time.sleep(.25)
-            require(row["status"]=="completed" and 1<=row["packet_count"]<=1000,"Authorized bounded capture did not produce valid packets")
+            require(row["status"]=="completed" and row["packet_count"]>=1,"Authorized continuous capture did not produce valid packets")
         finally:
             # Only the session created on this disposable project by this test.
             if 'row' not in locals() or row["status"] not in ("completed","failed","cancelled"):
                 pilot.call("/captures/live/"+sid+"/cancel","POST",b"")
     proof={"session_id":sid,"sha":row["capture_id"],"port":port,"packet_count":row["packet_count"]}
     verify_live(pilot,proof)
-    print("PASS actual licensed bounded localhost capture; source/destination/port only, immutable signed bytes")
+    print("PASS actual licensed continuous localhost capture; live rows, operator Stop, immutable signed bytes")
     return proof
 
 

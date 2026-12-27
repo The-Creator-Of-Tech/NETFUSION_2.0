@@ -18,12 +18,12 @@ async function proxy(req: Request, { params }: {params: Promise<{id: string; pat
     const read = req.method === "GET" && (
       ["captures", "interfaces", "live"].includes(route) ||
       new RegExp("^captures/" + hash + "(?:/(?:frames|traffic|download|history))?$").test(route) ||
-      new RegExp("^live/" + session + "$").test(route)
+      new RegExp("^live/" + session + "(?:/frames)?$").test(route)
     );
     const upload = req.method === "POST" && route === "import";
     const start = req.method === "POST" && route === "live/start";
-    const cancel = req.method === "POST" && new RegExp("^live/" + session + "/cancel$").test(route);
-    if (!read && !upload && !start && !cancel) throw new GatewayError(404, "Capture operation unavailable");
+    const stopOrCancel = req.method === "POST" && new RegExp("^live/" + session + "/(?:cancel|stop)$").test(route);
+    if (!read && !upload && !start && !stopOrCancel) throw new GatewayError(404, "Capture operation unavailable");
 
     const url = new URL(req.url);
     // Pagination only. Scope, filters, interface identifiers and all mutation
@@ -52,9 +52,9 @@ async function proxy(req: Request, { params }: {params: Promise<{id: string; pat
       } catch {
         throw new GatewayError(400, "Invalid capture request");
       }
-    } else if (cancel && req.body) {
+    } else if (stopOrCancel && req.body) {
       const bytes = await boundedBody(req, 32);
-      if (bytes?.length) throw new GatewayError(400, "Cancel request must not contain data");
+      if (bytes?.length) throw new GatewayError(400, "Stop or cancel request must not contain data");
     }
     const upstream = await scopedFetch("/capture-workbench/" + route + url.search, scope, {
       method: req.method,

@@ -30,13 +30,21 @@ describe("immutable capture workbench gateway",()=>{
   expect((await GET(new Request(url("captures/"+sha+"/frames?limit=50&limit=100")),params("captures",sha,"frames"))).status).toBe(400);
   expect((await GET(new Request(url("captures/"+sha+"/traffic?projectId=other")),params("captures",sha,"traffic"))).status).toBe(400);
   expect((await GET(new Request(url("captures/"+sha+"/traffic")),params("captures",sha+"/traffic"))).status).toBe(404);
+  expect((await GET(new Request(url("live/"+sid+"/frames?offset=50&limit=50")),params("live",sid,"frames"))).status).toBe(200);
+  expect(mock.forward).toHaveBeenLastCalledWith("/capture-workbench/live/"+sid+"/frames?offset=50&limit=50",viewer,expect.objectContaining({method:"GET",body:undefined}));
+  expect((await GET(new Request(url("live/"+sid+"/frames?filter=raw")),params("live",sid,"frames"))).status).toBe(400);
   expect(mock.read).not.toHaveBeenCalled();
  });
- it("forwards bounded typed start and body-free cancel; denies unsupported writes",async()=>{
+ it("forwards typed start and body-free stop/cancel; denies unsupported writes",async()=>{
   expect((await POST(start(),params("live","start"))).status).toBe(200);
   expect(mock.read).toHaveBeenCalledWith(expect.any(Request),4096);
   expect(mock.forward).toHaveBeenLastCalledWith("/capture-workbench/live/start",scope,expect.objectContaining({method:"POST",body:"{}"}));
   expect((await POST(new Request(url("live/"+sid+"/cancel"),{method:"POST"}),params("live",sid,"cancel"))).status).toBe(200);
+  expect((await POST(new Request(url("live/"+sid+"/stop"),{method:"POST"}),params("live",sid,"stop"))).status).toBe(200);
+  expect(mock.forward).toHaveBeenLastCalledWith("/capture-workbench/live/"+sid+"/stop",scope,expect.objectContaining({method:"POST",body:undefined}));
+  expect((await POST(new Request(url("live/"+sid+"/stop"),{method:"POST",body:"discard"}),params("live",sid,"stop"))).status).toBe(400);
+  mock.authorize.mockRejectedValueOnce(new GatewayError(403,"viewer"));
+  expect((await POST(new Request(url("live/"+sid+"/stop"),{method:"POST"}),params("live",sid,"stop"))).status).toBe(403);
   expect((await POST(start(),params("captures",sha,"traffic"))).status).toBe(404);
   expect((await POST(new Request(url("live/start"),{method:"POST",body:"bad"}),params("live","start"))).status).toBe(415);
   expect((await POST(new Request(url("live/start?filter=raw"),{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}),params("live","start"))).status).toBe(400);

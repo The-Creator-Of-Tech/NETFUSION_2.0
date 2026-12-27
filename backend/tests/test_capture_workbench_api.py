@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import subprocess
+import sys
+from types import SimpleNamespace
 import ipaddress
 import json
 import os
@@ -10,7 +14,6 @@ import socket
 import struct
 import threading
 import time
-from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,12 +25,14 @@ from services import bounded_live_capture as live
 from services import capture_workbench as store
 from services.offline_evidence import EvidenceError
 from tests import golden_pcap as golden
+from tests.capture_stream_probe import loopback_fixture
 
 OWNER = "11111111-1111-4111-8111-111111111111"
 PROJECT = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
 TOKEN = "synthetic-capture-workbench-token-0123456789"
 PREFIX = "/capture-workbench"
+REAL_POPEN=subprocess.Popen
 
 
 def app():
@@ -45,7 +50,7 @@ def setup(monkeypatch, tmp_path):
                  "NETFUSION_EVIDENCE_KEY": "synthetic-evidence-key-0123456789012345",
                  "NETFUSION_ENABLE_BOUNDED_CAPTURE": "0"}.items():
         monkeypatch.setenv(k, v)
-    for k in ("NETFUSION_CAPTURE_INTERFACES", "NETFUSION_CAPTURE_CIDRS"):
+    for k in ("NETFUSION_CAPTURE_INTERFACES", "NETFUSION_CAPTURE_CIDRS","NETFUSION_CAPTURE_SENSOR_INTERFACES"):
         monkeypatch.delenv(k, raising=False)
     h = {"Authorization": "Bearer " + TOKEN, "X-NetFusion-User": OWNER,
          "X-NetFusion-Project": PROJECT, "X-NetFusion-Role": "OWNER"}
@@ -200,13 +205,9 @@ def fake_device():
     return live.Device("a"*24, "lo", (ipaddress.IPv4Network("127.0.0.1/32"),), True)
 
 
-def loopback_fixture(port=12345):
-    ip="127.0.0.1"
-    with patch.dict(golden.MAC,{ip:b"\x02\x00\x00\x00\x00\x01"}):
-        packets=[golden.tcp(ip,ip,51000,port,1000,0,0x02,1),
-                 golden.tcp(ip,ip,port,51000,3000,1001,0x12,2),
-                 golden.tcp(ip,ip,51000,port,1001,3001,0x10,3)]
-    return golden.pcap_bytes(packets,golden.CURRENT_TIME)
+def launch_fixture(args,**options):
+    return REAL_POPEN([sys.executable,"-m","tests.capture_stream_probe"],
+                      cwd=Path(__file__).resolve().parents[1],**options)
 
 
 def start_body(**kwargs):
@@ -232,32 +233,50 @@ def test_live_default_disabled_and_request_guards(setup,monkeypatch):
     assert c.post(PREFIX+"/live/start",headers=h|{"X-NetFusion-Role":"VIEWER"},json=start_body()).status_code==403
     assert c.post(PREFIX+"/live/start",headers=h,json=start_body(authorization_confirmed=False)).status_code==403
     assert c.post(PREFIX+"/live/start",headers=h,json=start_body(interface_id="b"*24)).status_code==403
-    for bad in ({"duration_seconds":31},{"port":0},{"port":"12345"},{"filter":"unsafe"},{"path":"/tmp/unsafe.pcap"},{"authorization_confirmed":"true"}):
+    for bad in ({"duration_seconds":86401},{"port":0},{"port":"12345"},{"filter":"unsafe"},{"path":"/tmp/unsafe.pcap"},{"authorization_confirmed":"true"}):
         assert c.post(PREFIX+"/live/start",headers=h,json=start_body(**bad)).status_code==422
-    assert live.capture_filter(fake_device(),12345)=="ip and (src net 127.0.0.1/32) and (dst net 127.0.0.1/32) and (tcp or udp) and port 12345"
+    assert live.capture_filter(fake_device(),12345)=="(ip or ip6) and ((src net 127.0.0.1/32) and (dst net 127.0.0.1/32)) and (tcp or udp) and port 12345"
     monkeypatch.setenv("NETFUSION_CAPTURE_CIDRS","0.0.0.0/0")
     with pytest.raises(Exception): live._scope_networks()
 
 
 
 @pytest.mark.skipif(os.name=="nt",reason="Linux native-interface discovery fixture")
-def test_only_operator_allowlisted_private_interfaces(setup,monkeypatch):
+def test_host_and_explicit_sensor_interface_discovery(setup,monkeypatch):
     c,h,_=setup
     monkeypatch.setenv("NETFUSION_ENABLE_BOUNDED_CAPTURE","1")
     monkeypatch.setattr(live,"_dumpcap",lambda:Path("/trusted/dumpcap"))
-    monkeypatch.setattr(live,"_probe",lambda _,arg:"Dumpcap (Wireshark) 4.6.11" if arg=="--version" else "1. eth0\n2. lo (loopback)\n3. any\n")
-    available=c.get(PREFIX+"/interfaces",headers=h).json()
-    assert [d["name"] for d in available["interfaces"]]==["lo"]
-    monkeypatch.setenv("NETFUSION_CAPTURE_INTERFACES","eth0")
-    assert c.get(PREFIX+"/interfaces",headers=h).json()["enabled"] is False
+    monkeypatch.setattr(live,"_probe",lambda _,arg:"Dumpcap (Wireshark) 4.6.11" if arg=="--version" else "1. eth0 (Ethernet)\n2. lo (loopback)\n3. any\n4. mirror0\n")
+    monkeypatch.setattr(live.psutil,"net_if_addrs",lambda:{"eth0":[SimpleNamespace(family=socket.AF_INET,address="10.0.1.12")]})
+    monkeypatch.setattr(live.psutil,"net_if_stats",lambda:{"eth0":SimpleNamespace(isup=True)})
+    available=c.get(PREFIX+"/interfaces",headers=h).json()["interfaces"]
+    assert [d["name"] for d in available]==["lo","eth0"]
+    assert available[1]["scope"]==["10.0.1.12/32"] and available[1]["mode"]=="host"
+    monkeypatch.setenv("NETFUSION_CAPTURE_SENSOR_INTERFACES","mirror0")
+    assert not c.get(PREFIX+"/interfaces",headers=h).json()["enabled"]
     monkeypatch.setenv("NETFUSION_CAPTURE_CIDRS","10.0.1.0/24")
-    available=c.get(PREFIX+"/interfaces",headers=h).json()
-    assert available["interfaces"][0]["scope"]==["10.0.1.0/24"]
-    monkeypatch.setenv("NETFUSION_CAPTURE_INTERFACES","any")
-    assert c.get(PREFIX+"/interfaces",headers=h).json()["enabled"] is False
-    monkeypatch.setenv("NETFUSION_CAPTURE_INTERFACES","eth0")
-    monkeypatch.setenv("NETFUSION_CAPTURE_CIDRS","192.0.2.0/24")
-    assert c.get(PREFIX+"/interfaces",headers=h).json()["enabled"] is False
+    result=c.get(PREFIX+"/interfaces",headers=h).json()["interfaces"]
+    assert result[-1]["name"]=="mirror0" and result[-1]["mode"]=="sensor"
+    monkeypatch.setenv("NETFUSION_CAPTURE_SENSOR_INTERFACES","any")
+    assert not c.get(PREFIX+"/interfaces",headers=h).json()["enabled"]
+
+
+def test_sensor_and_host_scope_on_real_ipv4_fixture(setup):
+    source=ipaddress.ip_network(golden.CLIENT+"/32")
+    sensor=live.Device("b"*24,"mirror0",(source,),False,"sensor")
+    host=live.Device("c"*24,"eth0",(source,),False)
+    assert " or " in live.capture_filter(sensor,None)
+    path=setup[2]/"synthetic.pcap"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(raw())
+    from services.offline_evidence import frames
+    packet=next(frames(path))
+    assert live.verify_packet(packet,sensor,None,"any")["source_ip"]==golden.CLIENT
+    assert live.verify_packet(packet,host,None,"tcp")["protocol"]=="TCP"
+    other=live.Device("d"*24,"mirror0",(ipaddress.ip_network("10.255.255.1/32"),),False,"sensor")
+    with pytest.raises(EvidenceError): live.verify_packet(packet,other,None,"any")
+    with pytest.raises(EvidenceError): live.verify_packet(packet,host,None,"udp")
+    with pytest.raises(EvidenceError): live.verify_packet(packet,host,65535,"any")
 
 
 def test_bounded_worker_uses_real_packet_bytes_and_persists(setup,monkeypatch):
@@ -270,8 +289,9 @@ def test_bounded_worker_uses_real_packet_bytes_and_persists(setup,monkeypatch):
         returncode=0
         def __init__(self,args,**options):
             commands.append(args)
-            Path(args[-1]).write_bytes(body)
+            self.stdout=io.BytesIO(body)
         def poll(self):return self.returncode
+        def wait(self,timeout):return self.returncode
     monkeypatch.setattr(live.subprocess,"Popen",Completed)
     response=c.post(PREFIX+"/live/start",headers=h,json=start_body())
     assert response.status_code==202,response.text
@@ -283,7 +303,9 @@ def test_bounded_worker_uses_real_packet_bytes_and_persists(setup,monkeypatch):
     args=commands[0]
     assert args[:5]==["/trusted/dumpcap","-p","-i","lo","-f"]
     assert args[5]==live.capture_filter(fake_device(),12345)
-    assert "duration:5" in args and "filesize:4096" in args and args[args.index("-c")+1]=="1000"
+    assert "-c" not in args and "-a" not in args and args[-2:]==["-w","-"]
+    assert row["segments"]==[{"capture_id":row["capture_id"],"packet_count":3,"byte_size":len(body)}]
+    assert c.get(PREFIX+"/live/"+sid+"/frames?offset=1&limit=1",headers=h).json()["frames"][0]["frame_number"]==2
     d=c.get(PREFIX+"/captures/"+row["capture_id"],headers=h).json()
     assert d["source"]=="authorized-live" and d["artifact"]["packet_count"]==3
     assert d["live_session"]["session_id"]==sid
@@ -300,26 +322,85 @@ def test_live_discards_out_of_scope_and_cancelled_bytes(setup,monkeypatch):
     monkeypatch.setattr(live,"devices",lambda:(Path("/trusted/dumpcap"),[fake_device()]))
     class Outside:
         returncode=0
-        def __init__(self,args,**options):Path(args[-1]).write_bytes(raw())
+        def __init__(self,args,**options):self.stdout=io.BytesIO(raw())
         def poll(self):return 0
+        def wait(self,timeout):return 0
     monkeypatch.setattr(live.subprocess,"Popen",Outside)
     sid=c.post(PREFIX+"/live/start",headers=h,json=start_body()).json()["session_id"]
-    assert wait_for_terminal(c,h,sid)["status"]=="failed"
+    row=wait_for_terminal(c,h,sid)
+    assert row["status"]=="no_packets" and row["excluded_frames"]==13
     assert c.get(PREFIX+"/captures",headers=h).json()["total"]==0
-    class Running:
-        returncode=None
-        def __init__(self,args,**options):Path(args[-1]).write_bytes(loopback_fixture())
-        def poll(self):return self.returncode
-        def terminate(self):self.returncode=-15
-        def wait(self,timeout):return self.returncode
-    monkeypatch.setattr(live.subprocess,"Popen",Running)
-    sid=c.post(PREFIX+"/live/start",headers=h,json=start_body()).json()["session_id"]
+    monkeypatch.setattr(live.subprocess,"Popen",launch_fixture)
+    sid=c.post(PREFIX+"/live/start",headers=h,json=start_body(duration_seconds=None)).json()["session_id"]
+    deadline=time.monotonic()+5
+    while c.get(PREFIX+"/live/"+sid+"/frames",headers=h).json()["total"]<3:
+        assert time.monotonic()<deadline;time.sleep(.05)
+    assert c.get(PREFIX+"/live/"+sid+"/frames",headers=h|{"X-NetFusion-Project":OTHER}).status_code==403
     assert c.post(PREFIX+"/live/start",headers=h,json=start_body()).status_code==409
     assert c.post(PREFIX+"/live/"+sid+"/cancel",headers=h|{"X-NetFusion-Role":"VIEWER"}).status_code==403
+    assert c.post(PREFIX+"/live/"+sid+"/stop",headers=h|{"X-NetFusion-Role":"VIEWER"}).status_code==403
     assert c.post(PREFIX+"/live/"+sid+"/cancel",headers=h).status_code==200
     assert wait_for_terminal(c,h,sid)["status"]=="cancelled"
     assert c.get(PREFIX+"/captures",headers=h).json()["total"]==0
     assert not list(root.glob("capture_workbench/*/staging/*"))
+
+
+def test_legacy_signed_single_session_remains_readable(setup):
+    from api.evidence.compare_router import _seal
+    c,h,root=setup
+    capture=upload(c,h,loopback_fixture()).json()
+    sid="a"*32
+    assert c.get(PREFIX+"/live",headers=h).status_code==200
+    path=next(root.glob("capture_workbench/*/sessions"))/(sid+".json")
+    legacy={"session_id":sid,"project_id":PROJECT,"actor":OWNER,"created_at":"2026-01-01T00:00:00+00:00",
+            "updated_at":"2026-01-01T00:00:30+00:00","interface":{"id":"a"*24,"name":"lo","scope":["127.0.0.1/32"],"loopback":True},
+            "duration_seconds":30,"port":12345,"status":"completed","capture_id":capture["capture_id"],"packet_count":3,"reason":None}
+    path.write_text(json.dumps(_seal("live-session:"+sid,legacy)),encoding="utf-8")
+    original=path.read_bytes()
+    assert c.get(PREFIX+"/live/"+sid,headers=h).json()==legacy
+    assert c.get(PREFIX+"/live/"+sid+"/frames",headers=h).json()["total"]==3
+    assert path.read_bytes()==original
+
+
+def test_continuous_stop_rotates_and_pages_real_stream(setup,monkeypatch):
+    c,h,root=setup
+    monkeypatch.setattr(live,"devices",lambda:(Path("/trusted/dumpcap"),[fake_device()]))
+    monkeypatch.setattr(live,"MAX_FRAMES",2) # Force segment boundaries in a tiny fixture.
+    monkeypatch.setattr(live.subprocess,"Popen",launch_fixture)
+    sid=c.post(PREFIX+"/live/start",headers=h,json={"interface_id":"a"*24,"authorization_confirmed":True,"max_size_mib":2}).json()["session_id"]
+    until=time.monotonic()+5
+    while True:
+        page=c.get(PREFIX+"/live/"+sid+"/frames?limit=2&offset=1",headers=h).json()
+        if page["total"]==3:break
+        assert time.monotonic()<until;time.sleep(.05)
+    assert [x["frame_number"] for x in page["frames"]]==[2,3]
+    assert c.get(PREFIX+"/live/"+sid,headers=h).json()["status"]=="running"
+    assert c.post(PREFIX+"/live/"+sid+"/stop",headers=h).status_code==200
+    row=wait_for_terminal(c,h,sid)
+    assert row["status"]=="completed" and row["packet_count"]==3
+    assert [x["packet_count"] for x in row["segments"]]==[2,1]
+    assert len(row["capture_ids"])==2
+    for seg in row["segments"]:
+        body=c.get(PREFIX+"/captures/"+seg["capture_id"]+"/download",headers=h).content
+        assert hashlib.sha256(body).hexdigest()==seg["capture_id"]
+    assert [x["frame_number"] for x in c.get(PREFIX+"/live/"+sid+"/frames",headers=h).json()["frames"]]==[1,2,3]
+    with TestClient(app()) as reopened:
+        assert reopened.get(PREFIX+"/live/"+sid,headers=h).json()==row
+    assert not list(root.glob("capture_workbench/*/staging/*"))
+
+
+def test_segment_budget_stops_without_losing_published_chunks(setup,monkeypatch):
+    c,h,_=setup
+    monkeypatch.setattr(live,"devices",lambda:(Path("/trusted/dumpcap"),[fake_device()]))
+    monkeypatch.setattr(live,"MAX_FRAMES",2)
+    monkeypatch.setattr(live,"MAX_SEGMENTS",1)
+    monkeypatch.setattr(live.subprocess,"Popen",launch_fixture)
+    sid=c.post(PREFIX+"/live/start",headers=h,json={"interface_id":"a"*24,"authorization_confirmed":True,"max_size_mib":2}).json()["session_id"]
+    row=wait_for_terminal(c,h,sid)
+    assert row["status"]=="completed" and row["packet_count"]==2 and row["excluded_frames"]==1
+    assert row["reason"]=="Evidence segment limit reached"
+    assert len(row["capture_ids"])==1
+    assert c.get(PREFIX+"/live/"+sid+"/frames",headers=h).json()["total"]==2
 
 
 @pytest.mark.skipif(os.getenv("NF_TEST_LIVE_LOOPBACK")!="1",reason="Requires explicit authorized host with installed licensed capture driver")
@@ -333,7 +414,7 @@ def test_actual_local_loopback_capture(setup,monkeypatch):
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1",0));listener.listen(1);listener.settimeout(1)
         port=listener.getsockname()[1]
-        started=c.post(PREFIX+"/live/start",headers=h,json=start_body(interface_id=loop["id"],port=port,duration_seconds=8))
+        started=c.post(PREFIX+"/live/start",headers=h,json=start_body(interface_id=loop["id"],port=port,duration_seconds=None))
         assert started.status_code==202,started.text
         sid=started.json()["session_id"]
         # Repeated synthetic exchanges make no assumption about capture engine startup latency.
@@ -345,6 +426,9 @@ def test_actual_local_loopback_capture(setup,monkeypatch):
                     peer.sendall(b"NetFusion authorized synthetic local fixture")
                     assert accepted.recv(128)==b"NetFusion authorized synthetic local fixture"
             time.sleep(0.4)
+        page=c.get(PREFIX+"/live/"+sid+"/frames",headers=h).json()
+        assert page["total"]>0
+        assert c.post(PREFIX+"/live/"+sid+"/stop",headers=h).status_code==200
         row=wait_for_terminal(c,h,sid,timeout=20)
         assert row["status"]=="completed",row
         assert 1<=row["packet_count"]<=live.MAX_PACKETS
