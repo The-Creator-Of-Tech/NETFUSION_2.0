@@ -163,14 +163,14 @@ def run():
             expect(page.get_by_role("heading",name="Sensor alert observations (1)")).to_be_visible(timeout=30000)
             page.get_by_label("Expected site ID",exact=True).fill(tag)
             page.get_by_label("Expected sensor ID",exact=True).fill("sensor-a")
-            page.get_by_label("Expected source",exact=True).select_option("suricata_eve")
+            page.get_by_role("combobox",name="Expected source",exact=True).select_option("suricata_eve")
             with page.expect_response(lambda r:r.url.endswith("/soc/sources") and r.request.method=="PATCH",timeout=20000) as expected_saved:
                 page.get_by_role("button",name="Save expectation",exact=True).click()
             assert expected_saved.value.ok,expected_saved.value.text()
             page.get_by_role("button",name="Update queue",exact=True).click()
-            page.get_by_label("Queue status",exact=True).select_option("investigating")
+            page.get_by_role("combobox",name="Queue status",exact=True).select_option("investigating")
             page.get_by_label("Decision note",exact=True).fill("Synthetic SOC investigation")
-            page.get_by_label("Linked case",exact=True).select_option(label=title+" (open)")
+            page.get_by_role("combobox",name="Linked case",exact=True).select_option(label=title+" (open)")
             with page.expect_response(lambda r:r.url.endswith("/soc/triage") and r.request.method=="PATCH",timeout=20000) as review:
                 page.get_by_role("button",name="Save queue decision",exact=True).click()
             assert review.value.ok and review.value.json()["record"]["linkedCaseId"],review.value.text()
@@ -210,7 +210,7 @@ def run():
             expect(page.get_by_role("heading",name="Ingestion queue")).to_be_visible(timeout=20000)
             page.get_by_label("Site ID",exact=True).fill(tag+"-queue")
             page.get_by_label("Sensor ID",exact=True).fill("endpoint-qa")
-            page.get_by_label("Source format",exact=True).select_option("windows_xml")
+            page.get_by_role("combobox",name="Source format",exact=True).select_option("windows_xml")
             page.get_by_label("Authorized batch file",exact=True).set_input_files(str(endpoint))
             page.get_by_label("I am authorized to retain this file.").check()
             with page.expect_response(lambda r:r.url.endswith("/ingestion/submit") and r.request.method=="POST",timeout=20000) as staged:
