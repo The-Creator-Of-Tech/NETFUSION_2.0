@@ -100,3 +100,44 @@ def test_threat_reasoning_abstains_without_verified_provenance():
     assert result.attack_chain.stages==[]
     assert service.memory.get_memory("empty-test") is None
     assert RiskEngine().calculate_risk([]).weighted_total_score is None
+
+
+def test_offline_profile_allowlist_matches_real_registered_routes(client, headers, monkeypatch):
+    import main
+    from core import access
+    # OpenAPI is generated in process; its HTTP endpoint remains disabled.
+    # Included-router leaves are not necessarily exposed in app.routes.
+    registered = {(method.upper(), path) for path, item in main.app.openapi()["paths"].items()
+                  for method in item if method.upper() in {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}}
+    assert access.OFFLINE_ROUTES <= registered
+    monkeypatch.setattr(access, "LAUNCH_PROFILE", "offline")
+    monkeypatch.setattr(main, "LAUNCH_PROFILE", "offline")
+    monkeypatch.setenv("NETFUSION_ENABLE_BOUNDED_CAPTURE", "1")
+    monkeypatch.setenv("NETFUSION_ENABLE_LIVE_CAPTURE", "1")
+    monkeypatch.setenv("NETFUSION_ALLOW_EXTERNAL_LOOKUPS", "1")
+    monkeypatch.setenv("NETFUSION_ALLOW_EXTERNAL_AI", "1")
+    def forbidden(*args, **kwargs):
+        raise AssertionError("active action must not be dispatched")
+    monkeypatch.setattr(main.packet_service, "list_interfaces", forbidden)
+    assert client.get("/capture/interfaces", headers=headers).status_code == 403
+    assert client.get("/capture-workbench/interfaces", headers=headers).status_code == 403
+    assert client.post("/capture-workbench/live/start", headers=headers, json={}).status_code == 403
+    assert client.post("/scan", headers=headers, json={}).status_code == 403
+    assert client.post("/ai/detective", headers=headers, json={}).status_code == 403
+    assert client.get("/ip/info", headers=headers).status_code == 403
+    # Previously retained/imported source access remains usable.
+    assert client.get("/telemetry/imports", headers=headers).status_code == 200
+    assert client.get("/endpoint/imports", headers=headers).status_code == 200
+    assert client.get("/telemetry/imports").status_code == 401
+
+    # The actual category list/detail endpoints read only the retained catalog.
+    # Empty fixture storage has no imported dataset (not an authorization error).
+    for category in ("cve", "mitre", "actors", "campaigns", "ioc"):
+        path = "/catalog/" + category
+        result = client.get(path, headers=headers)
+        assert result.status_code == 200, path
+        assert result.json()["status"] == "no_dataset", path
+        assert client.get(path + "/fixture-not-present", headers=headers).status_code == 404
+        assert client.get(path).status_code == 401
+        assert client.post(path, headers=headers, json={}).status_code == 403
+    assert client.get("/catalog/unreviewed", headers=headers).status_code == 403

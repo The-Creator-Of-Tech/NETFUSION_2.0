@@ -16,8 +16,112 @@ import threading
 import tempfile
 import uuid
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse
+from starlette.routing import compile_path
+
+# Set by trusted private launcher before any dotenv configuration is read.
+# Never derive this from an HTTP request or browser state.
+LAUNCH_PROFILE = os.environ.get("NETFUSION_LAUNCH_PROFILE", "live")
+if LAUNCH_PROFILE not in {"live", "offline"}:
+    raise RuntimeError("Invalid launch profile")
+
+# The offline profile is a closed allowlist of current registered routes.
+# A new route must be explicitly reviewed before it can run offline.
+OFFLINE_ROUTES = frozenset(
+    [("GET", path) for path in (
+        "/health/readiness",
+        "/capture-workbench/captures",
+        "/capture-workbench/captures/{capture_id}",
+        "/capture-workbench/captures/{capture_id}/frames",
+        "/capture-workbench/captures/{capture_id}/identity/{frame_number}/{side}",
+        "/capture-workbench/captures/{capture_id}/history",
+        "/capture-workbench/captures/{capture_id}/traffic",
+        "/capture-workbench/captures/{capture_id}/download",
+        "/capture-workbench/live",
+        "/capture-workbench/live/{session_id}",
+        "/capture-workbench/live/{session_id}/frames",
+        "/evidence/comparisons",
+        "/evidence/compare/{comparison_id}",
+        "/evidence/compare/{comparison_id}/dispositions",
+        "/endpoint/imports",
+        "/endpoint/imports/{archive_id}",
+        "/endpoint/imports/{archive_id}/detections",
+        "/endpoint/imports/{archive_id}/detections/{lead_id}",
+        "/endpoint/inbox",
+        "/ingestion/jobs",
+        "/telemetry/imports",
+        "/telemetry/imports/{archive_id}",
+        "/telemetry/imports/{archive_id}/line/{line_number}",
+        "/telemetry/pivot", "/telemetry/correlate", "/telemetry/report",
+        "/telemetry/inbox",
+        "/catalog/datasets", "/catalog/datasets/{dataset_id}/source",
+        "/catalog/search", "/catalog/graph",
+        # Read-only, retained local catalog categories. No lookup or fetch routes.
+        "/catalog/cve", "/catalog/cve/{record_id}",
+        "/catalog/mitre", "/catalog/mitre/{record_id}",
+        "/catalog/actors", "/catalog/actors/{record_id}",
+        "/catalog/campaigns", "/catalog/campaigns/{record_id}",
+        "/catalog/ioc", "/catalog/ioc/{record_id}",
+        "/api/v2/workflow/case-flow/",
+        "/review-workflow/dashboard", "/review-workflow/evidence",
+        "/review-workflow/playbooks", "/review-workflow/rules",
+        "/review-workflow/automations", "/review-workflow/executions",
+        "/review-workflow/executions/{ident}",
+    )] + [("POST", path) for path in (
+        "/capture-workbench/import", "/evidence/compare", "/endpoint/import",
+        "/ingestion/submit", "/ingestion/jobs/{job_id}/process",
+        "/telemetry/import", "/catalog/import/{source}",
+        "/review-workflow/playbooks", "/review-workflow/playbooks/{ident}/approve",
+        "/review-workflow/rules", "/review-workflow/rules/evaluate",
+        "/review-workflow/automations", "/review-workflow/automations/{ident}/run",
+        "/review-workflow/executions/{ident}/tasks/{number}",
+        "/review-workflow/executions/{ident}/cancel",
+    )] + [("PUT", path) for path in (
+        "/evidence/compare/{comparison_id}/dispositions/{finding_id}",
+        "/telemetry/alerts/{alert_id}/review",
+        "/review-workflow/playbooks/{ident}",
+    )]
+)
+
+# Newer FastAPI versions represent included routers as nested dispatchers,
+# rather than exposing every leaf in app.routes. The early middleware gate
+# matches only explicitly approved full templates; a global API dependency
+# independently verifies the concrete route selected by FastAPI.
+_OFFLINE_PATHS = tuple(
+    (method, template, compile_path(template)[0])
+    for method, template in OFFLINE_ROUTES
+)
+# The one nested router prefix in the reviewed list is explicit. No generic
+# suffix matching or wildcard expansion is permitted.
+_OFFLINE_LEAF_ALIASES = {
+    "/api/v2/workflow/case-flow/": "/case-flow/",
+}
+
+
+def offline_path_admitted(method: str, path: str) -> bool:
+    return any(method == allowed and pattern.fullmatch(path)
+               for allowed, _, pattern in _OFFLINE_PATHS)
+
+
+async def enforce_offline_leaf(request: Request):
+    """Fail closed if the selected API leaf is not an explicitly reviewed route."""
+    if LAUNCH_PROFILE != "offline" or request.url.path == "/health/liveness":
+        return
+    leaf = getattr(request.scope.get("route"), "path", None)
+    if not any(request.method == method and pattern.fullmatch(request.url.path)
+               and leaf in (template, _OFFLINE_LEAF_ALIASES.get(template, template))
+               for method, template, pattern in _OFFLINE_PATHS):
+        raise HTTPException(403, "Unavailable in offline investigation profile")
+    for key in ("projectId", "project_id"):
+        if key in request.path_params:
+            validate_project(request.path_params[key])
+
+
+def require_live_profile():
+    if LAUNCH_PROFILE != "live":
+        raise HTTPException(403, "Unavailable in offline investigation profile")
+
 
 MAX_UPLOAD = 32 * 1024 * 1024
 MAX_COMPARE_UPLOAD = 24 * 1024 * 1024
@@ -114,14 +218,26 @@ def install_boundary(app):
                     validate_project(value)
                 if key in {"userId","user_id","ownerId","createdBy","updatedBy"} and value.lower() != user:
                     raise HTTPException(403, "Actor not in authorized scope")
+            matched_path = None
+            matched_route = False
             for route in app.routes:
                 match, child = route.matches(request.scope)
                 if match == Match.FULL:
+                    matched_route = True
+                    matched_path = getattr(route, "path", None)
                     params = child.get("path_params", {})
                     for key in ("projectId","project_id"):
                         if key in params:
                             validate_project(params[key])
                     break
+            if LAUNCH_PROFILE == "offline":
+                admitted = matched_route and (
+                    (request.method, matched_path) in OFFLINE_ROUTES
+                    if matched_path is not None else
+                    offline_path_admitted(request.method, request.url.path)
+                )
+                if not admitted:
+                    raise HTTPException(403, "Unavailable in offline investigation profile")
             path = request.url.path
             if path.startswith("/debug/"):
                 raise HTTPException(404, "Endpoint not available")
@@ -235,6 +351,7 @@ def install_boundary(app):
 
 def authorize_target(target: str) -> str:
     """Scan only one literal address in explicit owner-authorized CIDRs."""
+    require_live_profile()
     try:
         ip = ipaddress.ip_address(target.strip())
         cidrs = [ipaddress.ip_network(x.strip(), strict=True) for x in os.getenv("NETFUSION_ALLOWED_CIDRS", "").split(",") if x.strip()]

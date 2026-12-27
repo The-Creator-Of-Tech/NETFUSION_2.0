@@ -413,11 +413,11 @@ internal static class PrerequisiteInventory
         return new(def,state,detail);
     }
 
-    internal static IReadOnlyList<PrerequisiteResult> Check(string? workspace)
+    internal static IReadOnlyList<PrerequisiteResult> Check(string? workspace, bool inspectNpcap = true)
     {
         // Read-only inventory; workspace configuration is checked separately
         // by the production lifecycle and never copied into an installer request.
-        return PrerequisiteCatalog.Definitions.Select(def =>
+        return PrerequisiteCatalog.Definitions.Where(def => inspectNpcap || def.Key != "npcap").Select(def =>
         {
             try { return Inspect(def, workspace); }
             catch { return new PrerequisiteResult(def,PrerequisiteState.Unknown,"Local inventory could not verify this component."); }

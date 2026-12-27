@@ -18,7 +18,7 @@ const knowledge:readonly [string,string,IconName][]=[
 const workflow:readonly [string,string,IconName][]=[
  ["Workflow Center","/workflow","grid"],["Playbooks","/workflow/playbooks","file"],["Rules","/workflow/rules","lock"],["Automation","/workflow/automation","pulse"],["Execution monitor","/workflow/executions","clock"],
 ];
-export default function ProjectSidebar({projectId}:{projectId:string}){
+export default function ProjectSidebar({projectId,offline=false}:{projectId:string;offline?:boolean}){
  const pathname=usePathname(),base=`/dashboard/projects/${projectId}`;
  const [mobileOpen,setMobileOpen]=useState(false);
  const menu=useRef<HTMLElement>(null),openButton=useRef<HTMLButtonElement>(null),closeButton=useRef<HTMLButtonElement>(null);
@@ -43,20 +43,20 @@ export default function ProjectSidebar({projectId}:{projectId:string}){
   // remain navigable even during client hydration or a cancelled route prefetch.
   // eslint-disable-next-line @next/next/no-html-link-for-pages
   return <a key={path} href={base+path} onClick={()=>close(false)} aria-current={active?"page":undefined} className="nf-nav-link">
-   <ConsoleIcon name={icon} width={18} height={18}/><span className="flex-1">{label}</span>
+   <ConsoleIcon name={icon} width={18} height={18}/><span className="flex-1">{offline&&path==="/capture"?"Retained capture history":label}</span>
   </a>;
  }
  return <>
   <div className="lg:hidden px-3 py-2 bg-surface border-b border-border flex items-center justify-between">
    <button ref={openButton} className="nf-button" aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="project-rail" onClick={()=>setMobileOpen(true)}>☰ &nbsp; Project navigation</button>
-   <Link href={base+"/telemetry"} className="text-sm text-accent font-bold">Telemetry</Link>
+   <Link href={base+(offline?"/soc":"/telemetry")} className="text-sm text-accent font-bold">{offline?"Observations":"Telemetry"}</Link>
   </div>
   {mobileOpen&&<button tabIndex={-1} className="fixed inset-0 z-40 bg-black/70 lg:hidden" aria-label="Close navigation backdrop" onClick={()=>close()}/>}
   <aside ref={menu} id="project-rail" role={mobileOpen?"dialog":undefined} aria-modal={mobileOpen?true:undefined} aria-label={mobileOpen?"Project navigation menu":undefined} className={`w-[232px] shrink-0 nf-rail flex-col h-full fixed inset-y-0 left-0 z-50 lg:relative lg:z-auto lg:flex ${mobileOpen?"flex":"hidden"}`}>
    <div className="lg:hidden px-3 py-3 flex justify-between border-b border-border"><span className="nf-heading">Project menu</span><button ref={closeButton} aria-label="Close navigation" onClick={()=>close()}>✕</button></div>
    <nav aria-label="Project navigation" className="flex-1 overflow-y-auto px-4 py-6">
     <p className="nf-eyebrow px-3 mb-4">Investigation</p>{primary.map(i=>item(i))}
-    <div className="mt-5 pt-4 border-t border-border">{item(["Authorized scans","/scans","search"])}</div>
+    <div className="mt-5 pt-4 border-t border-border">{item([offline?"Recorded scans":"Authorized scans","/scans","search"])}</div>
     <div className="mt-5 pt-4 border-t border-border"><p className="nf-eyebrow px-3 mb-2">Capture &amp; traffic</p>{capture.map(i=>item(i))}</div>
     <div className="mt-5 pt-4 border-t border-border"><p className="nf-eyebrow px-3 mb-2">Threat intelligence</p>{knowledge.map(i=>item(i))}</div>
     <div className="mt-5 pt-4 border-t border-border"><p className="nf-eyebrow px-3 mb-2">Reviewed workflows</p>{workflow.map(i=>item(i))}</div>

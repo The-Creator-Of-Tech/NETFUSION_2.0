@@ -11,6 +11,8 @@ internal sealed class MainForm : Form
     private readonly TextBox workspace = new() { ReadOnly = true, Dock = DockStyle.Fill };
     private readonly Label startupStatus = new() { AutoSize = false, Height = 54, Dock = DockStyle.Top,
         ForeColor = Color.FromArgb(191, 219, 254), TextAlign = ContentAlignment.MiddleLeft };
+    private readonly ComboBox startupProfile = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill,
+        AccessibleName = "Startup profile", AccessibleDescription = "Choose imported-evidence analysis or authorized live capture. Stop and restart to change." };
     private readonly Button start = new() { Text = "Start NetFusion", AutoSize = true };
     private readonly Button browse = new() { Text = "Choose workspace…", AutoSize = true };
     private readonly Button initialize = new() { Text = "Prepare current version", AutoSize = true };
@@ -30,6 +32,8 @@ internal sealed class MainForm : Form
     private bool allowClose;
     private bool managedMode;
     private bool setupChoicePending;
+    private StartupProfile SelectedProfile => startupProfile.SelectedIndex == 1
+        ? StartupProfile.LiveCapture : StartupProfile.OfflineInvestigation;
 
     internal MainForm(string? initialWorkspace, bool openPrerequisites = false)
     {
@@ -99,7 +103,7 @@ internal sealed class MainForm : Form
         Shown += (_, _) =>
         {
             if (openPrerequisites) ShowPrerequisites();
-            else if (managedMode) Start();
+            // Explicit startup selection before any managed services begin.
         };
         cancel.Click += (_, _) => startupCancellation?.Cancel();
         initialize.Visible = WorkspaceInitializer.Available;
@@ -119,7 +123,7 @@ internal sealed class MainForm : Form
         lifecycle.StatusChanged += ShowStatus;
         lifecycle.SessionLost += SessionLost;
         FormClosing += ClosingAsync;
-        ShowStatus(managedMode ? "Preparing your private local workstation…" : "Select a separate, configured NetFusion 2.0 workspace to start.");
+        ShowStatus(managedMode ? "Choose a startup profile, then Start NetFusion." : "Select a separate, configured NetFusion 2.0 workspace and startup profile.");
     }
 
     private static Label Label(string text, int height, float points, FontStyle style = FontStyle.Regular) => new() {
@@ -139,7 +143,7 @@ internal sealed class MainForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var card = new Panel {
-            Dock = DockStyle.Top, Height = 476, Padding = new Padding(28),
+            Dock = DockStyle.Fill, Padding = new Padding(28),
             BackColor = Color.FromArgb(30, 41, 59), AutoScroll = true
         };
         var title = Label("NETFUSION 2.0", 58, 28, FontStyle.Bold);
@@ -153,19 +157,40 @@ internal sealed class MainForm : Form
         browse.Margin = new Padding(0, 8, 0, 0);
         field.Controls.Add(workspace, 0, 0);
         field.Controls.Add(browse, 1, 0);
+        var profileField = new TableLayoutPanel { Dock = DockStyle.Top, Height = 64, ColumnCount = 2, RowCount = 1 };
+        profileField.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        profileField.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var profileLabel = Label("Startup profile", 30, 11, FontStyle.Bold);
+        profileLabel.AutoSize = true;
+        startupProfile.Items.AddRange(["Offline investigation (imported evidence only)", "Live capture (authorized; Npcap required)"]);
+        startupProfile.SelectedIndex = 0;
+        startupProfile.Margin = new Padding(12, 10, 0, 0);
+        profileField.Controls.Add(profileLabel, 0, 0);
+        profileField.Controls.Add(startupProfile, 1, 0);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 50, FlowDirection = FlowDirection.LeftToRight };
         start.Padding = new Padding(14, 6, 14, 6);
         cancel.Padding = new Padding(14, 6, 14, 6);
         buttons.Controls.Add(start);
         buttons.Controls.Add(initialize);
         buttons.Controls.Add(cancel);
-        var note = Label("First launch prepares verified private runtimes and local databases automatically. " +
-            "Wireshark/TShark and Npcap must be installed under their vendor terms; follow any Windows consent prompts. " +
-            "No global PATH settings or existing workspaces are changed. Later launches reuse your local data.", 82, 10);
+        var note = Label("", 115, 10);
+        void DescribeProfile()
+        {
+            note.Text = SelectedProfile == StartupProfile.OfflineInvestigation
+                ? "Offline investigation uses authorized imported evidence only. No live capture or active scans. " +
+                  "TShark decoding is required; Npcap is not checked or required. Initial setup may still need vendor downloads. " +
+                  "Stop services and restart to change profiles. No automatic evidence migration."
+                : "Live capture requires verified TShark and separately licensed Npcap. Use only authorized data and targets. " +
+                  "First launch may prepare private runtimes and local databases. Stop services and restart to change profiles. " +
+                  "No automatic evidence migration.";
+        }
+        DescribeProfile();
+        startupProfile.SelectedIndexChanged += (_, _) => DescribeProfile();
         // Dock Top order is reverse addition order.
         card.Controls.Add(note);
         card.Controls.Add(startupStatus);
         card.Controls.Add(buttons);
+        card.Controls.Add(profileField);
         card.Controls.Add(field);
         card.Controls.Add(description);
         card.Controls.Add(subtitle);
@@ -189,11 +214,13 @@ internal sealed class MainForm : Form
 
     private void SetControls(bool busy, bool online)
     {
-        start.Enabled = !busy && !online;
-        initialize.Enabled = !busy && !online && WorkspaceInitializer.Available;
-        browse.Enabled = !busy && !online;
-        workspaceItem.Enabled = !busy && !online;
-        prerequisitesItem.Enabled = !busy && !online;
+        bool canChoose = !busy && !online && !lifecycle.OwnsProcess && !lifecycle.IsRunning;
+        start.Enabled = canChoose;
+        startupProfile.Enabled = canChoose;
+        initialize.Enabled = canChoose && WorkspaceInitializer.Available;
+        browse.Enabled = canChoose;
+        workspaceItem.Enabled = canChoose;
+        prerequisitesItem.Enabled = canChoose;
         cancel.Enabled = busy;
         stopItem.Enabled = online || lifecycle.OwnsProcess;
         restartItem.Enabled = online;
@@ -204,8 +231,8 @@ internal sealed class MainForm : Form
 
     private void ShowPrerequisites()
     {
-        if (stopping || startupTask is { IsCompleted: false }) return;
-        using var dialog = new PrerequisitesForm(workspace.Text);
+        if (stopping || lifecycle.OwnsProcess || startupTask is { IsCompleted: false }) return;
+        using var dialog = new PrerequisitesForm(workspace.Text, SelectedProfile);
         dialog.ShowDialog(this);
     }
 
@@ -262,8 +289,9 @@ internal sealed class MainForm : Form
         return true;
     }
 
-    private async Task<bool> PrepareManagedAsync(CancellationToken ct)
+    private async Task<bool> PrepareManagedAsync(StartupProfile profile, CancellationToken ct)
     {
+        bool live = profile == StartupProfile.LiveCapture;
         // Before consent, downloads, configuration or local database startup.
         // Manually selected --root workflows do not enter this managed path.
         ManagedSetup.RequireOrdinaryManagedAccount();
@@ -274,7 +302,8 @@ internal sealed class MainForm : Form
                 "NetFusion needs private copies of Node.js (OpenJS), portable CPython (Astral), MySQL Community Server (Oracle), " +
                 "and PostgreSQL (EDB). It downloads these from their publishers to your Windows account, verifies checksums, " +
                 "and creates dedicated local databases. Allow these downloads and installation under the vendor terms? " +
-                "Wireshark and Npcap remain vendor-interactive installs, if needed. No subscription or purchase is made.",
+                (live ? "Wireshark and Npcap remain vendor-interactive installs, if needed. No subscription or purchase is made."
+                      : "TShark remains a vendor-interactive setup if needed. Npcap is not required or checked in this profile. No subscription or purchase is made."),
                 "Prepare NetFusion 2.0", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
             if (response != DialogResult.OK) { ShowStatus("Setup cancelled. Click Start to try again."); return false; }
         }
@@ -284,7 +313,7 @@ internal sealed class MainForm : Form
         string selectedWorkspace = workspace.Text;
         workspace.Text = await Task.Run(() => ManagedSetup.PrepareWorkspace(selectedWorkspace, ct), ct);
         ManagedSetup.SaveSelection(workspace.Text);
-        var rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text), ct);
+        var rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text, inspectNpcap: live), ct);
         if (!MicrosoftRuntimeSetup.VcRuntimeReady())
         {
             if (MessageBox.Show(this, "Microsoft Visual C++ x64 Runtime is required by local database components. Download and open Microsoft's authenticated installer? Complete the normal vendor consent prompts.",
@@ -300,14 +329,15 @@ internal sealed class MainForm : Form
                 "Microsoft runtime required", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
             { ShowStatus("Required Microsoft runtime setup cancelled. Click Start to resume."); return false; }
             await MicrosoftRuntimeSetup.InstallAsync(false, new Progress<string>(ShowStatus), ct);
-            rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text), ct);
+            rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text, inspectNpcap: live), ct);
             if (rows.Single(r => r.Definition.Key == "webview").State != PrerequisiteState.Ready)
             { ShowStatus("WebView2 installation is not yet detected. Restart Windows if requested, then retry."); return false; }
         }
         if (rows.Single(r => r.Definition.Key == "tshark").State != PrerequisiteState.Ready)
         {
             if (MessageBox.Show(this, "Wireshark with TShark is required. NetFusion can download and open its verified official installer. " +
-                "Select TShark and follow the publisher's license and Windows prompts. Continue?",
+                (live ? "Select TShark and follow the publisher's license and Windows prompts. Continue?"
+                      : "Select TShark. If the vendor installer offers the optional Npcap driver, leave it unselected. Follow the publisher's terms. Continue?"),
                 "Install the required packet decoder", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
             {
                 ShowStatus("Packet decoder installer cancelled. Click Start to resume."); return false;
@@ -321,11 +351,11 @@ internal sealed class MainForm : Form
             if (p is null) throw new InvalidOperationException("Wireshark installer could not open.");
             ShowStatus("Complete the Wireshark installer window. NetFusion will recheck automatically.");
             await p.WaitForExitAsync(ct);
-            rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text), ct);
+            rows = await Task.Run(() => PrerequisiteInventory.Check(workspace.Text, inspectNpcap: live), ct);
             if (rows.Single(r => r.Definition.Key == "tshark").State != PrerequisiteState.Ready)
             { ShowStatus("Wireshark/TShark setup is incomplete. Click Start to retry."); return false; }
         }
-        if (rows.Single(r => r.Definition.Key == "npcap").State != PrerequisiteState.Ready)
+        if (live && rows.Single(r => r.Definition.Key == "npcap").State != PrerequisiteState.Ready)
         {
             if (MessageBox.Show(this,
                 "Npcap is required but separately licensed. Open its official download page, install the permitted driver yourself, " +
@@ -343,35 +373,37 @@ internal sealed class MainForm : Form
 
     private void Start()
     {
-        if (stopping || startupTask is { IsCompleted: false }) return;
+        if (stopping || lifecycle.OwnsProcess || lifecycle.IsRunning || startupTask is { IsCompleted: false }) return;
+        StartupProfile profile = SelectedProfile;
         if (managedMode && !ChooseManagedStartup()) return;
         if (!managedMode && string.IsNullOrWhiteSpace(workspace.Text)) { PickWorkspace(); if (string.IsNullOrWhiteSpace(workspace.Text)) return; }
         startupCancellation?.Dispose();
         startupCancellation = new CancellationTokenSource();
-        startupTask = StartAsync(workspace.Text, startupCancellation.Token);
+        startupTask = StartAsync(workspace.Text, profile, startupCancellation.Token);
     }
 
-    private async Task StartAsync(string root, CancellationToken ct)
+    private async Task StartAsync(string root, StartupProfile profile, CancellationToken ct)
     {
+        bool live = profile == StartupProfile.LiveCapture;
         SetControls(true, false);
-        ShowStatus("Checking workspace and prerequisites…");
+        ShowStatus(live ? "Checking live-capture prerequisites…" : "Checking offline-investigation prerequisites…");
         bool servicesReady = false;
         Environment.SetEnvironmentVariable("NF_PREBUILT_FRONTEND_READY",null);
         try
         {
             if (managedMode)
             {
-                if (!await PrepareManagedAsync(ct)) { SetControls(false, false); return; }
+                if (!await PrepareManagedAsync(profile, ct)) { SetControls(false, false); return; }
                 root = workspace.Text;
             }
             else Environment.SetEnvironmentVariable("NF_MANAGED_WORKSPACE", null);
-            var rows = await Task.Run(() => PrerequisiteInventory.Check(root), ct);
+            var rows = await Task.Run(() => PrerequisiteInventory.Check(root, inspectNpcap: live), ct);
             ct.ThrowIfCancellationRequested();
             if (rows.Single(r => r.Definition.Key == "tshark").State != PrerequisiteState.Ready)
                 throw new InvalidOperationException("Required TShark could not be verified. Open the prerequisite checklist, install Wireshark with TShark selected, or configure an absolute local TSHARK_PATH in .env.native. Recheck and retry.");
-            if (rows.Single(r => r.Definition.Key == "npcap").State != PrerequisiteState.Ready)
+            if (live && rows.Single(r => r.Definition.Key == "npcap").State != PrerequisiteState.Ready)
                 throw new InvalidOperationException("Required Npcap driver installation could not be verified. Open the prerequisite checklist, select Npcap and its official vendor page, install or repair under the applicable license, then recheck. Do not use WinPcap as a substitute.");
-            await lifecycle.StartAsync(root, ct);
+            await lifecycle.StartAsync(root, ct, profile);
             servicesReady = true;
             ct.ThrowIfCancellationRequested();
             ShowStatus("Local services ready. Opening the dedicated application view…");
@@ -390,7 +422,8 @@ internal sealed class MainForm : Form
             };
             core.NavigationCompleted += (_, e) => {
                 ShowStatus(e.IsSuccess
-                    ? "Connected to the local NetFusion 2.0 workspace."
+                    ? live ? "Connected to the local NetFusion 2.0 workspace."
+                           : "Offline investigation · Imported evidence only · Live capture and active scans disabled."
                     : "Local navigation failed. Reload or stop services and retry.");
             };
             core.ProcessFailed += (_, _) => ShowStatus("The desktop view stopped unexpectedly. Return to launcher and retry.");

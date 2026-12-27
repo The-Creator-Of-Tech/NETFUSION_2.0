@@ -15,6 +15,47 @@ using Microsoft.Win32.SafeHandles;
 
 namespace NetFusion.Desktop;
 
+public enum StartupProfile { LiveCapture, OfflineInvestigation }
+
+// A new proof instance belongs to each child process. A delayed marker from a
+// previous startup can never authorize a newer workspace. Only exact bounded
+// wrapper stdout markers reach this type.
+internal sealed class StartupProfileProof(StartupProfile profile)
+{
+    internal bool Offline => profile == StartupProfile.OfflineInvestigation;
+    internal volatile bool ProfileAcknowledged, TsharkVerified, TsharkFailed, NpcapFailed, ProfileMismatch;
+    private bool nativeStarting;
+    internal bool CanOpen => !ProfileMismatch && !TsharkFailed && !NpcapFailed &&
+        (!Offline || (ProfileAcknowledged && TsharkVerified));
+    internal void Observe(string marker)
+    {
+        switch (marker)
+        {
+            case "NF_DESKTOP:PROFILE_OFFLINE":
+                if (!Offline || nativeStarting) ProfileMismatch = true;
+                else ProfileAcknowledged = true;
+                break;
+            case "NF_DESKTOP:TSHARK_OK":
+                if (Offline && nativeStarting) ProfileMismatch = true;
+                else TsharkVerified = true;
+                break;
+            case "NF_DESKTOP:TSHARK_REQUIRED": TsharkFailed = true; break;
+            case "NF_DESKTOP:NPCAP_OK":
+                if (Offline) ProfileMismatch = true;
+                break;
+            case "NF_DESKTOP:NPCAP_REQUIRED":
+                if (Offline) ProfileMismatch = true;
+                else NpcapFailed = true;
+                break;
+            case "NF_DESKTOP:RUN_NATIVE":
+            case "NF_DESKTOP:MANAGED_DB":
+                if (Offline && !CanOpen) ProfileMismatch = true;
+                nativeStarting = true;
+                break;
+        }
+    }
+}
+
 public sealed class Lifecycle : IAsyncDisposable
 {
     public static readonly Uri Origin = new("http://localhost:3000");
@@ -26,7 +67,8 @@ public sealed class Lifecycle : IAsyncDisposable
     private Process? process;
     private JobHandle? job;
     private Task? outputDrain, errorDrain;
-    private volatile bool ownsProcess, isRunning, tsharkFailed, npcapFailed;
+    private volatile bool ownsProcess, isRunning;
+    private volatile StartupProfileProof? startupProof;
     private string? projectRoot;
     private volatile string startupPhase = "checking prerequisites";
 
@@ -41,8 +83,9 @@ public sealed class Lifecycle : IAsyncDisposable
         try { StatusChanged?.Invoke(value); } catch { /* UI observer is not the lifecycle owner. */ }
     }
 
-    public async Task StartAsync(string root, CancellationToken token)
+    public async Task StartAsync(string root, CancellationToken token, StartupProfile profile = StartupProfile.LiveCapture)
     {
+        if (!Enum.IsDefined(profile)) throw new InvalidOperationException("Unknown startup profile.");
         await gate.WaitAsync(token).ConfigureAwait(false);
         if (ownsProcess || isRunning)
         {
@@ -59,8 +102,8 @@ public sealed class Lifecycle : IAsyncDisposable
                 if (stopRequested) linked.Cancel();
             }
             linked.Token.ThrowIfCancellationRequested();
-            tsharkFailed = false;
-            npcapFailed = false;
+            var proof = new StartupProfileProof(profile);
+            startupProof = proof;
             startupPhase = "checking prerequisites";
             root = ValidateRoot(root);
             Status("Checking trusted workspace and local prerequisites…");
@@ -92,8 +135,8 @@ public sealed class Lifecycle : IAsyncDisposable
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(Path.Combine(root, "scripts", "start_desktop_native.py"));
             process = Process.Start(psi) ?? throw new InvalidOperationException("Python could not start.");
-            outputDrain = DrainAsync(process.StandardOutput, acceptMarkers: true);
-            errorDrain = DrainAsync(process.StandardError, acceptMarkers: false);
+            outputDrain = DrainAsync(process.StandardOutput, acceptMarkers: true, proof: proof);
+            errorDrain = DrainAsync(process.StandardError, acceptMarkers: false, proof: proof);
             // The isolated wrapper waits on stdin until this succeeds, so no
             // native service is ever launched outside the desktop-owned Job.
             if (!Native.AssignProcessToJobObject(job, process.Handle))
@@ -103,18 +146,21 @@ public sealed class Lifecycle : IAsyncDisposable
             }
             ownsProcess = true;
             projectRoot = root;
-            await process.StandardInput.WriteLineAsync("START").ConfigureAwait(false);
+            await process.StandardInput.WriteLineAsync(proof.Offline ? "START_OFFLINE" : "START").ConfigureAwait(false);
             await process.StandardInput.FlushAsync().ConfigureAwait(false);
             Status("Private startup handshake sent; waiting for decoder and native services…");
-            await WaitForOwnFrontendAsync(linked.Token).ConfigureAwait(false);
+            await WaitForOwnFrontendAsync(linked.Token, proof).ConfigureAwait(false);
             lock (stateLock)
             {
                 linked.Token.ThrowIfCancellationRequested();
+                if (!proof.CanOpen) throw new InvalidOperationException(ProfileRefusedMessage);
                 isRunning = true;
                 monitorCancellation = new CancellationTokenSource();
                 _ = MonitorAsync(monitorCancellation.Token);
             }
-            Status("Local NetFusion workspace is ready.");
+            Status(proof.Offline
+                ? "Offline investigation workspace is ready. Live capture and active scans are disabled."
+                : "Local NetFusion workspace is ready.");
         }
         catch
         {
@@ -251,6 +297,7 @@ public sealed class Lifecycle : IAsyncDisposable
         process = null;
         ownsProcess = false;
         projectRoot = null;
+        startupProof = null;
         outputDrain = null;
         errorDrain = null;
         if (owned) Status("Desktop session stopped. Local data preserved.");
@@ -262,7 +309,7 @@ public sealed class Lifecycle : IAsyncDisposable
         Status("NetFusion setup: " + value + "…");
     }
 
-    private async Task DrainAsync(StreamReader reader, bool acceptMarkers)
+    private async Task DrainAsync(StreamReader reader, bool acceptMarkers, StartupProfileProof proof)
     {
         // Existing dependency tools can emit credentials in errors. Never
         // propagate or retain their text; only fixed wrapper markers are
@@ -284,6 +331,7 @@ public sealed class Lifecycle : IAsyncDisposable
                         if (!overflow)
                         {
                             string marker = line.ToString().TrimEnd('\r');
+                            proof.Observe(marker);
                             if ((startupPhase == "verifying locally prepared dependencies" || startupPhase == "recording verified prepared dependencies") &&
                                 marker.StartsWith("NF_DESKTOP:HASH_PROGRESS:", StringComparison.Ordinal))
                             {
@@ -298,15 +346,19 @@ public sealed class Lifecycle : IAsyncDisposable
                             {
                                 case "NF_DESKTOP:HANDSHAKE_OK":
                                     Status("Private startup handshake acknowledged; checking installed TShark…"); break;
+                                case "NF_DESKTOP:PROFILE_OFFLINE":
+                                    Status(proof.ProfileMismatch ? "Startup profile mismatch; refusing workspace." :
+                                        "Offline investigation profile acknowledged. Npcap is not required."); break;
                                 case "NF_DESKTOP:TSHARK_OK":
-                                    Status("TShark version probe passed; checking required Npcap driver and interfaces…"); break;
+                                    Status(proof.Offline ? "TShark decoder version probe passed." :
+                                        "TShark version probe passed; checking required Npcap driver and interfaces…"); break;
                                 case "NF_DESKTOP:NPCAP_OK":
-                                    Status("Npcap service, API and TShark interface enumeration verified. No capture started."); break;
+                                    Status(proof.Offline ? "Unexpected driver marker in offline startup; refusing workspace." :
+                                        "Npcap service, API and TShark interface enumeration verified. No capture started."); break;
                                 case "NF_DESKTOP:NPCAP_REQUIRED":
-                                    npcapFailed = true;
-                                    Status("Npcap required: driver, service, account policy or interface verification failed."); break;
+                                    Status(proof.Offline ? "Unexpected driver requirement in offline startup; refusing workspace." :
+                                        "Npcap required: driver, service, account policy or interface verification failed."); break;
                                 case "NF_DESKTOP:TSHARK_REQUIRED":
-                                    tsharkFailed = true;
                                     Status("TShark required: installed decoder missing or version probe failed."); break;
                                 case "NF_DESKTOP:MANAGED_DB":
                                     Phase("preparing dedicated local databases"); break;
@@ -514,7 +566,11 @@ public sealed class Lifecycle : IAsyncDisposable
         throw new InvalidOperationException("Python 3.12 was not found. Install Python 3.12 from python.org and restart the application.");
     }
 
-    private async Task WaitForOwnFrontendAsync(CancellationToken token)
+    private const string ProfileRefusedMessage = "The selected workspace did not prove the requested startup profile. " +
+        "Use Prepare current version to open a separate supported workspace, or return to the launcher to make an explicit choice. " +
+        "There was no fallback to live capture; existing data is preserved.";
+
+    private async Task WaitForOwnFrontendAsync(CancellationToken token, StartupProfileProof proof)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         // The initial managed dependency builds may take longer on modest
@@ -528,9 +584,11 @@ public sealed class Lifecycle : IAsyncDisposable
         {
             int lastMask = -1;
             bool loginFailureReported = false;
+            Stopwatch? profileMarkerDeadline = null;
             while (true)
             {
                 timeout.Token.ThrowIfCancellationRequested();
+                if (proof.ProfileMismatch) throw new InvalidOperationException(ProfileRefusedMessage);
                 if (process is null || process.HasExited)
                 {
                     // A short bounded drain ensures the fixed failure marker is
@@ -540,10 +598,13 @@ public sealed class Lifecycle : IAsyncDisposable
                         try { await outputDrain.WaitAsync(TimeSpan.FromSeconds(1), timeout.Token).ConfigureAwait(false); }
                         catch (TimeoutException) { }
                     }
-                    if (npcapFailed)
+                    if (proof.ProfileMismatch) throw new InvalidOperationException(ProfileRefusedMessage);
+                    if (proof.NpcapFailed)
                         throw new InvalidOperationException("Npcap 1.90+ is required on Windows. Install or review the official licensed driver at npcap.com; its running service, API and a native TShark interface must be available to the current account. NetFusion does not elevate, change driver policy or start capture.");
-                    if (tsharkFailed)
+                    if (proof.TsharkFailed)
                         throw new InvalidOperationException("TShark is required for offline evidence decoding. Install a supported patched stable decoder (4.6.11+ in the 4.6 series, or 5.0.1+ in the 5.0 series) from wireshark.org and configure TSHARK_PATH in .env.native.");
+                    if (proof.Offline && !proof.CanOpen)
+                        throw new InvalidOperationException(ProfileRefusedMessage);
                     throw new InvalidOperationException("Native startup stopped while " + startupPhase +
                         ". If setup was interrupted or the laptop slept, click Start NetFusion to retry. Keep the device awake and online for first-time packages. Existing local data is preserved. Review any available workspace runtime logs.");
                 }
@@ -565,14 +626,23 @@ public sealed class Lifecycle : IAsyncDisposable
                         ((mask & 4) != 0 ? "collector" : "") +
                         (mask == 0 ? "none yet" : ""));
                 }
-                if (mask == 7)
+                if (mask == 7 && !proof.CanOpen)
+                {
+                    // The profile and decoder markers must arrive before any
+                    // services are exposed. Allow only a short drain grace
+                    // period, never attach to an unacknowledged legacy stack.
+                    profileMarkerDeadline ??= Stopwatch.StartNew();
+                    if (profileMarkerDeadline.Elapsed >= TimeSpan.FromSeconds(3))
+                        throw new InvalidOperationException(ProfileRefusedMessage);
+                }
+                else if (mask == 7)
                 {
                     try
                     {
                         using var request = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:3000/login");
                         request.Headers.Host = "localhost:3000";
                         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                        if (response.StatusCode == HttpStatusCode.OK && VerifyOwnedListeners())
+                        if (response.StatusCode == HttpStatusCode.OK && proof.CanOpen && VerifyOwnedListeners())
                             return;
                         if (!loginFailureReported)
                         {
@@ -619,7 +689,7 @@ public sealed class Lifecycle : IAsyncDisposable
         catch { return false; }
     }
 
-    public bool HasTrustedFrontend() => IsRunning && VerifyOwnedListeners();
+    public bool HasTrustedFrontend() => IsRunning && startupProof is { CanOpen: true } && VerifyOwnedListeners();
 
     private async Task MonitorAsync(CancellationToken token)
     {

@@ -211,7 +211,9 @@ def validate_windows_npcap(candidate, banner, env):
     if not has_native_npcap_interface(interfaces):
         raise RuntimeError("TShark did not enumerate a native Npcap interface.")
 
-def validate_tshark(native_file):
+def validate_tshark(native_file, *, profile="live"):
+    if profile not in {"live", "offline"}:
+        raise SystemExit("Unknown desktop launch profile.")
     # No user plugins, extcap programs, profiles or name-resolution settings
     # participate in these read-only prerequisite probes. Vendor defaults and
     # the trusted installed program are the only basis for the check.
@@ -228,7 +230,7 @@ def validate_tshark(native_file):
             print("NF_DESKTOP:TSHARK_REQUIRED", flush=True)
             raise SystemExit("TShark 4.6.11+ (4.6 series) or 5.0.1+ (5.0 series) is required for offline evidence decoding. Obtain a current supported installer at https://www.wireshark.org/download.html and configure TSHARK_PATH in .env.native.")
         print("NF_DESKTOP:TSHARK_OK", flush=True)
-        if os.name == "nt":
+        if os.name == "nt" and profile == "live":
             try:
                 validate_windows_npcap(candidate, banner, env)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
@@ -246,6 +248,16 @@ def initialize_private_config():
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=30)
 
+def desktop_profile(handshake, *, terminated):
+    # The private launcher control pipe chooses the mode once. No fallback.
+    value = bytes(handshake)
+    if value.strip() == b"START":
+        return "live"
+    if terminated and value in (b"START_OFFLINE", b"START_OFFLINE\r"):
+        return "offline"
+    raise SystemExit("Start from the NetFusion 2.0 desktop application.")
+
+
 def main():
     if sys.version_info[:2] != (3, 12):
         raise SystemExit("Desktop startup requires Python 3.12.")
@@ -262,13 +274,14 @@ def main():
         if not char or char == b"\n":
             break
         handshake.extend(char)
-    if handshake.strip() != b"START":
-        raise SystemExit("Start from the NetFusion 2.0 desktop application.")
+    profile = desktop_profile(handshake, terminated=char == b"\n")
     print("NF_DESKTOP:HANDSHAKE_OK", flush=True)
+    if profile == "offline":
+        print("NF_DESKTOP:PROFILE_OFFLINE", flush=True)
     threading.Thread(target=control, daemon=True).start()
     if not (ROOT / ".env.native").is_file():
         raise SystemExit("Configure dedicated local MySQL and PostgreSQL databases first.")
-    validate_tshark(ROOT / ".env.native")
+    validate_tshark(ROOT / ".env.native", profile=profile)
     # Preserve existing configuration. The upstream setup helper displays the
     # generated password; suppress it in desktop startup output. The operator
     # reads their private credentials locally in .env when required.
@@ -280,9 +293,9 @@ def main():
         print("NF_DESKTOP:MANAGED_DB", flush=True)
         manager = runpy.run_path(str(ROOT / "scripts/managed_databases.py"))["managed_databases"]
         with manager(ROOT):
-            runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__")
+            runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__", init_globals={"_DESKTOP_LAUNCH_PROFILE":profile})
     else:
-        runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__")
+        runpy.run_path(str(ROOT / "scripts/start_native.py"), run_name="__main__", init_globals={"_DESKTOP_LAUNCH_PROFILE":profile})
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--npcap-api-check"]:

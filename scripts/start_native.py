@@ -4,6 +4,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONT, BACK = ROOT / "frontend", ROOT / "backend"
+launch_policy=runpy.run_path(str(ROOT / "scripts/launch_profile.py"))
+profile=launch_policy["validate_launch_profile"](globals().get("_DESKTOP_LAUNCH_PROFILE", "live"))
 RUNTIME = ROOT / "runtime"
 RUNTIME.mkdir(exist_ok=True)
 def phase(name):
@@ -63,11 +65,12 @@ common={**os.environ, "PYTHONDONTWRITEBYTECODE":"1", **{k:cfg[k] for k in ("NETF
 # authorization and bounded scope. Exact non-loopback interface/CIDR allowlists
 # can only come from the private operator-controlled native configuration.
 common["NETFUSION_ENABLE_BOUNDED_CAPTURE"] = native.get("NETFUSION_ENABLE_BOUNDED_CAPTURE", "1")
-if common["NETFUSION_ENABLE_BOUNDED_CAPTURE"] not in {"0", "1"}:
+if profile == "live" and common["NETFUSION_ENABLE_BOUNDED_CAPTURE"] not in {"0", "1"}:
     raise SystemExit("NETFUSION_ENABLE_BOUNDED_CAPTURE must be 0 or 1")
 common["NETFUSION_CAPTURE_INTERFACES"] = native.get("NETFUSION_CAPTURE_INTERFACES", "")
 common["NETFUSION_CAPTURE_CIDRS"] = native.get("NETFUSION_CAPTURE_CIDRS", "")
 common["NETFUSION_CAPTURE_SENSOR_INTERFACES"] = native.get("NETFUSION_CAPTURE_SENSOR_INTERFACES", "")
+common=launch_policy["apply_launch_profile"](common,profile)
 common["NETFUSION_TSHARK_PATH"]=native.get("TSHARK_PATH") or shutil.which("tshark") or ("C:/Program Files/Wireshark/tshark.exe" if os.name=="nt" else "tshark")
 common["NETFUSION_NMAP_PATH"]=native.get("NMAP_COMMAND") or shutil.which("nmap") or "nmap"
 # No user secrets are printed, and only child-process environments receive credentials.

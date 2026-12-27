@@ -21,7 +21,7 @@ import uuid
 from fastapi import HTTPException
 
 from api.evidence.compare_router import _atomic_json, _seal, _verify
-from core.access import current_scope
+from core.access import current_scope, require_live_profile
 from services.capture_workbench import (
     LOCK, archive_capture, capture_frames, frame_row, now, read_capture, read_json, stage_path, state_dirs, MAX_CAPTURE,
 )
@@ -160,6 +160,7 @@ def _probe(binary: Path, arg: str) -> str:
 
 
 def devices() -> tuple[Path, list[Device]]:
+    require_live_profile()
     if os.getenv("NETFUSION_ENABLE_BOUNDED_CAPTURE") != "1":
         raise HTTPException(403, "Live capture disabled by local operator configuration")
     if not DISCOVERY.acquire(blocking=False):
@@ -576,6 +577,7 @@ def _worker(session_id: str, binary: Path, device: Device, duration: int | None,
 
 def start_live(interface_id: str, duration: int | None, port: int | None, authorization_confirmed: bool,
                protocol: str="any", max_size_mib: int=DEFAULT_SIZE_MIB) -> dict:
+    require_live_profile()
     if not authorization_confirmed:
         raise HTTPException(403,"Confirm authorization for this specific capture")
     if (not IFACE_ID.fullmatch(interface_id) or duration is not None and (type(duration) is not int or not 1<=duration<=MAX_DURATION)

@@ -199,12 +199,15 @@ function Frames({data, onPage, live = false,base,dns=[],host}: {data: FrameSet |
   </section>;
 }
 
-export default function CaptureWorkbenchClient({projectId, role, configured, mode, initialCapture}: {
-  projectId: string; role: ProjectRole; configured: boolean; mode: Mode; initialCapture?: string;
+export default function CaptureWorkbenchClient({projectId, role, configured, mode, initialCapture, offline=false}: {
+  projectId: string; role: ProjectRole; configured: boolean; mode: Mode; initialCapture?: string; offline?: boolean;
 }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}/captures`;
   const dashboard = `/dashboard/projects/${encodeURIComponent(projectId)}`;
   const writable = role !== "VIEWER";
+  // The server provides the runtime profile. Offline never probes live routes.
+  const liveMode = mode === "live" && !offline;
+  const retainedMode = mode === "pcap" || (mode === "live" && offline);
   const [history, setHistory] = useState<Summary[] | null>(null), [total, setTotal] = useState(0), [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string | null>(initialCapture && HASH.test(initialCapture) ? initialCapture : null);
   const [record, setRecord] = useState<Detail | null>(null), [trafficData, setTrafficData] = useState<Traffic | null>(null);
@@ -227,6 +230,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
     setHistory(data.captures); setTotal(data.total);
   }, [base, page]);
   const refreshLive = useCallback(async (activeSessionId?: string, signal?: AbortSignal) => {
+    if (!liveMode) return;
     const sequence = ++liveRequest.current;
     if (activeSessionId) {
       const data = await request<unknown>(base + "/live/" + activeSessionId, {signal});
@@ -237,27 +241,28 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
       if (!Array.isArray(data.sessions) || !data.sessions.every(session)) throw new Error("Invalid live session history");
       if (!signal?.aborted && sequence === liveRequest.current) setSessions(data.sessions);
     }
-  }, [base]);
+  }, [base, liveMode]);
   const refreshInterfaces = useCallback(async () => {
+    if (!liveMode) return;
     const data = await request<Interfaces>(base + "/interfaces");
     if (typeof data.enabled !== "boolean" || !Array.isArray(data.interfaces) ||
         !data.interfaces.every(d => /^[a-f0-9]{24}$/.test(d.id) && Array.isArray(d.scope) && typeof d.name === "string"))
       throw new Error("Invalid capture interface response");
     setInterfaces(data); setDevice(current => data.interfaces.some(d => d.id === current) ? current : data.interfaces[0]?.id || "");
     setLiveAuthorized(false);
-  }, [base]);
+  }, [base, liveMode]);
   function fail(e: unknown) { setError(e instanceof Error ? e.message : "Capture operation unavailable"); }
   useEffect(() => {
     if (!configured) return;
     setError("");
-    if (mode === "live") {
+    if (liveMode) {
       void refreshInterfaces().catch(fail); void refreshLive().catch(fail);
     } else {
       void refreshHistory().catch(fail);
     }
-  }, [configured, mode, refreshHistory, refreshInterfaces, refreshLive]);
+  }, [configured, liveMode, refreshHistory, refreshInterfaces, refreshLive]);
   useEffect(() => {
-    if (!configured || !selected || mode === "live") return;
+    if (!configured || !selected || liveMode) return;
     const controller = new AbortController();
     setRecord(null); setTrafficData(null); setFrames(null);
     async function load() {
@@ -273,9 +278,9 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
     }
     void load().catch(e => {if (!controller.signal.aborted) fail(e);});
     return () => controller.abort();
-  }, [configured, selected, mode, base, detailRefresh]);
+  }, [configured, selected, mode, liveMode, base, detailRefresh]);
   useEffect(() => {
-    if (!configured || !selected || mode !== "pcap" || !record) return;
+    if (!configured || !selected || !retainedMode || !record) return;
     const controller = new AbortController();
     setFrames(null);
     void request<FrameSet>(base + "/captures/" + selected + "/frames?offset=" + offset + "&limit=" + FRAME_PAGE,
@@ -287,14 +292,14 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
       if (!controller.signal.aborted) setFrames(value);
     }).catch(e => {if (!controller.signal.aborted) fail(e);});
     return () => controller.abort();
-  }, [configured, selected, record, mode, base, offset]);
-  const activeSession = sessions?.find(s => ACTIVE.has(s.status));
+  }, [configured, selected, record, retainedMode, base, offset]);
+  const activeSession = liveMode ? sessions?.find(s => ACTIVE.has(s.status)) : undefined;
   const active = !!activeSession;
   const activeId = activeSession?.session_id;
   const selectedDevice = interfaces?.interfaces.find(item => item.id === device);
   useEffect(() => { setLiveOffset(0); setFollowLatest(true); setLiveFrames(null); setLiveFrameError(""); }, [activeId]);
   useEffect(() => {
-    if (!configured || mode !== "live") return;
+    if (!configured || !liveMode) return;
     const controller = new AbortController();
     const delay = activeId ? 2000 : 5000;
     let timer: number | undefined;
@@ -304,9 +309,9 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
     }
     timer = window.setTimeout(poll, delay);
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
-  }, [configured, mode, activeId, refreshLive]);
+  }, [configured, liveMode, activeId, refreshLive]);
   useEffect(() => {
-    if (!configured || mode !== "live" || !activeId) return;
+    if (!configured || !liveMode || !activeId) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function poll() {
@@ -331,7 +336,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
     }
     void poll();
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
-  }, [base, configured, mode, activeId, liveOffset, followLatest]);
+  }, [base, configured, liveMode, activeId, liveOffset, followLatest]);
 
   async function intake(event: FormEvent) {
     event.preventDefault();
@@ -349,7 +354,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
   }
   async function start(event: FormEvent) {
     event.preventDefault();
-    if (!interfaces?.enabled || !device || !liveAuthorized || !writable || busy || active || sessions === null) return;
+    if (!liveMode || !interfaces?.enabled || !device || !liveAuthorized || !writable || busy || active || sessions === null) return;
     const portNumber = port === "" ? null : Number(port);
     const durationNumber = duration === "" ? null : Number(duration);
     const sizeNumber = size === "" ? interfaces.default_size_mib || 128 : Number(size);
@@ -370,6 +375,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
     finally { setBusy(false); }
   }
   async function finish(id: string, action: "stop" | "cancel") {
+    if (!liveMode) return;
     setBusy(true); setError("");
     try { await request(base + "/live/" + id + "/" + action, {method: "POST"}); await refreshLive(); }
     catch (e) { fail(e); }
@@ -377,15 +383,16 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
   }
   function choose(id: string) { setError(""); setRecord(null); setTrafficData(null); setFrames(null); setOffset(0); setSelected(id); setDetailRefresh(n => n + 1); }
   const title = mode === "pcap" ? "Single PCAP Analysis" : mode === "traffic" ? "Traffic Intelligence" : "Live Capture";
-  if (!configured) return <div className="nf-page"><div className={panel}><h1 className="nf-title">{title}</h1><p>This collector is not configured for this project. No capture data was accessed.</p></div></div>;
+  if (!configured) return <div className="nf-page"><div className={panel}><h1 className="nf-title">{title}</h1>{offline&&<p role="status">Offline investigation mode.</p>}<p>This collector is not configured for this project. No capture data was accessed.</p></div></div>;
   return <div className="nf-page space-y-4 text-foreground">
-    <header><p className="nf-eyebrow">Evidence / {mode === "live" ? "Authorized passive collection" : "Immutable captures"}</p><h1 className="nf-title">{title}</h1>
-      <p className="text-muted mt-2">{mode === "live" ? "Collect real packets from your host or a configured authorized network sensor. Capture starts only on request." : "Inspect verified packet evidence and observed network activity, not inferred compromise."}</p>
+    <header><p className="nf-eyebrow">Evidence / {liveMode ? "Authorized passive collection" : "Immutable captures"}</p><h1 className="nf-title">{title}</h1>
+      <p className="text-muted mt-2">{liveMode ? "Collect real packets from your host or a configured authorized network sensor. Capture starts only on request." : mode === "live" ? "Review retained captures below. Live collection is unavailable in this launch profile." : "Inspect verified packet evidence and observed network activity, not inferred compromise."}</p>
       <div className="flex flex-wrap gap-2 mt-3"><span className="nf-status">{writable ? "Analyst access" : "Read-only access"}</span><Link className="nf-button" href={dashboard + "/pcap"}>Single capture</Link><Link className="nf-button" href={dashboard + "/capture"}>Live capture</Link><Link className="nf-button" href={dashboard + "/traffic"}>Traffic intelligence</Link><Link className="nf-button" href={dashboard + "/evidence"}>Compare captures</Link></div>
     </header>
+    {offline && <div role="status" className="nf-inline-strip"><strong>Offline investigation mode.</strong> Live capture, interface discovery, active scans and external lookups are unavailable. Authorized local evidence import and review remain available.</div>}
     <div className="nf-inline-strip">Only use authorized evidence. A packet capture alone cannot establish whether a system is vulnerable, malicious, or compromised.</div>
     {error && <div role="alert" className={panel + " text-danger"}>{error}</div>}
-    {mode === "live" ? <>
+    {liveMode ? <>
       {!activeSession && <section className={panel}><div className="flex justify-between items-center gap-3"><h2 className="nf-heading">Capture scope and prerequisites</h2><button className="nf-button" disabled={busy} onClick={() => {setError(""); void refreshInterfaces().catch(fail);}}>Refresh interfaces</button></div>
         {interfaces === null ? <p role="status" className={muted}>Checking local capture availability…</p> : !interfaces.enabled ? <p className="text-muted">{interfaces.reason || "Live capture unavailable. No packets are being collected."}</p> : <>
           <div className="grid sm:grid-cols-2 gap-3 mt-3">
@@ -445,7 +452,7 @@ export default function CaptureWorkbenchClient({projectId, role, configured, mod
             <strong className="block text-sm break-all">{row.artifact.filename}</strong><span className={muted}>{row.artifact.packet_count} frames · {row.source} · {new Date(row.created_at).toLocaleString()}</span></button>)}</div>}
         <div className="flex gap-2 mt-3"><button className="nf-button" disabled={page === 0} onClick={() => setPage(Math.max(0, page - PAGE))}>Previous</button><button className="nf-button" disabled={page + PAGE >= total} onClick={() => setPage(page + PAGE)}>Next</button></div>
       </section>
-      {mode === "pcap" && record && <><section className={panel}>
+      {retainedMode && record && <><section className={panel}>
         <h2 className="nf-heading break-all">{record.artifact.filename}</h2><p className="text-sm mt-1">{record.artifact.packet_count} recorded frames · {record.artifact.byte_size} bytes · {record.artifact.format} · {record.source}</p>
         <div className="mt-2 break-all font-mono text-xs">SHA-256: {record.capture_id}</div><p className={muted}>{record.engine_version} · {ns(record.artifact.time_range_ns.earliest)} to {ns(record.artifact.time_range_ns.latest)}</p>
         {record.engine_version !== CURRENT_ENGINE && <div role="status" className="nf-inline-strip mt-2">Historical signed analysis; earlier decoder accepted some inconsistent packet lengths. Download and re-import the original bytes to derive current observations without changing this record.</div>}

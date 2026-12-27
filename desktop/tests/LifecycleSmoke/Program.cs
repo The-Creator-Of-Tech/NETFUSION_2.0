@@ -18,6 +18,36 @@ internal static class Program
         if (!value) throw new InvalidOperationException(reason);
     }
 
+    private static void TestProfileMarkers()
+    {
+        var offline = new StartupProfileProof(StartupProfile.OfflineInvestigation);
+        Check(!offline.CanOpen, "Offline startup accepted missing profile/decoder proof.");
+        offline.Observe("NF_DESKTOP:PROFILE_OFFLINE");
+        Check(!offline.CanOpen, "Offline startup accepted a missing decoder proof.");
+        offline.Observe("NF_DESKTOP:TSHARK_OK");
+        offline.Observe("NF_DESKTOP:RUN_NATIVE");
+        Check(offline.CanOpen, "Offline profile and decoder proof refused.");
+        offline.Observe("NF_DESKTOP:NPCAP_OK");
+        Check(!offline.CanOpen && offline.ProfileMismatch, "Offline accepted an unexpected Npcap marker.");
+        var missing = new StartupProfileProof(StartupProfile.OfflineInvestigation);
+        missing.Observe("NF_DESKTOP:TSHARK_OK");
+        missing.Observe("NF_DESKTOP:RUN_NATIVE");
+        missing.Observe("NF_DESKTOP:PROFILE_OFFLINE");
+        Check(!missing.CanOpen, "Late profile marker authorized a started workspace.");
+        var failed = new StartupProfileProof(StartupProfile.OfflineInvestigation);
+        failed.Observe("NF_DESKTOP:PROFILE_OFFLINE");
+        failed.Observe("NF_DESKTOP:TSHARK_REQUIRED");
+        Check(!failed.CanOpen, "Decoder failure authorized an offline workspace.");
+        var live = new StartupProfileProof(StartupProfile.LiveCapture);
+        Check(live.CanOpen, "Legacy live fixture marker behavior changed.");
+        live.Observe("NF_DESKTOP:PROFILE_OFFLINE");
+        Check(!live.CanOpen, "Live startup accepted an offline profile marker.");
+        var refused = new StartupProfileProof(StartupProfile.LiveCapture);
+        refused.Observe("NF_DESKTOP:NPCAP_REQUIRED");
+        Check(!refused.CanOpen, "Live driver refusal authorized a workspace.");
+        Console.WriteLine("PASS: exact offline profile and decoder proof; late/mismatched markers rejected; existing live gate preserved.");
+    }
+
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
     private static async Task<bool> PortIsOpen(int port)
@@ -106,14 +136,14 @@ internal static class Program
         }
     }
 
-    private static async Task ExpectRejected(string root)
+    private static async Task ExpectRejected(string root, StartupProfile profile = StartupProfile.LiveCapture)
     {
         var before = Hash(Path.Combine(root, ".env"));
         var beforeNative = Hash(Path.Combine(root, ".env.native"));
         await using var life = new Lifecycle();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         bool rejected = false;
-        try { await life.StartAsync(root, cts.Token); }
+        try { await life.StartAsync(root, cts.Token, profile); }
         catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException || ex is IOException) {
             rejected = true;
         }
@@ -219,6 +249,7 @@ internal static class Program
         var parent = Path.Combine(Path.GetTempPath(), "nf-lifecycle-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(parent);
         try {
+            TestProfileMarkers();
             TestWorkspaceArchives(parent, repository, args.Length > 1 ? Path.GetFullPath(args[1]) : null);
             await RequirePortsClosed();
             string normal = MakeFixture(parent, "ordinary synthetic fixture", repository, syntheticWrapper: true);
@@ -281,6 +312,30 @@ internal static class Program
             Check(actualEnvHash == Hash(Path.Combine(actualRoot, ".env")) && actualNativeHash == Hash(Path.Combine(actualRoot, ".env.native")),
                 "Production prerequisite wrapper altered configuration.");
             await RequirePortsClosed();
+
+            // The existing synthetic START-only wrapper represents an old
+            // workspace. It cannot be opened under a requested offline profile.
+            await ExpectRejected(normal, StartupProfile.OfflineInvestigation);
+            Check(!File.Exists(Path.Combine(normal, "started.fixture")), "Old wrapper started a service for unsupported offline handshake.");
+            await RequirePortsClosed();
+
+            // Exact production wrapper, signed decoder, and fictional loopback
+            // services only: no Npcap requirement, interface probe or capture.
+            string offlineRoot = MakeFixture(parent, "production offline prerequisite fixture", repository);
+            string offlineEnvHash = Hash(Path.Combine(offlineRoot, ".env"));
+            string offlineNativeHash = Hash(Path.Combine(offlineRoot, ".env.native"));
+            await using (var offlineLife = new Lifecycle()) {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+                await offlineLife.StartAsync(offlineRoot, cts.Token, StartupProfile.OfflineInvestigation);
+                Check(offlineLife.IsRunning && offlineLife.HasTrustedFrontend() &&
+                      File.Exists(Path.Combine(offlineRoot, "started.fixture")), "Offline wrapper did not establish the trusted synthetic workspace.");
+                await offlineLife.StopAsync();
+                Check(!offlineLife.IsRunning && !offlineLife.OwnsProcess, "Offline stop leaked process ownership.");
+            }
+            Check(offlineEnvHash == Hash(Path.Combine(offlineRoot, ".env")) &&
+                  offlineNativeHash == Hash(Path.Combine(offlineRoot, ".env.native")), "Offline start modified existing configuration.");
+            await RequirePortsClosed();
+            Console.WriteLine("PASS: old START-only wrapper rejected; actual offline wrapper, decoder and owned fixture startup/stop verified without live capture.");
 
             // Reserve an actual owned listener. StartAsync must refuse and not
             // kill it. A TCP connection afterward independently proves that.
