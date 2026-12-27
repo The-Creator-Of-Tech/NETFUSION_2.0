@@ -129,3 +129,15 @@ def test_offline_profile_allowlist_matches_real_registered_routes(client, header
     assert client.get("/telemetry/imports", headers=headers).status_code == 200
     assert client.get("/endpoint/imports", headers=headers).status_code == 200
     assert client.get("/telemetry/imports").status_code == 401
+
+    # The actual category list/detail endpoints read only the retained catalog.
+    # Empty fixture storage has no imported dataset (not an authorization error).
+    for category in ("cve", "mitre", "actors", "campaigns", "ioc"):
+        path = "/catalog/" + category
+        result = client.get(path, headers=headers)
+        assert result.status_code == 200, path
+        assert result.json()["status"] == "no_dataset", path
+        assert client.get(path + "/fixture-not-present", headers=headers).status_code == 404
+        assert client.get(path).status_code == 401
+        assert client.post(path, headers=headers, json={}).status_code == 403
+    assert client.get("/catalog/unreviewed", headers=headers).status_code == 403

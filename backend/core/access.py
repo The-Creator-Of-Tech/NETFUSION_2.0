@@ -57,6 +57,12 @@ OFFLINE_ROUTES = frozenset(
         "/telemetry/inbox",
         "/catalog/datasets", "/catalog/datasets/{dataset_id}/source",
         "/catalog/search", "/catalog/graph",
+        # Read-only, retained local catalog categories. No lookup or fetch routes.
+        "/catalog/cve", "/catalog/cve/{record_id}",
+        "/catalog/mitre", "/catalog/mitre/{record_id}",
+        "/catalog/actors", "/catalog/actors/{record_id}",
+        "/catalog/campaigns", "/catalog/campaigns/{record_id}",
+        "/catalog/ioc", "/catalog/ioc/{record_id}",
         "/api/v2/workflow/case-flow/",
         "/review-workflow/dashboard", "/review-workflow/evidence",
         "/review-workflow/playbooks", "/review-workflow/rules",

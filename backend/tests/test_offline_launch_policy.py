@@ -113,6 +113,11 @@ class OfflinePolicyTests(unittest.TestCase):
         self.assertNotIn(("GET","/capture-workbench/interfaces"),access.OFFLINE_ROUTES)
         self.assertNotIn(("POST","/telemetry/imports/{archive_id}"),access.OFFLINE_ROUTES)
         self.assertIn(("GET","/telemetry/imports/{archive_id}"),access.OFFLINE_ROUTES)
+        for category in ("cve", "mitre", "actors", "campaigns", "ioc"):
+            self.assertTrue(access.offline_path_admitted("GET", "/catalog/" + category))
+            self.assertTrue(access.offline_path_admitted("GET", "/catalog/" + category + "/fixture"))
+            self.assertFalse(access.offline_path_admitted("POST", "/catalog/" + category))
+        self.assertFalse(access.offline_path_admitted("GET", "/catalog/unreviewed"))
 
 
 if __name__=="__main__":
