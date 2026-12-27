@@ -1,16 +1,18 @@
 # NetFusion 2.0
 
-> **Windows source-bootstrap pilot now available:** [`v2.0.1-windows-source-bootstrap-pilot`](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot) uses guided managed installation. It is an unsigned, controlled local investigation prerelease, not enterprise certification.
+> **Windows continuous-capture pilot now available:** [`v2.0.2-windows-continuous-capture-pilot`](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.2-windows-continuous-capture-pilot) uses guided managed installation. It is an unsigned, controlled local investigation prerelease, not enterprise certification.
 
 ## Download for Windows
 
-**[⬇ Download current Windows Desktop Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+**[⬇ Download current Windows Desktop Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.2-windows-continuous-capture-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
 
-[Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/SHA256SUMS.txt) · [Release notes](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot) · [Quick installation instructions](INSTALL-WINDOWS.md)
+[Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.2-windows-continuous-capture-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.2-windows-continuous-capture-pilot/SHA256SUMS.txt) · [Release notes](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.2-windows-continuous-capture-pilot) · [Quick installation instructions](INSTALL-WINDOWS.md)
 
-The exact source-bootstrap installer and portable package passed package and service acceptance in hosted Windows. The current release source is `d6a52e78a4be04a39147e19fa8440d30bacd31b0`. First setup needs an internet connection and time to prepare private dependencies locally; a normal unchanged restart validates and reuses them. Final full launch timing on the target physical laptop is not yet measured.
+The exact source-bootstrap installer and portable package passed package and service acceptance in hosted Windows. The current release source is `27fb447e82bc69b0249377ad8269c8694c9e9664`. First setup needs an internet connection and time to prepare private dependencies locally; a normal unchanged restart validates and reuses them. The exact capture engine was tested separately on a physical Windows host; final full installer timing on the target PC remains to be verified.
 
-### Previous verified Windows pilot
+### Previous verified Windows pilots
+
+[Previous v2.0.1 source-bootstrap pilot and checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot) (retained for the prior managed workspace).
 
 **[⬇ Download previous Windows Desktop Pilot Installer (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.0-windows-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
 
@@ -28,7 +30,7 @@ NetFusion 2.0 now includes a Windows x64 desktop client that embeds the existing
 
 The managed source-bootstrap desktop needs neither a regular browser tab nor Docker. After your approval, it obtains verified publisher runtime packages and locally prepares private Node.js 24, Python 3.12, MySQL 8.4 and PostgreSQL 17 runtimes and dedicated databases, without requiring global database services, manual .env.native configuration or global PATH changes. The installer does not contain a prebuilt third-party npm frontend; it prepares locked dependencies and the compact production build locally on the first launch. Keep Windows awake and connected and allow time for initial preparation. Ordinary unchanged restarts verify prepared contents and can restart offline without repeating package installation or production builds.
 
-WebView2, a compatible TShark decoder and a working, separately licensed **Npcap** driver are required. Complete official vendor installers, license terms and any elevation or restart prompts yourself. Nmap is optional. Capture never starts automatically: each bounded session requires explicit authorization, and nonloopback capture also requires an operator allowlist. Preserve older workspaces and evidence when selecting the current-version workspace; do not overwrite or silently migrate prior data. See [Guided managed installation](docs/MANAGED_WINDOWS_INSTALL.md). The advanced manual native and Docker workflows below remain available.
+WebView2, a compatible TShark decoder and a working, separately licensed **Npcap** driver are required. Complete official vendor installers, license terms and any elevation or restart prompts yourself. Nmap is optional. Capture never starts automatically: each session requires explicit authorization. Active host adapters support passive local-IP capture; dedicated network sensors require explicitly configured authorized interfaces and monitored CIDRs. Preserve older workspaces and evidence when selecting the current-version workspace; do not overwrite or silently migrate prior data. See [Guided managed installation](docs/MANAGED_WINDOWS_INSTALL.md). The advanced manual native and Docker workflows below remain available.
 
 ## Local first run — choose either method
 
@@ -70,11 +72,11 @@ Choose **Telemetry triage** to import authorized Zeek connection/DNS and Suricat
 
 The current pilot replaces the previously paused surfaces with authenticated, scoped workflows; it does not unlock unverified legacy APIs.
 
-- **Capture & traffic:** import and inspect one immutable PCAP/PCAPNG, download original verified bytes, inspect deterministic flows/DNS/transport observations, or start a time/port/scope-bounded authorized live capture. Native loopback collection requires a supported local driver; other interfaces require an explicit operator allowlist. See [Capture workbench](docs/CAPTURE_WORKBENCH.md).
+- **Capture & traffic:** import and inspect one immutable PCAP/PCAPNG, download original verified bytes, inspect deterministic flows/DNS/transport observations, or start/stop a continuous authorized host or configured network sensor IP capture with optional filters, live packet pages and signed evidence segments. Native collection requires a supported local driver; dedicated network sensor visibility depends on actual SPAN/TAP/router hardware and authorized scope. See [Capture workbench](docs/CAPTURE_WORKBENCH.md).
 - **Threat intelligence:** review and import preserved, versioned official NVD / MITRE ATT&CK / ThreatFox export bytes, then use CVE and IOC explorers, actors/campaigns, techniques, sourced relationship graph and typed search. An empty or stale archive never establishes absence of a threat. See [Reviewed catalog](docs/REVIEWED_CATALOG.md).
 - **Reviewed workflows:** save and approve an exact playbook revision, preview deterministic evidence-based rules, configure idempotent internal review tasks, and track human task completion and audit events. No automatic external action execution. See [Reviewed workflows](docs/REVIEW_WORKFLOW.md).
 
-These capabilities are in the current source-bootstrap pilot, not promised by the earlier installer. Exact hosted backend/frontend, authenticated browser workflows, normal and long-path Windows restart, and managed MySQL/PostgreSQL lifecycle passed. The hosted live Npcap check remains blocked by the missing separately licensed driver; a bounded earlier physical loopback capture was verified independently. Final acceptance on each target PC still requires its own supported driver and local verification. No production detection accuracy, enterprise readiness or universal Windows compatibility is claimed.
+These capabilities are in the current source-bootstrap pilot, not promised by the earlier installer. Exact hosted backend/frontend, authenticated browser workflows, normal and long-path Windows restart, and managed MySQL/PostgreSQL lifecycle passed. The hosted live Npcap check remains blocked by the missing separately licensed driver; a separate physical test of the exact continuous-capture source verified 171 synthetic localhost packets, active host adapter discovery, live packet paging, explicit Stop, original SHA and session persistence. Final acceptance on each target PC still requires its own supported driver and local verification. No production detection accuracy, enterprise readiness or universal Windows compatibility is claimed.
 
 Unsupported legacy AI, correlation, mutable packet inspection and inferred-intelligence workflows are intentionally unavailable rather than displaying invented findings. Existing unsigned v1 comparisons are preserved but must be re-imported from original captures for v2 verification. See [Evidence integrity](docs/EVIDENCE_INTEGRITY.md).
 

@@ -1,12 +1,12 @@
 # Install NetFusion 2.0 on Windows
 
-## Managed source-bootstrap pilot (v2.0.1)
+## Managed continuous-capture pilot (v2.0.2)
 
-**[Download current Windows x64 Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
+**[Download current Windows x64 Setup (.exe)](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.2-windows-continuous-capture-pilot/NetFusion-2.0-Desktop-Setup-x64.exe)**
 
-[Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.1-windows-source-bootstrap-pilot/SHA256SUMS.txt) · [Verified release notes](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot)
+[Portable ZIP](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.2-windows-continuous-capture-pilot/NetFusion-2.0-Desktop-Portable-x64.zip) · [SHA-256 checksums](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/download/v2.0.2-windows-continuous-capture-pilot/SHA256SUMS.txt) · [Verified release notes](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.2-windows-continuous-capture-pilot)
 
-Use this exact public prerelease, not the earlier installer or **Code → Download ZIP**, which is only source.
+Use this exact public prerelease, not the earlier installers or **Code → Download ZIP**, which is only source. [Previous v2.0.1 source-bootstrap release](https://github.com/The-Creator-Of-Tech/NETFUSION_2.0/releases/tag/v2.0.1-windows-source-bootstrap-pilot) remains available for the existing managed workspace. Upgrading keeps the original workspace and engine selectable; use a separate current-version workspace for the new capture functionality. No automatic history migration occurs.
 
 ### Guided installation for the new source-bootstrap pilot
 
