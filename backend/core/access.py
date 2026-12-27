@@ -149,7 +149,7 @@ def install_boundary(app):
                 # chunks, even when a client lies about Content-Length.
                 intake = None
                 if request.method == "POST":
-                    if path == "/telemetry/import":
+                    if path in {"/telemetry/import","/endpoint/import","/ingestion/submit"}:
                         intake = (MAX_TELEMETRY_MULTIPART, _telemetry_intake_slots, "multipart/form-data")
                     elif path == "/capture-workbench/import":
                         intake = (MAX_CAPTURE_WORKBENCH_MULTIPART, _capture_intake_slots, "multipart/form-data")

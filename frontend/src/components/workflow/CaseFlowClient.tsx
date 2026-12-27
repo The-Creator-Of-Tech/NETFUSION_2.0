@@ -7,7 +7,7 @@ import { usePagination } from "@/hooks/usePagination";
 import type { CasePriority, CaseStatus, CaseFlow, CreateCaseRequest, TaskStatus } from "@/types/api";
 
 export interface EvidenceCaseDraft{title:string;description:string;source:string}
-interface Props { projectId: string; editable?:boolean;draftContext?:EvidenceCaseDraft }
+interface Props { projectId: string; editable?:boolean;draftContext?:EvidenceCaseDraft;initialCaseId?:string }
 
 const STATUS_STYLE: Record<string, { bg: string; text: string }> = {
   open:        { bg: "bg-green-500/10",  text: "text-green-400" },
@@ -76,8 +76,8 @@ function CreateCaseModal({ create, onClose, onCreate,context }: { create:(b:Crea
   );
 }
 
-export default function CaseFlowClient({ projectId,editable=true,draftContext }: Props) {
-  const { cases, loading, error, refresh, close, reopen, update, select, selected,create,addTask,addNote,updateTask,mutationError,saving } = useCaseFlows(projectId);
+export default function CaseFlowClient({ projectId,editable=true,draftContext,initialCaseId }: Props) {
+  const { cases, loading, error, refresh, close, reopen, update, select, selected,create,addTask,addNote,updateTask,mutationError,saving } = useCaseFlows(projectId,initialCaseId);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [priorityFilter, setPriorityFilter] = useState("ALL");

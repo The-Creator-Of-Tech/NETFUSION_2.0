@@ -119,6 +119,10 @@ app.include_router(capture_workbench_router)
 
 from api.evidence.telemetry_router import router as telemetry_router
 app.include_router(telemetry_router)
+from api.evidence.endpoint_router import router as endpoint_router
+app.include_router(endpoint_router)
+from api.evidence.ingestion_router import router as ingestion_router
+app.include_router(ingestion_router)
 
 from api.review_workflow.router import router as review_workflow_router
 app.include_router(review_workflow_router)

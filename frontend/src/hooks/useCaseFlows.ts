@@ -3,12 +3,12 @@ import {request} from "../api/request";
 import {Endpoints} from "../api/endpoints";
 import type {CaseFlow,CreateCaseRequest,UpdateCaseRequest,AddCaseTaskRequest,AddCaseNoteRequest,UpdateCaseTaskRequest} from "../types/api";
 const e=Endpoints.workflow.cases;
-export function useCaseFlows(projectId:string){
+export function useCaseFlows(projectId:string,initialCaseId?:string){
  const [data,setData]=useState<{projectId:string;cases:CaseFlow[]}>({projectId,cases:[]}),[selectedId,setSelectedId]=useState<string|null>(null);
  const [loading,setLoading]=useState(true),[error,setError]=useState<string|null>(null),[mutationError,setMutationError]=useState<string|null>(null),[saving,setSaving]=useState(false);
  const epoch=useRef(0),active=useRef(projectId),busy=useRef(false);active.current=projectId;
  const refresh=useCallback(async()=>{const g=++epoch.current;setLoading(true);setError(null);try{const r=await request.get<{cases:CaseFlow[]}>(e.list(projectId));if(active.current===projectId&&epoch.current===g)setData({projectId,cases:r.cases.filter(c=>c.projectId===projectId)});}catch(e){if(active.current===projectId&&g===epoch.current)setError(e instanceof Error?e.message:"Case list unavailable");}finally{if(active.current===projectId&&g===epoch.current)setLoading(false);}},[projectId]);
- useEffect(()=>{setSelectedId(null);setMutationError(null);void refresh();return()=>{epoch.current++;};},[refresh]);
+ useEffect(()=>{setSelectedId(initialCaseId??null);setMutationError(null);void refresh();return()=>{epoch.current++;};},[refresh,initialCaseId]);
  const mutate=useCallback(async(call:()=>Promise<CaseFlow>)=>{
   if(busy.current)throw Error("Case update in progress");busy.current=true;setSaving(true);setMutationError(null);
   try{const row=await call();if(row.projectId!==projectId)throw Error("Mismatched case project");

@@ -565,3 +565,50 @@ def report(ids:list[str]=Query(...),format:Literal["json","markdown"]="json"):
     raw=canonical(report)
     return Response(canonical({"report":report,"sha256":digest(raw),"server_mac":sign(raw,"report")}),media_type="application/json",
                     headers={"Content-Disposition":f'attachment; filename="netfusion-triage-{case_id[:16]}.json"',"Cache-Control":"no-store"})
+
+@router.get("/inbox")
+@bounded_read
+def alert_inbox(site_id:str|None=Query(None,max_length=64),sensor_id:str|None=Query(None,max_length=64),
+                severity:int|None=Query(None,ge=0,le=255),search:str=Query("",max_length=128),
+                offset:int=Query(0,ge=0,le=5000),limit:int=Query(50,ge=1,le=100)):
+    """Verified retrospective archive observations, never a live alert stream."""
+    if any(v is not None and not IDENT.fullmatch(v) for v in (site_id,sensor_id)):raise HTTPException(422,"Invalid site or sensor")
+    needle=search.strip().casefold();total=0;heap=[];capacity=offset+limit;sources={}
+    with db() as conn:
+        conn.execute("BEGIN")
+        count,used=conn.execute("SELECT count(*),coalesce(sum(length(raw)+length(normalized)+length(summary)),0) FROM imports").fetchone()
+        oversized=conn.execute("SELECT 1 FROM imports WHERE length(raw)>? OR length(normalized)>? OR length(summary)>65536 LIMIT 1",(MAX_RAW,MAX_NORMALIZED)).fetchone()
+        if count>MAX_IMPORTS or used>MAX_ARCHIVE or oversized:raise HTTPException(409,"Telemetry archive exceeds verified storage bounds")
+        for row in conn.execute("SELECT id,summary,manifest_mac FROM imports ORDER BY id"):
+            manifest=summary_from(row)
+            try:
+                ident=manifest["id"];art=manifest["artifact"];site,sensor,source=art["site_id"],art["sensor_id"],art["source"]
+                if not IDENT.fullmatch(site) or not IDENT.fullmatch(sensor):raise ValueError
+                artifact,events,cov=_pivot_batch(conn,ident,manifest,site)
+                coverage=sources.setdefault((site,sensor,source),{"site_id":site,"sensor_id":sensor,"source":source,"imports":0,"events":0,"alerts":0,"malformed":0,"unsupported":0,"first_event":None,"last_event":None,"last_import":None,"parser_complete":True})
+                coverage["imports"]+=1;coverage["events"]+=len(events);coverage["malformed"]+=cov["malformed_records"];coverage["unsupported"]+=cov["unsupported_records"]
+                coverage["parser_complete"]=coverage["parser_complete"] and cov.get("complete") is True
+                if coverage["last_import"] is None or manifest["created_at"]>coverage["last_import"]:coverage["last_import"]=manifest["created_at"]
+                alerts=[];refs_count=0;seen=set()
+                for event in events:
+                    _validate_event(event,artifact)
+                    if event["id"] in seen:raise ValueError
+                    seen.add(event["id"]);ts=event["event_time"];dt=datetime.fromisoformat(ts.replace("Z","+00:00"))
+                    if ts!=dt.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z"):raise ValueError
+                    refs_count+=len(event["source_refs"])
+                    if refs_count>MAX_LINES:raise ValueError
+                    if coverage["first_event"] is None or ts<coverage["first_event"]:coverage["first_event"]=ts
+                    if coverage["last_event"] is None or ts>coverage["last_event"]:coverage["last_event"]=ts
+                    if event["kind"]=="alert":alerts.append(event)
+                coverage["alerts"]+=len(alerts)
+                if (site_id and site_id!=site) or (sensor_id and sensor_id!=sensor):continue
+                for index,event in enumerate(sorted(alerts,key=lambda e:(e["event_time"],e["id"]))):
+                    attrs=event["attributes"];reported=attrs["reported_severity"]
+                    if severity is not None and severity!=reported:continue
+                    if needle and not any(needle in str(v).casefold() for v in (attrs["signature"],attrs["signature_id"],event["src_ip"],event["dst_ip"])):continue
+                    order=(event["event_time"],ident,event["id"]);ref=min(event["source_refs"],key=lambda r:r["line_number"]);total+=1
+                    item={"archive_id":ident,"alert_id":event["id"],"event_time":event["event_time"],"site_id":site,"sensor_id":sensor,"source":source,"signature":attrs["signature"],"signature_id":attrs["signature_id"],"reported_severity":reported,"src_ip":event["src_ip"],"dst_ip":event["dst_ip"],"src_port":event["src_port"],"dst_port":event["dst_port"],"triage_offset":index//50*50,"source_ref":{"artifact_sha256":ref["artifact_sha256"],"line_sha256":ref["line_sha256"],"line_number":ref["line_number"]}}
+                    if len(heap)<capacity:heapq.heappush(heap,(order,item))
+                    elif order>heap[0][0]:heapq.heapreplace(heap,(order,item))
+            except (ValueError,KeyError,TypeError,RecursionError,AttributeError) as exc:raise HTTPException(409,"Telemetry inbox archive shape invalid") from exc
+    return {"mode":"retained_archive_observations","total":total,"offset":offset,"limit":limit,"observations":[v for _,v in sorted(heap,key=lambda x:x[0],reverse=True)][offset:offset+limit],"sources":sorted(sources.values(),key=lambda s:(s["site_id"],s["sensor_id"],s["source"])),"limitations":["Retained observations are not unique incidents or live monitoring. Absence of alerts is not proof of safety."]}
