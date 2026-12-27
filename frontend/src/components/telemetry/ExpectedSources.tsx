@@ -1,11 +1,11 @@
 "use client";
+import {socJson as json} from "@/lib/soc-json";
 import {useEffect,useState,type FormEvent} from "react";
 import {deliveryStatus} from "@/lib/source-freshness";
 type Row={id:string;siteId:string;sensorId:string;source:string;cadenceMinutes:number;enabled:boolean;revision:number;createdAt:string};
 type Coverage={site_id:string;sensor_id:string;source:string;last_event:string|null;last_import:string|null};
 type Endpoint={site_id:string;sensor_id:string;created_at:string;event_range?:{last_event:string|null}};
 const blank={siteId:"",sensorId:"",source:"suricata_eve",cadenceMinutes:15,enabled:true,expectedRevision:0};
-async function json<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{cache:"no-store",...init}),b=await r.json();if(!r.ok)throw Error(b.error??b.detail??"Request unavailable");return b;}
 export default function ExpectedSources({projectId,owner}:{projectId:string;owner:boolean}){
  const api="/api/projects/"+encodeURIComponent(projectId),[records,setRecords]=useState<Row[]|null>(null),[network,setNetwork]=useState<Coverage[]|null>(null),[endpoints,setEndpoints]=useState<Endpoint[]|null>(null),[draft,setDraft]=useState(blank),[error,setError]=useState(""),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now()),[generation,setGeneration]=useState(0);
  useEffect(()=>{const c=new AbortController();void json<{records:Row[]}>(api+"/soc/sources",{signal:c.signal}).then(v=>{if(!c.signal.aborted)setRecords(v.records);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});void json<{sources:Coverage[]}>(api+"/telemetry/inbox?limit=1",{signal:c.signal}).then(v=>{if(!c.signal.aborted)setNetwork(v.sources);}).catch(()=>{if(!c.signal.aborted)setNetwork(null);});void json<{imports:Endpoint[]}>(api+"/endpoint/imports",{signal:c.signal}).then(v=>{if(!c.signal.aborted)setEndpoints(v.imports);}).catch(()=>{if(!c.signal.aborted)setEndpoints(null);});const timer=setInterval(()=>setNow(Date.now()),30000);return()=>{c.abort();clearInterval(timer);};},[api,generation]);

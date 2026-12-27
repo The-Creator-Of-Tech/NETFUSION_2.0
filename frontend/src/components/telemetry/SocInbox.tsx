@@ -1,4 +1,5 @@
 "use client";
+import {socJson as json} from "@/lib/soc-json";
 import Link from "next/link";
 import ExpectedSources from "./ExpectedSources";
 import {useState,useEffect,type FormEvent} from "react";
@@ -9,7 +10,6 @@ type RecordRow={archiveId:string;alertId:string;sourceType:string;status:string;
 type CaseRow={id:string;title:string;status:string};
 type Coverage={site_id:string;sensor_id:string;source:string;imports:number;events:number;alerts:number;malformed:number;unsupported:number;first_event:string|null;last_event:string|null;last_import:string|null;parser_complete:boolean};
 type Result={mode:string;total:number;observations:Lead[];sources?:Coverage[];archives?:number;events?:number;limitations:string[]};
-async function json<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{cache:"no-store",...init});const b=await r.json();if(!r.ok)throw Error(b.error??b.detail??"Request unavailable");return b;}
 const idOf=(lead:Lead)=>lead.id??lead.alert_id??"";
 const keyOf=(lead:Lead)=>lead.archive_id+":"+idOf(lead);
 function Review({api,lead,record,sourceType,onSave}:{api:string;lead:Lead;record?:RecordRow;sourceType:string;onSave:(r:RecordRow)=>void}){

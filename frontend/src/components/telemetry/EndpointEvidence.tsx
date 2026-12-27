@@ -1,11 +1,11 @@
 "use client";
+import {socJson as json} from "@/lib/soc-json";
 import Link from "next/link";
 import {useEffect,useState,useRef,type FormEvent} from "react";
 type Archive={id:string;filename:string;site_id:string;sensor_id:string;created_at:string;artifact_sha256:string;coverage:{unique_events:number;malformed:number;unsupported:number};event_range?:{first_event:string|null;last_event:string|null}};
 type Ref={artifact_sha256:string;line_number:number;line_sha256:string};
 type EventRow={id:string;kind:string;event_id:number;computer:string;event_time:string;attributes:Record<string,string|number>;source_refs:Ref[]};
 type Lead={id:string;name:string;rule_id:string;computer:string;event_count:number;evidence:{source_ref:Ref}[]};
-async function json<T>(url:string,init?:RequestInit):Promise<T>{const r=await fetch(url,{cache:"no-store",...init}),b=await r.json();if(!r.ok)throw Error(b.error??b.detail??"Request unavailable");return b;}
 export default function EndpointEvidence({projectId,configured,editable,initialArchive,initialLead}:{projectId:string;configured:boolean;editable:boolean;initialArchive:string;initialLead:string}){
  const api="/api/projects/"+encodeURIComponent(projectId)+"/endpoint",base="/dashboard/projects/"+encodeURIComponent(projectId),fileInput=useRef<HTMLInputElement>(null);
  const [archives,setArchives]=useState<Archive[]>([]),[selected,setSelected]=useState(initialArchive),[lead,setLead]=useState(initialLead),[details,setDetails]=useState<{total:number;events:EventRow[]}|null>(null),[preview,setPreview]=useState<{total:number;observations:Lead[]}|null>(null),[offset,setOffset]=useState(0),[eid,setEid]=useState(""),[host,setHost]=useState(""),[filter,setFilter]=useState({eid:"",host:""});
