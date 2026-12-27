@@ -154,6 +154,75 @@ def run():
             page.get_by_role("dialog",name="New Case").get_by_role("button",name="Create Case",exact=True).click()
             expect(page.get_by_role("row").filter(has_text=title).first).to_be_visible(timeout=20000)
 
+            # Rebuilt SOC acceptance: real DB source expectation, review, endpoint source and durable queue.
+            nav=page.get_by_role("navigation",name="Project navigation")
+            nav.get_by_role("link",name="SOC Alert Inbox",exact=True).click()
+            expect(page.get_by_role("heading",name="Alert inbox and source coverage")).to_be_visible(timeout=20000)
+            page.get_by_label("Site ID",exact=True).fill(tag)
+            page.get_by_role("button",name="Apply source filters").click()
+            expect(page.get_by_role("heading",name="Sensor alert observations (1)")).to_be_visible(timeout=30000)
+            page.get_by_label("Expected site ID",exact=True).fill(tag)
+            page.get_by_label("Expected sensor ID",exact=True).fill("sensor-a")
+            page.get_by_label("Expected source",exact=True).select_option("suricata_eve")
+            with page.expect_response(lambda r:r.url.endswith("/soc/sources") and r.request.method=="PATCH",timeout=20000) as expected_saved:
+                page.get_by_role("button",name="Save expectation",exact=True).click()
+            assert expected_saved.value.ok,expected_saved.value.text()
+            page.get_by_role("button",name="Update queue",exact=True).click()
+            page.get_by_label("Queue status",exact=True).select_option("investigating")
+            page.get_by_label("Decision note",exact=True).fill("Synthetic SOC investigation")
+            page.get_by_label("Linked case",exact=True).select_option(label=title+" (open)")
+            with page.expect_response(lambda r:r.url.endswith("/soc/triage") and r.request.method=="PATCH",timeout=20000) as review:
+                page.get_by_role("button",name="Save queue decision",exact=True).click()
+            assert review.value.ok and review.value.json()["record"]["linkedCaseId"],review.value.text()
+            page.reload()
+            expect(page.get_by_role("heading",name="Alert inbox and source coverage")).to_be_visible(timeout=20000)
+            page.get_by_label("Site ID",exact=True).fill(tag)
+            page.get_by_role("button",name="Apply source filters").click()
+            expect(page.get_by_text("investigating",exact=True)).to_be_visible(timeout=30000)
+            nav.get_by_role("link",name="Endpoint events",exact=True).click()
+            expect(page.get_by_role("heading",name="Windows endpoint events")).to_be_visible(timeout=20000)
+            def win_event(eid,record):
+                provider="Microsoft-Windows-Eventlog" if eid==1102 else "Microsoft-Windows-Security-Auditing"
+                payload=('<UserData><LogFileCleared xmlns="http://manifests.microsoft.com/win/2004/08/windows/eventlog"><SubjectUserName>qa-admin</SubjectUserName><SubjectDomainName>QA</SubjectDomainName></LogFileCleared></UserData>' if eid==1102 else '<EventData><Data Name="TargetUserName">qa-user</Data></EventData>')
+                xml=f'<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="{provider}"/><EventID>{eid}</EventID><EventRecordID>{record}</EventRecordID><TimeCreated SystemTime="2026-12-27T00:00:00Z"/><Channel>Security</Channel><Computer>qa.example.test</Computer></System>{payload}</Event>'
+                return json.dumps({"event_xml":xml})+"\n"
+            endpoint=p/"windows-qa.jsonl"
+            endpoint.write_text("".join(win_event(4625,i) for i in range(1,6))+win_event(1102,6),encoding="utf-8")
+            page.get_by_label("Site ID",exact=True).fill(tag)
+            page.get_by_label("Sensor ID",exact=True).fill("endpoint-qa")
+            page.get_by_label("Windows XML JSONL",exact=True).set_input_files(str(endpoint))
+            page.get_by_label("I am authorized to retain these endpoint events.").check()
+            with page.expect_response(lambda r:r.url.endswith("/endpoint/import") and r.request.method=="POST",timeout=20000) as ep:
+                page.get_by_role("button",name="Retain Windows events",exact=True).click()
+            assert ep.value.ok and ep.value.json()["import"]["coverage"]["unique_events"]==6
+            page.get_by_role("button",name="Preview detection rules",exact=True).click()
+            expect(page.get_by_text("Windows audit log cleared · NF-WIN-002",exact=True)).to_be_visible(timeout=20000)
+            page.locator("article").filter(has_text="Windows audit log cleared").get_by_role("link",name="Draft case from rule lead").click()
+            expect(page.get_by_role("dialog",name="New Case")).to_be_visible(timeout=20000)
+            assert "line SHA-256" in page.get_by_placeholder("Optional...").input_value()
+            page.get_by_role("link",name="Open source evidence").click()
+            expect(page.get_by_text("Windows audit log cleared · NF-WIN-002",exact=True)).to_be_visible(timeout=20000)
+            nav.get_by_role("link",name="SOC Alert Inbox",exact=True).click()
+            page.get_by_label("Site ID",exact=True).fill(tag)
+            page.get_by_role("button",name="Apply source filters").click()
+            expect(page.get_by_role("heading",name="Windows endpoint rule leads (2)")).to_be_visible(timeout=30000)
+            nav.get_by_role("link",name="Ingestion queue",exact=True).click()
+            expect(page.get_by_role("heading",name="Ingestion queue")).to_be_visible(timeout=20000)
+            page.get_by_label("Site ID",exact=True).fill(tag+"-queue")
+            page.get_by_label("Sensor ID",exact=True).fill("endpoint-qa")
+            page.get_by_label("Source format",exact=True).select_option("windows_xml")
+            page.get_by_label("Authorized batch file",exact=True).set_input_files(str(endpoint))
+            page.get_by_label("I am authorized to retain this file.").check()
+            with page.expect_response(lambda r:r.url.endswith("/ingestion/submit") and r.request.method=="POST",timeout=20000) as staged:
+                page.get_by_role("button",name="Stage batch").click()
+            assert staged.value.ok and staged.value.json()["job"]["status"]=="queued"
+            with page.expect_response(lambda r:r.url.endswith("/process") and "/ingestion/jobs/" in r.url,timeout=20000) as retained_queue:
+                page.get_by_role("button",name="Process batch").click()
+            assert retained_queue.value.ok and retained_queue.value.json()["job"]["status"]=="retained"
+            page.reload()
+            expect(page.get_by_text("retained",exact=True)).to_be_visible(timeout=20000)
+            print("PASS real SOC source expectation, linked review, Windows evidence pivot, unified inbox and durable queue")
+
             assert not errors,"Browser JavaScript errors were recorded"
             print("PASS real telemetry page navigation, three imports, correlation/source references, review, report digest, reload persistence and desktop/mobile viewport")
         finally:

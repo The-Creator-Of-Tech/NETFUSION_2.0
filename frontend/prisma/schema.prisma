@@ -65,6 +65,8 @@ model Project {
   captureSession  CaptureSession?
   playbooks       Playbook[]
   manualCases     ManualCase[]
+  socAlertTriage  SocAlertTriage[]
+  socExpectedSources SocExpectedSource[]
 }
 
 // ─── ProjectMember ────────────────────────────────────────────────────────────
@@ -284,4 +286,39 @@ model ManualCase {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([projectId, updatedAt])
+}
+
+
+model SocAlertTriage {
+  id String @id @default(uuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  archiveId String @db.VarChar(64)
+  alertId String @db.VarChar(64)
+  sourceType String @db.VarChar(32)
+  status String @default("acknowledged")
+  note String @db.Text
+  linkedCaseId String?
+  updatedById String
+  revision Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([projectId,archiveId,alertId])
+  @@index([projectId,status,updatedAt])
+}
+
+
+model SocExpectedSource {
+  id String @id @default(uuid())
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  siteId String @db.VarChar(64)
+  sensorId String @db.VarChar(64)
+  source String @db.VarChar(32)
+  cadenceMinutes Int
+  enabled Boolean @default(true)
+  revision Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([projectId,siteId,sensorId,source])
 }

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect,useRef,useState } from "react";
 
 const primary:readonly [string,string,IconName][]=[
- ["Overview","","grid"],["Evidence Workbench","/evidence","evidence"],["Telemetry","/telemetry","pulse"],["Cases","/workflow/cases","folder"],
+ ["Overview","","grid"],["Evidence Workbench","/evidence","evidence"],["Telemetry","/telemetry","pulse"],["SOC Alert Inbox","/soc","pulse"],["Endpoint events","/endpoint","layers"],["Ingestion queue","/ingestion","file"],["Cases","/workflow/cases","folder"],
  ["Assets","/assets","layers"],["Findings","/findings","evidence"],["Timeline","/timeline","clock"],["Notes","/notes","file"],["Reports","/reports","file"],
 ];
 const capture:readonly [string,string,IconName][]=[
