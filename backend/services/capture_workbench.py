@@ -303,6 +303,9 @@ def frame_row(number, raw, original, interface, timestamp, linktype, endian) -> 
         if packet is not None:
             row["source_ip"]=str(ipaddress.ip_address(packet.src))
             row["destination_ip"]=str(ipaddress.ip_address(packet.dst))
+        if packet is not None and status=="unsupported":
+            if isinstance(packet,dpkt.ip.IP) and packet.p==1: row["protocol"]="ICMP"
+            elif isinstance(packet,dpkt.ip6.IP6) and packet.p==58: row["protocol"]="ICMPv6"
         if status=="decoded":
             transport=packet.data
             row["protocol"]="TCP" if isinstance(transport,dpkt.tcp.TCP) else "UDP"
