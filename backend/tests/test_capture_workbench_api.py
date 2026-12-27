@@ -521,3 +521,26 @@ def test_explicit_reanalysis_preserves_prior_manifest(setup):
     revision.write_bytes(revision.read_bytes().replace(b'"services":[]',b'"services":[{}]'))
     assert c.get(endpoint,headers=h).status_code==409
     assert path.read_bytes()==historical_bytes
+
+
+def test_passive_identity_matching_source_and_mac(setup):
+    import dpkt
+    c,h,_=setup
+    client,server=golden.CLIENT,golden.SERVER
+    selected=golden.tcp(client,server,51001,443,1000,0,2,1)
+    mdns=golden.udp(server,client,5353,5353,golden.dns_payload(0,"qa-server.local",server,response=True),2)
+    wrong_ip=golden.udp(server,client,5353,5353,golden.dns_payload(0,"not-server.local",client,response=True),3)
+    wrong_mac=bytearray(golden.udp(server,client,5353,5353,golden.dns_payload(0,"different-hop.local",server,response=True),4));wrong_mac[6:12]=golden.MAC[golden.DNS]
+    dhcp=dpkt.dhcp.DHCP(ciaddr=int(ipaddress.IPv4Address(server)),chaddr=golden.MAC[server]+bytes(10),opts=[(53,b"\x03"),(12,b"qa-device")])
+    renewal=golden.udp(server,client,68,67,bytes(dhcp),5)
+    query=golden.udp(server,client,5353,5353,golden.dns_payload(0,"just-a-query.local"),6)
+    response=upload(c,h,golden.pcap_bytes([selected,mdns,wrong_ip,bytes(wrong_mac),renewal,query],golden.CURRENT_TIME))
+    assert response.status_code==200,response.text
+    prefix=PREFIX+"/captures/"+response.json()["capture_id"]
+    data=c.get(prefix+"/identity/1/destination",headers=h)
+    assert data.status_code==200,data.text
+    assert data.json()["observed_link_mac"]==golden.MAC[server].hex(":")
+    assert data.json()["advertised_names"]==[{"source":"DHCP client hostname","name":"qa-device","frame_numbers":[5]},{"source":"mDNS address announcement","name":"qa-server.local","frame_numbers":[2]}]
+    assert c.get(prefix+"/identity/1/source",headers=h).json()["advertised_names"]==[]
+    assert c.get(prefix+"/identity/999/source",headers=h).status_code==404
+    assert c.get(prefix+"/identity/1/source",headers={**h,"X-NetFusion-Project":OTHER}).status_code==403

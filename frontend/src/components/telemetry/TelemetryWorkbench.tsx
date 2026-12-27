@@ -35,11 +35,11 @@ function hash(v:string){return <code className="nf-hash break-all select-all tex
 function coverage(a:Archive){const c=a.coverage;return <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
  {[[c.unique_events,"Unique events"],[c.duplicate_records,"Duplicates"],[c.malformed_records,"Malformed"],[c.unsupported_records,"Unsupported"]].map(([n,l])=><div key={String(l)} className="rounded-md bg-surface-2 p-2"><div className="font-bold tabular-nums">{n}</div><div className="text-muted">{l}</div></div>)}
  </div>;}
-export default function TelemetryWorkbench({projectId,configured,canWrite}:{projectId:string;configured:boolean;canWrite:boolean}){
+export default function TelemetryWorkbench({projectId,configured,canWrite,initial}:{projectId:string;configured:boolean;canWrite:boolean;initial?:{ids:string[];alert:string;offset:number}}){
  const api="/api/projects/"+encodeURIComponent(projectId)+"/telemetry";
  const [archive,setArchive]=useState<Archive[]>([]),[loading,setLoading]=useState(true),[listFailed,setListFailed]=useState(false);
  const [source,setSource]=useState<Source>("suricata_eve"),[site,setSite]=useState(""),[sensor,setSensor]=useState(""),[file,setFile]=useState<File|null>(null);
- const [selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false);
+ const [selected,setSelected]=useState<string[]>(initial?.ids??[]),[busy,setBusy]=useState(false);
  const [pivotSeed,setPivotSeed]=useState<PivotForm|null>(null);
  const [result,setResult]=useState<Case|null>(null),[offset,setOffset]=useState(0),[focus,setFocus]=useState<string|null>(null);
  const [inspect,setInspect]=useState<Detail|null>(null),[inspectOffset,setInspectOffset]=useState(0);
@@ -47,6 +47,7 @@ export default function TelemetryWorkbench({projectId,configured,canWrite}:{proj
  const [raw,setRaw]=useState<{text:string;line_number:number;line_sha256:string;artifact_sha256:string}|null>(null);
  const [rawLoading,setRawLoading]=useState(false),[reporting,setReporting]=useState(false);
  const [error,setError]=useState(""),[notice,setNotice]=useState("");
+ const openedInitial=useRef(false);
  const version=useRef(0),fileInput=useRef<HTMLInputElement>(null);
  const alert=result?.alerts.find(a=>a.id===focus);
  const saved=focus&&result?result.reviews[focus]:undefined;
@@ -72,13 +73,17 @@ export default function TelemetryWorkbench({projectId,configured,canWrite}:{proj
  function toggle(id:string){if(!canDiscard())return;setSelected(old=>old.includes(id)?old.filter(v=>v!==id):old.length<4?[...old,id]:old);setResult(null);setInspect(null);choose(null,null);version.current++;}
  function addPivotImport(id:string){if(busy||saving||selected.includes(id)||selected.length>=4||!archive.some(a=>a.id===id))return;toggle(id);}
  function pivotAlert(ev:Ev,ip:string){try{setPivotSeed(pivotFromAlert(ev.site_id,ip,ev.event_time));}catch(e){setError((e as Error).message);}}
- async function correlate(off=0,force=false){
+ async function correlate(off=0,force=false,focusId?:string){
   if((busy&&!force)||!selected.length||(!force&&!canDiscard()))return;
   const v=++version.current;setBusy(true);setError("");setNotice("");setRaw(null);setResult(null);setInspect(null);choose(null,null);
   try{const c=await http<Case>(api+"/correlate?"+qs(selected,off));if(!Array.isArray(c.alerts)||!Array.isArray(c.imports)||!Number.isInteger(c.review_revision))throw new Error("Invalid correlation response");
-   if(v!==version.current)return;setResult(c);setOffset(off);choose(c.alerts[0]??null,c);
+   if(v!==version.current)return;setResult(c);setOffset(off);choose(c.alerts.find(a=>a.id===focusId)??c.alerts[0]??null,c);
   }catch(e){if(v===version.current)setError((e as Error).message);}finally{if(v===version.current)setBusy(false);}
  }
+ useEffect(()=>{
+  if(initial&&!openedInitial.current&&configured&&!loading&&!listFailed&&initial.ids.every(id=>archive.some(a=>a.id===id))){openedInitial.current=true;void correlate(initial.offset,true,initial.alert);}
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[initial,configured,loading,listFailed,archive]);
  async function openImport(id:string,off=0){if(busy||!canDiscard())return;setError("");setNotice("");setBusy(true);setResult(null);choose(null,null);setInspect(null);const v=++version.current;
   try{const d=await http<Detail>(api+"/imports/"+id+"?offset="+off+"&limit="+PAGE);if(!Array.isArray(d.events))throw new Error("Invalid source detail response");if(v===version.current){setInspect(d);setInspectOffset(off);}}catch(e){if(v===version.current)setError((e as Error).message);}finally{if(v===version.current)setBusy(false);}
  }
@@ -127,6 +132,7 @@ export default function TelemetryWorkbench({projectId,configured,canWrite}:{proj
     <div className="flex justify-between items-center gap-2"><button className={button} disabled={busy||saving||offset===0} onClick={()=>void correlate(Math.max(0,offset-PAGE))}>Previous</button><span className="text-xs text-muted">{offset+1}–{Math.min(offset+PAGE,result.total_alerts)} / {result.total_alerts}</span><button className={button} disabled={busy||saving||offset+PAGE>=result.total_alerts} onClick={()=>void correlate(offset+PAGE)}>Next</button></div></div>
     {alert&&<div className="border border-border rounded-lg p-4 min-w-0 space-y-4" aria-label="Alert details"><div><p className="nf-eyebrow">Sensor observation / {pretty(alert.correlation_status??"unknown")}</p><p className="text-xs text-muted mt-1">Reported severity and signature come from the sensor; no AI-inferred compromise.</p></div>{eventDetails(alert)}
      <div className="flex flex-wrap gap-2" aria-label="Alert evidence pivot"><button type="button" className={button+" text-xs"} disabled={listFailed} onClick={()=>pivotAlert(alert,alert.src_ip)}>Pivot source IP</button><button type="button" className={button+" text-xs"} disabled={listFailed} onClick={()=>pivotAlert(alert,alert.dst_ip)}>Pivot destination IP</button></div>
+     {canWrite&&!dirty&&!saving&&<Link className={button+" text-xs"} href={`/dashboard/projects/${encodeURIComponent(projectId)}/workflow/cases?${qs(result.imports.map(a=>a.id),offset)}&alert=${encodeURIComponent(alert.id)}`.replace("&limit=50","")}>Draft case from alert</Link>}
      <div className="border-t border-border pt-3 space-y-3"><h3 className="text-sm font-semibold">Related evidence</h3>{result.correlations.filter(r=>r.alert_id===alert.id).map(r=>{const e=result.related_events.find(v=>v.id===r.related_event_id);return e?<details key={e.id} className="border border-border p-3 rounded-md"><summary className="cursor-pointer text-xs font-semibold">{pretty(r.method)} · {r.delta_seconds}s · {signature(e)}</summary><div className="mt-2">{eventDetails(e)}{e.kind==="connection"&&(result.source_links??[]).filter(link=>link.related_event_id===e.id).map(link=>{const dns=result.related_events.find(v=>v.id===link.event_id&&v.kind==="dns");return dns?<details key={dns.id} className="border border-border rounded-md p-3 mt-3"><summary className="text-xs font-semibold cursor-pointer">DNS linked to observed connection · {signature(dns)}</summary><p className="text-xs text-muted my-2">Indirect source link ({pretty(link.method)}, {link.delta_seconds}s). This is context linked to the connection, not evidence that the DNS query caused the alert or a compromise.</p>{eventDetails(dns)}</details>:null;})}</div></details>:null;})}{!result.correlations.some(r=>r.alert_id===alert.id)&&<p className="text-xs text-muted">No unambiguous related event. Review source coverage before drawing a conclusion.</p>}</div>
      <form onSubmit={review} className="border-t border-border pt-3 space-y-2"><h3 className="font-bold text-sm">Human disposition {dirty&&<span className="text-warning text-xs">Unsaved</span>}</h3>{saved&&<p className="text-xs text-muted">Saved revision {saved.revision} · {date(saved.updated_at)}</p>}
       <label className="block text-xs">Disposition<select className={input+" mt-1"} value={status} onChange={e=>setStatus(e.target.value as ReviewStatus)} disabled={!canWrite||saving}>{Object.entries(roleOptions).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>

@@ -7,10 +7,11 @@
  */
 
 import { useEffect, useCallback } from 'react';
-import { reportsStore } from '../store/reports';
+import { useScopedReportsStore } from './report-context';
 import type { ReportFilters, ReportSortBy, SortOrder } from '../types/reports';
 
 export function useReports(projectId: string) {
+  const reportsStore=useScopedReportsStore();
   const state = reportsStore.useStore();
 
   // Auto-load on mount / projectId change
@@ -18,16 +19,16 @@ export function useReports(projectId: string) {
     if (projectId) {
       reportsStore.loadReports(projectId);
     }
-  }, [projectId]);
+  }, [projectId,reportsStore]);
 
-  const refresh = useCallback(() => reportsStore.loadReports(projectId), [projectId]);
+  const refresh = useCallback(() => reportsStore.loadReports(projectId), [projectId,reportsStore]);
 
   const setFilters = useCallback(
     (filters: Partial<ReportFilters>) => reportsStore.setFilters(filters),
-    [],
+    [reportsStore],
   );
 
-  const resetFilters = useCallback(() => reportsStore.resetFilters(), []);
+  const resetFilters = useCallback(() => reportsStore.resetFilters(), [reportsStore]);
 
   const setSortBy = useCallback((sortBy: ReportSortBy) => {
     if (state.sortBy === sortBy) {
@@ -36,20 +37,20 @@ export function useReports(projectId: string) {
       reportsStore.setSortBy(sortBy);
       reportsStore.setSortOrder('desc');
     }
-  }, [state.sortBy]);
+  }, [state.sortBy,reportsStore]);
 
-  const setPage = useCallback((page: number) => reportsStore.setPage(page), []);
-  const setLimit = useCallback((limit: number) => reportsStore.setLimit(limit), []);
+  const setPage = useCallback((page: number) => reportsStore.setPage(page), [reportsStore]);
+  const setLimit = useCallback((limit: number) => reportsStore.setLimit(limit), [reportsStore]);
 
   const nextPage = useCallback(() => {
     const { page, total, limit } = state.pagination;
     const totalPages = Math.ceil(total / limit) || 1;
     if (page < totalPages) reportsStore.setPage(page + 1);
-  }, [state.pagination]);
+  }, [state.pagination,reportsStore]);
 
   const prevPage = useCallback(() => {
     if (state.pagination.page > 1) reportsStore.setPage(state.pagination.page - 1);
-  }, [state.pagination.page]);
+  }, [state.pagination.page,reportsStore]);
 
   // Derived values
   const filteredSorted = reportsStore.getFilteredSortedReports();

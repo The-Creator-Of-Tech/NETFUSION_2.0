@@ -17,10 +17,11 @@ interface ScanResult {
 
 interface Props {
   projectId: string;
+  editable?:boolean;
   onScanSaved?: (scan: { id: string; target: string; results: ScanResult; createdAt: string }) => void;
 }
 
-export default function ScanPanel({ projectId, onScanSaved }: Props) {
+export default function ScanPanel({ projectId, onScanSaved,editable=true }: Props) {
   const searchParams = useSearchParams();
   const [target,   setTarget]   = useState("");
   const [profile,  setProfile]  = useState("quick");
@@ -29,7 +30,7 @@ export default function ScanPanel({ projectId, onScanSaved }: Props) {
     const t = searchParams.get("target");
     const p = searchParams.get("profile");
     if (t) setTarget(t);
-    if (p) setProfile(p);
+    if(p==="quick"||p==="service")setProfile(p);
   }, [searchParams]);
 
   const [result,   setResult]   = useState<ScanResult | null>(null);
@@ -38,7 +39,10 @@ export default function ScanPanel({ projectId, onScanSaved }: Props) {
   const [error,    setError]    = useState("");
   const [saved,    setSaved]    = useState(false);
 
-  async function runScan() {
+  const [readiness,setReadiness]=useState<{nmap?:string;scanScope?:string}>({});
+  useEffect(()=>{const c=new AbortController();fetch("/api/health",{cache:"no-store",signal:c.signal}).then(r=>r.ok?r.json():{}).then(h=>{if(!c.signal.aborted)setReadiness(h);}).catch(()=>{});return()=>c.abort();},[projectId]);
+  const blocked=!editable||readiness.nmap==="unhealthy"||readiness.scanScope==="unhealthy";
+  async function runScan() {if(blocked)return;
     if (!target.trim()) { setError("Enter a target first"); return; }
     setError("");
     setResult(null);
@@ -71,14 +75,18 @@ export default function ScanPanel({ projectId, onScanSaved }: Props) {
         <h2 className="font-semibold text-foreground">Network Scan</h2>
       </div>
 
+      <p className="text-muted text-xs mb-2">Only owner-authorized targets. Open ports are observations, not security verdicts.</p>
+      {readiness.nmap==="unhealthy"&&<p className="text-danger text-xs">Nmap unavailable. Obtain the official installed tool under vendor terms.</p>}
+      {readiness.scanScope==="unhealthy"&&<p className="text-danger text-xs">No authorized scan scope configured.</p>}
+      {!editable&&<p className="text-muted text-xs">Viewer access: scan history only.</p>}
       {/* Input row */}
       <div className="flex gap-2 mb-3">
         <input
           value={target}
           onChange={(e) => { setTarget(e.target.value); setError(""); }}
           onKeyDown={(e) => { if (e.key === "Enter") runScan(); }}
-          placeholder="scanme.nmap.org or 192.168.1.1"
-          disabled={scanning || saving}
+          placeholder="Authorized literal IP address"
+          disabled={blocked || scanning || saving}
           className="flex-1 bg-surface-2 border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-colors disabled:opacity-50"
         />
       </div>
@@ -88,19 +96,16 @@ export default function ScanPanel({ projectId, onScanSaved }: Props) {
         <select
           value={profile}
           onChange={(e) => setProfile(e.target.value)}
-          disabled={scanning || saving}
+          disabled={blocked || scanning || saving}
           className="bg-surface-2 border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-colors disabled:opacity-50"
         >
           <option value="quick">Quick Scan</option>
-          <option value="full">Full Port Scan</option>
           <option value="service">Service Detection</option>
-          <option value="os">OS Detection</option>
-          <option value="aggressive">Aggressive Scan</option>
         </select>
 
         <button
           onClick={runScan}
-          disabled={scanning || saving || !target.trim()}
+          disabled={blocked || scanning || saving || !target.trim()}
           className="flex items-center gap-1.5 bg-accent text-background px-4 py-2 rounded-lg text-sm font-semibold hover:bg-accent-hover disabled:opacity-50 transition-colors"
         >
           {scanning ? (
@@ -166,7 +171,7 @@ export default function ScanPanel({ projectId, onScanSaved }: Props) {
 
           {/* Port table */}
           {openPorts.length === 0 ? (
-            <p className="text-muted text-sm">No open ports found.</p>
+            <p className="text-muted text-sm">No open ports reported. This is not evidence of safety.</p>
           ) : (
             <div className="bg-surface-2 border border-border rounded-xl overflow-hidden">
               <table className="w-full text-sm">

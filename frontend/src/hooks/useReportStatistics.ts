@@ -6,21 +6,22 @@
  */
 
 import { useEffect, useCallback } from 'react';
-import { reportsStore } from '../store/reports';
+import { useScopedReportsStore } from './report-context';
 
 export function useReportStatistics(projectId: string) {
+  const reportsStore=useScopedReportsStore();
   const state = reportsStore.useStore();
 
   useEffect(() => {
     if (projectId) {
       reportsStore.loadStatistics(projectId);
     }
-  }, [projectId]);
+  }, [projectId,reportsStore]);
 
-  const refresh = useCallback(() => reportsStore.loadStatistics(projectId), [projectId]);
+  const refresh = useCallback(() => reportsStore.loadStatistics(projectId), [projectId,reportsStore]);
 
   // If statistics haven't been fetched yet, compute them client-side from the list
-  const statistics = state.statistics ?? reportsStore.computeStatistics();
+  const statistics = reportsStore.computeStatistics();
 
   return {
     statistics,

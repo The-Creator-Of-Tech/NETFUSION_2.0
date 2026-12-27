@@ -138,7 +138,7 @@ export async function POST(
     const pdfBuffer = await renderReport(reportData);
 
     // ── Save report record ─────────────────────────────────────────────────────
-    await prisma.report.create({
+    const savedReport=await prisma.report.create({
       data: {
         title: title.trim(),
         projectId: params.id,
@@ -160,6 +160,7 @@ export async function POST(
         "Content-Type":        "application/pdf",
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Content-Length":      pdfBuffer.byteLength.toString(),
+        "X-NetFusion-Report-Id": savedReport.id,
       },
     });
   } catch (error) {

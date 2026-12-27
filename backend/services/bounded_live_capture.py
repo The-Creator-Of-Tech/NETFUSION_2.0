@@ -54,10 +54,11 @@ class Device:
     loopback: bool
     mode: str = "host"
     description: str = ""
+    host_name: str | None = None
 
     def public(self):
         return {"id": self.id, "name": self.name, "scope": [str(n) for n in self.networks],
-                "loopback": self.loopback, "mode": self.mode, "description": self.description or self.name}
+                "loopback": self.loopback, "mode": self.mode, "description": self.description or self.name, "host_name": self.host_name}
 
 
 @dataclass
@@ -225,7 +226,7 @@ def devices() -> tuple[Path, list[Device]]:
                     scope=tuple(dict.fromkeys(addresses))
                 if not scope: continue
             identity = hashlib.sha256((mode+":"+n).encode()).hexdigest()[:24]
-            result[identity] = Device(identity, n, scope, loop, mode, description)
+            result[identity] = Device(identity, n, scope, loop, mode, description, socket.gethostname() if mode=="host" else None)
         return binary, sorted(result.values(), key=lambda d: (d.mode!="host",not d.loopback,d.name))
     finally:
         DISCOVERY.release()
@@ -349,7 +350,7 @@ def session_frames(session_id: str, offset: int, limit: int) -> dict:
             if base+count>offset and len(collected)<limit:
                 page=capture_frames(segment["capture_id"],max(0,offset-base),limit-len(collected))
                 for frame in page["frames"]:
-                    collected.append({**frame,"frame_number":base+frame["frame_number"],"capture_id":segment["capture_id"]})
+                    collected.append({**frame,"frame_number":base+frame["frame_number"],"capture_id":segment["capture_id"],"advertised_names":[{**name,"frame_numbers":[base+n for n in name["frame_numbers"]]} for name in frame.get("advertised_names",[])]})
             base+=count
         job=_ACTIVE.get(session_id)
         if job and job.active_path is not None:
@@ -457,7 +458,7 @@ def _worker(session_id: str, binary: Path, device: Device, duration: int | None,
         if not count: return
         with LOCK:
             live={"session_id":session_id,"interface":device.name,"mode":device.mode,"scope":[str(n) for n in device.networks],
-                  "port":port,"protocol":protocol,"duration_seconds":duration,"segment_number":len(segments)+1}
+                  "port":port,"protocol":protocol,"duration_seconds":duration,"segment_number":len(segments)+1,"host_name":_read(session_id).get("interface",{}).get("host_name")}
             if verify_live_bytes(path,device,port,protocol)!=count:
                 raise EvidenceError("Capture segment verification count mismatch")
             record=archive_capture(path,f"live-{session_id}-{len(segments)+1:04d}.pcap","authorized-live",live=live)

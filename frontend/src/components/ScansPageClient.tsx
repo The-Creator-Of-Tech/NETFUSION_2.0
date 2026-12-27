@@ -7,9 +7,10 @@ import ScanHistory, { ScanRow } from "./ScanHistory";
 interface Props {
   projectId: string;
   initialScans: ScanRow[];
+  editable?:boolean;
 }
 
-export default function ScansPageClient({ projectId, initialScans }: Props) {
+export default function ScansPageClient({ projectId, initialScans,editable=true }: Props) {
   // Lifted state — ScanPanel pushes new scans up, ScanHistory reads them
   const [scans, setScans] = useState<ScanRow[]>(initialScans);
 
@@ -30,6 +31,7 @@ export default function ScansPageClient({ projectId, initialScans }: Props) {
       {/* Run scan panel */}
       <ScanPanel
         projectId={projectId}
+        editable={editable}
         onScanSaved={handleScanSaved}
       />
 

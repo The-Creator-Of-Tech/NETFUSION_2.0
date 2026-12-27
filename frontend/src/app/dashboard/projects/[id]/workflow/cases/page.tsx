@@ -2,11 +2,22 @@ import { requireProjectPage } from "@/lib/project-page-access";
 import { Suspense } from "react";
 import CaseFlowClient,{type EvidenceCaseDraft} from "@/components/workflow/CaseFlowClient";
 import { authorizeAgent,scopedFetch } from "@/lib/agent-gateway";
+import {alertDraftQuery,makeAlertCaseDraft} from "@/lib/alert-case-draft";
 import { parseComparison,validEvidenceID } from "@/lib/evidence-workbench";
-export default async function CasesPage({params,searchParams}:{params:Promise<{id:string}>;searchParams:Promise<{comparison?:string;finding?:string}>}){
+export default async function CasesPage({params,searchParams}:{params:Promise<{id:string}>;searchParams:Promise<{comparison?:string;finding?:string;alert?:string;ids?:string|string[];offset?:string}>}){
  const {id}=await params;const {session,role}=await requireProjectPage(id);const query=await searchParams;
  let draftContext:EvidenceCaseDraft|undefined,contextError:string|undefined;
- if(query.comparison||query.finding){
+ if(query.alert||query.ids){
+  try{
+   if(role==="VIEWER"||query.comparison||query.finding)throw Error("Invalid case source");
+   const refs=alertDraftQuery(query.ids,query.alert,query.offset);
+   const scope=await authorizeAgent(id,session.user.id,"GET");
+   const q=new URLSearchParams(refs.ids.map(id=>["ids",id]));q.set("offset",String(refs.offset));q.set("limit","50");
+   const r=await scopedFetch("/telemetry/correlate?"+q.toString(),scope,{signal:AbortSignal.timeout(15000)});
+   if(!r.ok)throw Error("Telemetry unavailable");
+   draftContext=makeAlertCaseDraft(await r.json(),refs,id);
+  }catch{contextError="Selected alert could not be verified. No case draft created.";}
+ }else if(query.comparison||query.finding){
   try{
    if(role==="VIEWER"||!validEvidenceID(query.comparison)||!validEvidenceID(query.finding))throw new Error("Invalid evidence context");
    const scope=await authorizeAgent(id,session.user.id,"GET");
@@ -26,5 +37,5 @@ export default async function CasesPage({params,searchParams}:{params:Promise<{i
    ].join("\n"),source};
   }catch{contextError="The selected evidence could not be verified. No case draft was created; return to the evidence workspace to retry.";}
  }
- return <Suspense>{contextError&&<p role="alert" className="nf-panel p-4 text-danger m-4">{contextError}</p>}<CaseFlowClient projectId={id} editable={role!=="VIEWER"} draftContext={draftContext}/></Suspense>;
+ return <Suspense>{contextError&&<p role="alert" className="nf-panel p-4 text-danger m-4">{contextError}</p>}<CaseFlowClient key={id} projectId={id} editable={role!=="VIEWER"} draftContext={draftContext}/></Suspense>;
 }

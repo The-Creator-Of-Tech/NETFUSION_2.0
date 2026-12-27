@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { reportsStore } from "@/store/reports";
+import { ReportProvider, useScopedReportsStore } from "@/hooks/report-context";
 import { useReports } from "@/hooks/useReports";
 import { useReportEditor } from "@/hooks/useReportEditor";
 import { useReportExport } from "@/hooks/useReportExport";
@@ -19,7 +19,7 @@ interface Props {
 // ── Config ─────────────────────────────────────────────────────────────────────
 
 const SECTION_OPTIONS: { key: ReportSectionKey; label: string; desc: string }[] = [
-  { key: "executiveSummary",   label: "Executive Summary",      desc: "AI-generated 2–3 paragraph overview" },
+  { key: "executiveSummary",   label: "Executive Summary",      desc: "Evidence-based summary" },
   { key: "assetInventory",     label: "Asset Inventory",        desc: "Full asset table with finding counts" },
   { key: "findingsBySeverity", label: "Findings by Severity",   desc: "Categorised finding cards + table" },
   { key: "recommendations",    label: "Recommendations",        desc: "Prioritised remediation actions" },
@@ -464,7 +464,11 @@ function FilterBar({ projectId }: { projectId: string }) {
 
 // ── Main Component ─────────────────────────────────────────────────────────────
 
-export default function ReportsClient({ projectId, projectName = "", initialReports = [] }: Props) {
+export default function ReportsClient(props:Props) {
+  return <ReportProvider key={props.projectId} initialReports={props.initialReports??[]}><ReportsView {...props}/></ReportProvider>;
+}
+function ReportsView({projectId,projectName=""}:Props){
+  const reportsStore=useScopedReportsStore();
   const {
     pagedReports, totalFiltered,
     page, limit, totalPages, hasNextPage, hasPrevPage,
@@ -476,14 +480,6 @@ export default function ReportsClient({ projectId, projectName = "", initialRepo
   const [panelOpen,   setPanelOpen]   = useState(false);
   const [detailReport, setDetailReport] = useState<ReportRow | null>(null);
   const [exportMenuId, setExportMenuId] = useState<string | null>(null);
-
-  // Seed store with SSR data on first render
-  useEffect(() => {
-    if (initialReports && initialReports.length > 0 && reportsStore.getState().reports.length === 0) {
-      reportsStore.setReports(initialReports);
-      reportsStore.setTotal(initialReports.length);
-    }
-  }, [initialReports]);
 
   // Close export menu on outside click
   useEffect(() => {
@@ -499,7 +495,7 @@ export default function ReportsClient({ projectId, projectName = "", initialRepo
       <div className="flex items-start justify-between mb-4">
         <div>
           <h1 className="text-lg font-bold text-foreground">Reports</h1>
-          <p className="text-muted text-xs mt-0.5">AI-generated security investigation reports</p>
+          <p className="text-muted text-xs mt-0.5">Local evidence-based security investigation reports</p>
         </div>
         <div className="flex items-center gap-2">
           <button onClick={refresh} disabled={loading} title="Refresh"

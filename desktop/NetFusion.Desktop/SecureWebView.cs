@@ -118,10 +118,13 @@ internal sealed class SecureWebView
                     foreach (char ch in Path.GetInvalidFileNameChars())
                         suggested = suggested.Replace(ch, '_');
                     if (string.IsNullOrWhiteSpace(suggested)) suggested = "netfusion-export";
+                    bool pdf = string.Equals(e.DownloadOperation.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase);
+                    if (pdf && !suggested.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) suggested += ".pdf";
+                    string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
                     using var dialog = new SaveFileDialog {
                         Title = "Save local NetFusion export", FileName = suggested,
                         OverwritePrompt = true, CheckPathExists = true,
-                        AddExtension = false, ValidateNames = true, Filter = "All files (*.*)|*.*"
+                        AddExtension = pdf, DefaultExt=pdf ? "pdf" : "", ValidateNames = true, InitialDirectory=Directory.Exists(downloads)?downloads:Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Filter=pdf?"PDF report (*.pdf)|*.pdf":"All files (*.*)|*.*"
                     };
                     if (owner.IsDisposed || !Trusted() || dialog.ShowDialog(owner) != DialogResult.OK || !Trusted())
                         e.Cancel = true;

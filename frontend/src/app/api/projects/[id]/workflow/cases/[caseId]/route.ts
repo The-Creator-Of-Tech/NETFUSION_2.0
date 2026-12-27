@@ -1,19 +1,5 @@
-import { NextRequest } from 'next/server';
-import { proxyWorkflow } from '../../_proxy';
-
-interface Params { params: Promise<{ id: string; caseId: string }> }
-
-export async function GET(req: NextRequest, { params: promisedParams }: Params) {
-  const params=await promisedParams;
-  return proxyWorkflow(req, params.id);
-}
-
-export async function PATCH(req: NextRequest, { params: promisedParams }: Params) {
-  const params=await promisedParams;
-  return proxyWorkflow(req, params.id);
-}
-
-export async function DELETE(req: NextRequest, { params: promisedParams }: Params) {
-  const params=await promisedParams;
-  return proxyWorkflow(req, params.id);
-}
+import {manualCaseRoute} from "@/lib/manual-cases";
+type Context={params:Promise<{id:string;caseId:string}>};
+export async function GET(req:Request,ctx:Context){return manualCaseRoute(req,await ctx.params,"read");}
+export async function PATCH(req:Request,ctx:Context){return manualCaseRoute(req,await ctx.params,"update");}
+export async function DELETE(){return Response.json({error:"Case history is retained; close cases or mark tasks skipped."},{status:405});}

@@ -7,10 +7,11 @@
  */
 
 import { useEffect, useCallback } from 'react';
-import { reportsStore } from '../store/reports';
+import { useScopedReportsStore } from './report-context';
 import type { ReportDetail } from '../types/reports';
 
 export function useReport(reportId: string | null) {
+  const reportsStore=useScopedReportsStore();
   const state = reportsStore.useStore();
 
   // If we have a reportId, try to find it in the list and populate selectedReport
@@ -25,11 +26,11 @@ export function useReport(reportId: string | null) {
       // but this allows detail navigation to work even without a separate endpoint.
       reportsStore.setSelectedReport(found as unknown as ReportDetail);
     }
-  }, [reportId, state.reports]);
+  }, [reportId, state.reports,reportsStore]);
 
   const select = useCallback((report: ReportDetail | null) => {
     reportsStore.setSelectedReport(report);
-  }, []);
+  }, [reportsStore]);
 
   return {
     report: state.selectedReport,

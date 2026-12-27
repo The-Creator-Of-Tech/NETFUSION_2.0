@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState,useEffect } from "react";
 import Link from "next/link";
 import { useCaseFlows } from "@/hooks/useCaseFlows";
 import { usePagination } from "@/hooks/usePagination";
-import type { CasePriority, CaseStatus, CaseFlow } from "@/types/api";
+import type { CasePriority, CaseStatus, CaseFlow, CreateCaseRequest, TaskStatus } from "@/types/api";
 
 export interface EvidenceCaseDraft{title:string;description:string;source:string}
 interface Props { projectId: string; editable?:boolean;draftContext?:EvidenceCaseDraft }
@@ -25,8 +25,7 @@ const PRIORITY_STYLE: Record<string, string> = {
 const STATUSES: CaseStatus[] = ["open","in_progress","pending","resolved","closed","reopened"];
 const PRIORITIES: CasePriority[] = ["critical","high","medium","low"];
 
-function CreateCaseModal({ projectId, onClose, onCreate,context }: { projectId: string; onClose: () => void; onCreate: () => void;context?:EvidenceCaseDraft }) {
-  const { create } = useCaseFlows(projectId);
+function CreateCaseModal({ create, onClose, onCreate,context }: { create:(b:CreateCaseRequest)=>Promise<CaseFlow>; onClose: () => void; onCreate: () => void;context?:EvidenceCaseDraft }) {
   const [title, setTitle] = useState(context?.title??"");
   const [desc, setDesc] = useState(context?.description??"");
   const [priority, setPriority] = useState<CasePriority>("medium");
@@ -78,14 +77,13 @@ function CreateCaseModal({ projectId, onClose, onCreate,context }: { projectId: 
 }
 
 export default function CaseFlowClient({ projectId,editable=true,draftContext }: Props) {
-  const { cases, loading, error, refresh, close, reopen, update, select, selected } = useCaseFlows(projectId);
+  const { cases, loading, error, refresh, close, reopen, update, select, selected,create,addTask,addNote,updateTask,mutationError,saving } = useCaseFlows(projectId);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [priorityFilter, setPriorityFilter] = useState("ALL");
   const [showCreate, setShowCreate] = useState(Boolean(editable&&draftContext));
   const [addingNote, setAddingNote] = useState(false);
   const [noteContent, setNoteContent] = useState("");
-  const { addNote, addTask } = useCaseFlows(projectId);
   const [taskTitle, setTaskTitle] = useState("");
 
   const filtered = cases.filter(c => {
@@ -97,9 +95,10 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
   });
 
   const pagination = usePagination({ initialLimit: 20, initialTotal: filtered.length });
+  useEffect(()=>pagination.setTotal(filtered.length),[filtered.length,pagination.setTotal]);
   const paginated = filtered.slice(pagination.offset, pagination.offset + pagination.limit);
 
-  const openCount = cases.filter(c => c.status === 'open' || c.status === 'in_progress').length;
+  const openCount = cases.filter(c => c.status !== 'closed' && c.status !== 'resolved').length;
   const closedCount = cases.filter(c => c.status === 'closed' || c.status === 'resolved').length;
 
   if (loading) return (
@@ -118,7 +117,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
 
   return (
     <div className="p-6">
-      {showCreate && <CreateCaseModal context={draftContext} projectId={projectId} onClose={() => setShowCreate(false)} onCreate={() => setShowCreate(false)} />}
+      {showCreate && <CreateCaseModal context={draftContext} create={create} onClose={() => setShowCreate(false)} onCreate={() => setShowCreate(false)} />}
       <div className="flex items-start justify-between mb-5">
         <div>
           <h1 className="text-lg font-bold text-foreground">Case Flow</h1>
@@ -130,6 +129,8 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
         </div>
       </div>
 
+      {mutationError&&<p role="alert" className="text-danger text-sm">{mutationError}</p>}
+      <p className="text-muted text-xs mb-3">Manual investigation records; legacy workflow-engine records remain separate. <a className="text-accent underline" href={`/api/projects/${encodeURIComponent(projectId)}/workflow/cases/legacy?page=1`}>Export first 50 legacy records (read-only)</a>.</p>
       {cases.length === 0 ? (
         <div className="flex flex-col items-center justify-center min-h-[40vh] text-center">
           <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-border flex items-center justify-center mb-4 text-2xl">📁</div>
@@ -191,10 +192,10 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
                           <td className="px-4 py-3 text-right" onClick={e => e.stopPropagation()}>
                             <div className="flex items-center justify-end gap-1">
                               {(c.status !== 'closed' && c.status !== 'resolved') && (
-                                <button disabled={!editable} onClick={()=>{if(editable)void close(c.id);}} title="Close" className="p-1.5 text-xs text-muted hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all">✓</button>
+                                <button disabled={!editable||saving} onClick={()=>{if(editable)void close(c.id).catch(()=>{});}} title="Close" className="p-1.5 text-xs text-muted hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all">✓</button>
                               )}
                               {(c.status === 'closed' || c.status === 'resolved') && (
-                                <button disabled={!editable} onClick={()=>{if(editable)void reopen(c.id);}} title="Reopen" className="p-1.5 text-xs text-muted hover:text-green-400 hover:bg-green-500/10 rounded-lg transition-all">↺</button>
+                                <button disabled={!editable||saving} onClick={()=>{if(editable)void reopen(c.id).catch(()=>{});}} title="Reopen" className="p-1.5 text-xs text-muted hover:text-green-400 hover:bg-green-500/10 rounded-lg transition-all">↺</button>
                               )}
                             </div>
                           </td>
@@ -229,7 +230,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
                 {/* Change status */}
                 <div>
                   <p className="text-[10px] font-bold text-muted/50 uppercase tracking-widest mb-1.5">Change Status</p>
-                  <select defaultValue={selected.status} onChange={e => update(selected.id, { status: e.target.value as CaseStatus })} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
+                  <select value={selected.status} disabled={!editable||saving} onChange={e=>{void update(selected.id,{status:e.target.value as CaseStatus}).catch(()=>{});}} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent">
                     {STATUSES.map(s => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
                   </select>
                 </div>
@@ -239,25 +240,25 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
                   {selected.tasks.map(t => (
                     <div key={t.id} className="flex items-center gap-2 py-1 text-xs">
                       <span className={`w-2 h-2 rounded-full ${t.status === 'done' ? 'bg-green-400' : t.status === 'in_progress' ? 'bg-yellow-400' : 'bg-muted'}`} />
-                      <span className={t.status === 'done' ? 'line-through text-muted' : 'text-foreground'}>{t.title}</span>
+                      <span className={t.status === 'done' ? 'line-through text-muted' : 'text-foreground'}>{t.title}</span><select aria-label={`Status for ${t.title}`} value={t.status} disabled={!editable||saving} onChange={e=>{void updateTask(selected.id,t.id,{status:e.target.value as TaskStatus}).catch(()=>{});}}>{["todo","in_progress","done","skipped"].map(s=><option key={s} value={s}>{s}</option>)}</select>
                     </div>
                   ))}
                   <div className="flex gap-2 mt-2">
                     <input value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="New task title..." className="flex-1 bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent" />
-                    <button disabled={!editable} onClick={async () => { if (editable&&taskTitle.trim()) { await addTask(selected.id, { title: taskTitle.trim() }); setTaskTitle(""); } }} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Add</button>
+                    <button disabled={!editable} onClick={async () => { if (editable&&taskTitle.trim()) { try{await addTask(selected.id,{title:taskTitle.trim()});setTaskTitle("");}catch{} } }} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Add</button>
                   </div>
                 </div>
                 {/* Notes */}
                 <div>
                   <p className="text-[10px] font-bold text-muted/50 uppercase tracking-widest mb-1.5">Notes ({selected.notes.length})</p>
                   {selected.notes.map(n => (
-                    <div key={n.id} className="bg-surface-2 rounded-lg p-2 mb-1 text-xs text-foreground">{n.content}</div>
+                    <div key={n.id} className="bg-surface-2 rounded-lg p-2 mb-1 text-xs text-foreground"><p className="text-muted">{n.authorName??"Unknown author"} · {new Date(n.createdAt).toLocaleString()}</p>{n.content}</div>
                   ))}
                   {addingNote ? (
                     <div className="space-y-2">
                       <textarea value={noteContent} onChange={e => setNoteContent(e.target.value)} rows={2} className="w-full bg-surface-2 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent resize-none" placeholder="Write a note..." />
                       <div className="flex gap-1">
-                        <button disabled={!editable} onClick={async () => { if (editable&&noteContent.trim()) { await addNote(selected.id, { content: noteContent.trim() }); setNoteContent(""); setAddingNote(false); }}} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Save</button>
+                        <button disabled={!editable} onClick={async () => { if (editable&&noteContent.trim()) { try{await addNote(selected.id,{content:noteContent.trim()});setNoteContent("");setAddingNote(false);}catch{} }}} className="px-2 py-1 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all">Save</button>
                         <button onClick={() => { setAddingNote(false); setNoteContent(""); }} className="px-2 py-1 text-xs border border-border rounded-lg text-muted hover:text-foreground transition-colors">Cancel</button>
                       </div>
                     </div>

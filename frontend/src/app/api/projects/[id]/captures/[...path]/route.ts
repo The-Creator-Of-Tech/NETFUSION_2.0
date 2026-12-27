@@ -18,6 +18,7 @@ async function proxy(req: Request, { params }: {params: Promise<{id: string; pat
     const read = req.method === "GET" && (
       ["captures", "interfaces", "live"].includes(route) ||
       new RegExp("^captures/" + hash + "(?:/(?:frames|traffic|download|history))?$").test(route) ||
+      new RegExp("^captures/" + hash + "/identity/[1-9][0-9]{0,5}/(?:source|destination)$").test(route) ||
       new RegExp("^live/" + session + "(?:/frames)?$").test(route)
     );
     const upload = req.method === "POST" && route === "import";

@@ -1,9 +1,1 @@
-import { NextRequest } from 'next/server';
-import { proxyWorkflow } from '../../../../_proxy';
-
-interface Params { params: Promise<{ id: string; caseId: string; noteId: string }> }
-
-export async function DELETE(req: NextRequest, { params: promisedParams }: Params) {
-  const params=await promisedParams;
-  return proxyWorkflow(req, params.id);
-}
+export async function DELETE(){return Response.json({error:"Case history is retained; close cases or mark tasks skipped."},{status:405});}
