@@ -1,10 +1,12 @@
 """Offline synthetic release promotion checks. No network, no publication."""
 import hashlib
 import io
+import os
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
 import zipfile
 
 release = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/publish-source-bootstrap.py"))
@@ -104,9 +106,11 @@ class ArtifactVerification(unittest.TestCase):
 class GateVerification(unittest.TestCase):
     def test_native_exception_requires_exact_failed_step_and_missing_driver_log(self):
         job = {"conclusion": "failure", "steps": [{"name": release["NPCAP_STEP"], "conclusion": "failure"}]}
-        release["verify_native_exception"](job, release["NPCAP_BLOCK"] + " test")
+        release["verify_native_exception"](job, "2026-12-26T19:26:41.7210284Z " + release["NPCAP_BLOCK"] + "; OEM is required for unattended installation. No free silent install attempted.")
         with self.assertRaisesRegex(ValueError, "licensed-host"):
             release["verify_native_exception"](job, "A real capture regression failed")
+        with self.assertRaisesRegex(ValueError, "licensed-host"):
+            release["verify_native_exception"](job, release["NPCAP_BLOCK"] + " is only printed source code")
         job["steps"].append({"name": "Other failed test", "conclusion": "failure"})
         with self.assertRaisesRegex(ValueError, "licensed-host"):
             release["verify_native_exception"](job, release["NPCAP_BLOCK"])
@@ -125,6 +129,58 @@ class GateVerification(unittest.TestCase):
             self.assertEqual(release["latest_run"]("desktop.yml", sha)["id"], 2)
         finally:
             functions["api"] = original
+
+
+
+class DownloadVerification(unittest.TestCase):
+    def fake_response(self, status, body=b"", location=""):
+        response = Mock()
+        response.status = status
+        response.getheader.return_value = location
+        stream = io.BytesIO(body)
+        response.read.side_effect = stream.read
+        return response
+
+    def download(self, first, second, limit=64):
+        connections = [Mock(), Mock()]
+        connections[0].getresponse.return_value = first
+        connections[1].getresponse.return_value = second
+        out = io.BytesIO()
+        with patch.dict(os.environ, {"GH_TOKEN": "synthetic-token"}), patch(
+            "http.client.HTTPSConnection", side_effect=connections
+        ) as connect:
+            size = release["download_action_file"]("actions/jobs/123/logs", out, limit)
+        return size, out.getvalue(), connections, connect
+
+    def test_exact_two_hop_has_token_only_at_api(self):
+        first = self.fake_response(302, location="https://example.blob.core.windows.net/log?sig=synthetic")
+        second = self.fake_response(200, b"expected log")
+        size, body, conns, connect = self.download(first, second)
+        self.assertEqual((size, body), (12, b"expected log"))
+        self.assertEqual(connect.call_args_list[0].args, ("api.github.com",))
+        self.assertEqual(connect.call_args_list[1].args, ("example.blob.core.windows.net",))
+        self.assertEqual(conns[0].request.call_args.kwargs["headers"]["Authorization"], "Bearer synthetic-token")
+        self.assertNotIn("Authorization", conns[1].request.call_args.kwargs["headers"])
+        self.assertEqual(conns[1].request.call_args.args, ("GET", "/log?sig=synthetic"))
+
+    def test_rejects_untrusted_redirect_http_and_userinfo(self):
+        for url in ("https://evil.example/log?sig=x", "http://a.blob.core.windows.net/log?sig=x",
+                    "https://evil@a.blob.core.windows.net/log?sig=x",
+                    "https://a.blob.core.windows.net.evil.com/log?sig=x"):
+            with self.assertRaisesRegex(ValueError, "destination"):
+                self.download(self.fake_response(302, location=url), self.fake_response(200, b"log"))
+
+    def test_rejects_nonredirect_or_further_redirect(self):
+        signed = "https://a.blob.core.windows.net/log?sig=x"
+        with self.assertRaisesRegex(ValueError, "HTTP 403"):
+            self.download(self.fake_response(403), self.fake_response(200, b"log"))
+        with self.assertRaisesRegex(ValueError, "HTTP 302"):
+            self.download(self.fake_response(302, location=signed), self.fake_response(302, location=signed))
+
+    def test_rejects_over_limit(self):
+        first = self.fake_response(302, location="https://a.blob.core.windows.net/log?sig=x")
+        with self.assertRaisesRegex(ValueError, "allowed size"):
+            self.download(first, self.fake_response(200, b"x"*5), limit=4)
 
 
 if __name__ == "__main__":
