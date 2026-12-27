@@ -82,7 +82,7 @@ def main():
             page.get_by_role("button",name="+ New Case").click()
             page.get_by_placeholder("Case title...").fill(name)
             page.get_by_placeholder("Optional...").fill("Fixture only; not a real incident")
-            page.get_by_role("button",name="Create Case",exact=True).last.click()
+            page.get_by_role("dialog",name="New Case").get_by_role("button",name="Create Case",exact=True).click()
             case_row=page.get_by_role("row").filter(has_text=name)
             expect(case_row).to_be_visible(timeout=20000)
             case_row.click()

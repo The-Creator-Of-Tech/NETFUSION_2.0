@@ -151,7 +151,7 @@ def run():
             assert "Not a confirmed incident" in page.get_by_placeholder("Optional...").input_value()
             assert "line SHA-256" in page.get_by_placeholder("Optional...").input_value()
             title=page.get_by_placeholder("Case title...").input_value()
-            page.get_by_role("button",name="Create Case",exact=True).last.click()
+            page.get_by_role("dialog",name="New Case").get_by_role("button",name="Create Case",exact=True).click()
             expect(page.get_by_role("row").filter(has_text=title).first).to_be_visible(timeout=20000)
 
             assert not errors,"Browser JavaScript errors were recorded"

@@ -42,7 +42,7 @@ function CreateCaseModal({ create, onClose, onCreate,context }: { create:(b:Crea
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div role="dialog" aria-modal="true" aria-label="New Case" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="bg-surface border border-border rounded-2xl w-full max-w-md p-6">
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-base font-bold text-foreground">New Case</h2>
@@ -125,7 +125,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
         </div>
         <div className="flex gap-2">
           <button onClick={refresh} className="px-3 py-2 text-xs border border-border rounded-lg text-muted hover:text-foreground hover:bg-surface-2 transition-all">Refresh</button>
-          {editable&&<button onClick={() => setShowCreate(true)} className="px-3 py-2 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all font-semibold">+ New Case</button>}
+          {editable&&!showCreate&&<button onClick={() => setShowCreate(true)} className="px-3 py-2 text-xs bg-accent text-white rounded-lg hover:bg-accent/80 transition-all font-semibold">+ New Case</button>}
         </div>
       </div>
 
@@ -136,7 +136,7 @@ export default function CaseFlowClient({ projectId,editable=true,draftContext }:
           <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-border flex items-center justify-center mb-4 text-2xl">📁</div>
           <p className="text-foreground font-medium mb-1">No Cases Open</p>
           <p className="text-muted text-sm max-w-xs mb-4">Record reviewed evidence, assign tasks and document decisions in an authorized case.</p>
-          {editable&&<button onClick={() => setShowCreate(true)} className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent/80 transition-all">Create Case</button>}
+          {editable&&!showCreate&&<button onClick={() => setShowCreate(true)} className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent/80 transition-all">Create Case</button>}
         </div>
       ) : (
         <>
