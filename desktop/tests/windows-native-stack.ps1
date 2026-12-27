@@ -16,6 +16,7 @@ param(
     # Tests ONLY the previously supported CLI service entrypoint, never
     # desktop startup or native-capture readiness. This is a separate CI job.
     [switch]$ServiceOnlyOffline,
+    [switch]$DesktopOffline,
     [string]$PrebuiltResources,
     [string]$PrebuiltSmokeExe
 )
@@ -27,6 +28,7 @@ if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
     throw 'This acceptance script is confined to disposable GitHub-hosted Windows runners.'
 }
 
+if ($ServiceOnlyOffline -and $DesktopOffline) { throw "Choose exactly one test profile." }
 if ([bool]$PrebuiltResources -ne [bool]$PrebuiltSmokeExe -or ($PrebuiltResources -and -not $ServiceOnlyOffline)) {
     throw 'Prebuilt resources and smoke executable must both be supplied in service-only mode.'
 }
@@ -452,17 +454,27 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     }
     # First launch installs pinned dependencies, provisions the database and
     # builds Next. Redirect streams so generated secrets are not printed.
-    $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
+    $smokeMode = if ($DesktopOffline) { '--native-offline-start-smoke' } else { '--native-start-smoke' }
+    $appChild = Spawn-Process $desktopExe @($smokeMode, $repo, $readyMarker) $repo
     Wait-DesktopReady $appChild $readyMarker
 
     # Real HTTP acceptance, authenticated to the fresh local owner, using
     # fictional telemetry, golden offline captures and real, authorized isolated
     # loopback traffic only. No external targets, scan, external API or Docker.
     Invoke-Checked $python @('scripts/smoke.py')
+    if ($DesktopOffline) {
+        $handoffProof = Join-Path $fixture 'offline-handoff.json'
+        Invoke-Checked $python @('scripts/analyst_smoke.py','--disposable-pilot')
+        Invoke-Checked $python @('scripts/analyst_pivot_smoke.py','--disposable-pilot')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--offline-profile')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--pdf-only','--offline-profile')
+        Invoke-Checked $python @('scripts/offline_profile_smoke.py','--disposable-pilot','--proof',$handoffProof)
+    } else {
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--actual-loopback', '--loopback-proof', $loopbackProof)
     Invoke-Checked $python @('scripts/analyst_pivot_smoke.py', '--disposable-pilot')
     Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--actual-bounded-loopback')
     Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--pdf-only')
+    }
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
@@ -470,18 +482,28 @@ CREATE DATABASE netfusion2_backend OWNER netfusion_ci_$tag;
     # and local evidence store. Verify persisted actual Npcap artifacts via a
     # fresh authenticated session; never re-upload captures after shutdown.
     $readyMarker = Join-Path $fixture 'desktop-native-restarted.ready'
-    $appChild = Spawn-Process $desktopExe @('--native-start-smoke', $repo, $readyMarker) $repo
+    $appChild = Spawn-Process $desktopExe @($smokeMode, $repo, $readyMarker) $repo
     Wait-DesktopReady $appChild $readyMarker
+    if ($DesktopOffline) {
+        Invoke-Checked $python @('scripts/analyst_smoke.py','--disposable-pilot','--verify-cli-persisted')
+        Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--verify-persisted','--offline-profile')
+        Invoke-Checked $python @('scripts/offline_profile_smoke.py','--disposable-pilot','--proof',$handoffProof,'--verify-persisted')
+    } else {
     Invoke-Checked $python @('scripts/analyst_smoke.py', '--disposable-pilot', '--verify-loopback-proof', $loopbackProof)
     Invoke-Checked $python @('scripts/restored_capabilities_smoke.py','--disposable-pilot','--proof',$restoredProof,'--verify-persisted')
+    }
     Stop-DesktopAndAssert $appChild $readyMarker
     Stop-Owned $appChild
     $appChild = $null
-    Remove-Item -LiteralPath $loopbackProof
+    if (-not $DesktopOffline) { Remove-Item -LiteralPath $loopbackProof }
     # DB fixtures are independent of the desktop job and must stay reachable.
     Wait-Loopback $mysqlPort 'Independent MySQL fixture' $mysqlChild
     Wait-Loopback $pgPort 'Independent PostgreSQL fixture'
+    if ($DesktopOffline) {
+        Write-Host 'PASS actual Windows desktop-owned offline lifecycle: decoder, authenticated retained evidence and handoff, active collection denied, restart and data persistence. No physical capture validation.'
+    } else {
     Write-Host 'PASS actual Windows desktop lifecycle and native services: auth, golden PCAP comparison, actual Npcap evidence/review/report retained across clean restart, independent evidence pivot, external DBs retained.'
+    }
 } catch {
     if ($serviceChild) {
         foreach ($log in @($serviceChild.OutFile, $serviceChild.ErrFile)) {

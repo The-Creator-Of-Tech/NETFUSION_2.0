@@ -1,7 +1,8 @@
 import { requireProjectPage } from "@/lib/project-page-access";
 import { prisma } from "@/lib/prisma";
-import { redirect } from "next/navigation";
 import ScansPageClient from "@/components/ScansPageClient";
+
+export const dynamic = "force-dynamic";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -9,7 +10,7 @@ interface Props {
 
 export default async function ProjectScansPage({ params: promisedParams }: Props) {
   const params=await promisedParams;
-  const {session,role} = await requireProjectPage(params.id);
+  const {role} = await requireProjectPage(params.id);
 
   // Pre-fetch scan history so there's no client-side loading flash
   const scans = await prisma.scan.findMany({
@@ -28,6 +29,7 @@ export default async function ProjectScansPage({ params: promisedParams }: Props
     <ScansPageClient
       projectId={params.id}
       editable={role!=="VIEWER"}
+      offline={process.env.NETFUSION_LAUNCH_PROFILE==="offline"}
       initialScans={serialized}
     />
   );

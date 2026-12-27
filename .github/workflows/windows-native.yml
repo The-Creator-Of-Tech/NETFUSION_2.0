@@ -64,6 +64,42 @@ jobs:
       - name: Real managed source build, strict receipt, authenticated APIs and offline repeat start
         shell: pwsh
         run: ./desktop/tests/windows-native-stack.ps1 -ServiceOnlyOffline
+  windows-desktop-offline:
+    # Actual desktop-owned offline startup on the disposable hosted runner;
+    # no licensed Npcap install or any live capture operation in this job.
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.405"
+      - name: Install signed pinned Wireshark for offline PCAP decoding
+        shell: pwsh
+        run: ./desktop/tests/install-ci-tshark.ps1
+      - name: Confirm no Npcap driver or API files on disposable host
+        shell: pwsh
+        run: |
+          ./desktop/tests/verify-npcap-host.ps1 -HostedInventoryOnly
+          if ((Get-Service -Name npcap -ErrorAction SilentlyContinue) -or
+              (Test-Path (Join-Path $env:SystemRoot 'System32/drivers/npcap.sys')) -or
+              (Test-Path (Join-Path $env:SystemRoot 'System32/Npcap/wpcap.dll')) -or
+              (Test-Path (Join-Path $env:SystemRoot 'System32/Npcap/Packet.dll'))) {
+            throw 'Offline acceptance requires an untouched hosted runner without Npcap. No driver removal will be attempted.'
+          }
+          Write-Host 'PASS no Npcap service or expected driver/API files present (read-only inventory).'
+      - name: Explicit desktop offline profile, authenticated evidence handoff and restart
+        shell: pwsh
+        run: ./desktop/tests/windows-native-stack.ps1 -DesktopOffline
   windows-native:
     runs-on: windows-2025
     timeout-minutes: 75

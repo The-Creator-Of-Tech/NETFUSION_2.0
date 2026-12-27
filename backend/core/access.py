@@ -19,6 +19,70 @@ import uuid
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
+# Set by trusted private launcher before any dotenv configuration is read.
+# Never derive this from an HTTP request or browser state.
+LAUNCH_PROFILE = os.environ.get("NETFUSION_LAUNCH_PROFILE", "live")
+if LAUNCH_PROFILE not in {"live", "offline"}:
+    raise RuntimeError("Invalid launch profile")
+
+# The offline profile is a closed allowlist of current registered routes.
+# A new route must be explicitly reviewed before it can run offline.
+OFFLINE_ROUTES = frozenset(
+    [("GET", path) for path in (
+        "/health/readiness",
+        "/capture-workbench/captures",
+        "/capture-workbench/captures/{capture_id}",
+        "/capture-workbench/captures/{capture_id}/frames",
+        "/capture-workbench/captures/{capture_id}/identity/{frame_number}/{side}",
+        "/capture-workbench/captures/{capture_id}/history",
+        "/capture-workbench/captures/{capture_id}/traffic",
+        "/capture-workbench/captures/{capture_id}/download",
+        "/capture-workbench/live",
+        "/capture-workbench/live/{session_id}",
+        "/capture-workbench/live/{session_id}/frames",
+        "/evidence/comparisons",
+        "/evidence/compare/{comparison_id}",
+        "/evidence/compare/{comparison_id}/dispositions",
+        "/endpoint/imports",
+        "/endpoint/imports/{archive_id}",
+        "/endpoint/imports/{archive_id}/detections",
+        "/endpoint/imports/{archive_id}/detections/{lead_id}",
+        "/endpoint/inbox",
+        "/ingestion/jobs",
+        "/telemetry/imports",
+        "/telemetry/imports/{archive_id}",
+        "/telemetry/imports/{archive_id}/line/{line_number}",
+        "/telemetry/pivot", "/telemetry/correlate", "/telemetry/report",
+        "/telemetry/inbox",
+        "/catalog/datasets", "/catalog/datasets/{dataset_id}/source",
+        "/catalog/search", "/catalog/graph",
+        "/api/v2/workflow/case-flow/",
+        "/review-workflow/dashboard", "/review-workflow/evidence",
+        "/review-workflow/playbooks", "/review-workflow/rules",
+        "/review-workflow/automations", "/review-workflow/executions",
+        "/review-workflow/executions/{ident}",
+    )] + [("POST", path) for path in (
+        "/capture-workbench/import", "/evidence/compare", "/endpoint/import",
+        "/ingestion/submit", "/ingestion/jobs/{job_id}/process",
+        "/telemetry/import", "/catalog/import/{source}",
+        "/review-workflow/playbooks", "/review-workflow/playbooks/{ident}/approve",
+        "/review-workflow/rules", "/review-workflow/rules/evaluate",
+        "/review-workflow/automations", "/review-workflow/automations/{ident}/run",
+        "/review-workflow/executions/{ident}/tasks/{number}",
+        "/review-workflow/executions/{ident}/cancel",
+    )] + [("PUT", path) for path in (
+        "/evidence/compare/{comparison_id}/dispositions/{finding_id}",
+        "/telemetry/alerts/{alert_id}/review",
+        "/review-workflow/playbooks/{ident}",
+    )]
+)
+
+
+def require_live_profile():
+    if LAUNCH_PROFILE != "live":
+        raise HTTPException(403, "Unavailable in offline investigation profile")
+
+
 MAX_UPLOAD = 32 * 1024 * 1024
 MAX_COMPARE_UPLOAD = 24 * 1024 * 1024
 MAX_TELEMETRY_UPLOAD = 8 * 1024 * 1024
@@ -114,14 +178,18 @@ def install_boundary(app):
                     validate_project(value)
                 if key in {"userId","user_id","ownerId","createdBy","updatedBy"} and value.lower() != user:
                     raise HTTPException(403, "Actor not in authorized scope")
+            matched_path = None
             for route in app.routes:
                 match, child = route.matches(request.scope)
                 if match == Match.FULL:
+                    matched_path = getattr(route, "path", None)
                     params = child.get("path_params", {})
                     for key in ("projectId","project_id"):
                         if key in params:
                             validate_project(params[key])
                     break
+            if LAUNCH_PROFILE == "offline" and (request.method, matched_path) not in OFFLINE_ROUTES:
+                raise HTTPException(403, "Unavailable in offline investigation profile")
             path = request.url.path
             if path.startswith("/debug/"):
                 raise HTTPException(404, "Endpoint not available")
@@ -235,6 +303,7 @@ def install_boundary(app):
 
 def authorize_target(target: str) -> str:
     """Scan only one literal address in explicit owner-authorized CIDRs."""
+    require_live_profile()
     try:
         ip = ipaddress.ip_address(target.strip())
         cidrs = [ipaddress.ip_network(x.strip(), strict=True) for x in os.getenv("NETFUSION_ALLOWED_CIDRS", "").split(",") if x.strip()]

@@ -17,9 +17,10 @@ internal static class Program
             return ManagedSetup.ManagedDatabaseVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
         if (args.Length == 2 && args[0] == "--postgres-profile-smoke" && Path.IsPathFullyQualified(args[1]))
             return ManagedSetup.PostgresProfileVendorSmokeAsync(args[1]).GetAwaiter().GetResult() ? 0 : 1;
-        if (args.Length == 3 && args[0] == "--native-start-smoke" &&
+        if (args.Length == 3 && (args[0] == "--native-start-smoke" || args[0] == "--native-offline-start-smoke") &&
             Path.IsPathFullyQualified(args[1]) && Path.IsPathFullyQualified(args[2]))
-            return NativeStartSmokeAsync(args[1], args[2]).GetAwaiter().GetResult();
+            return NativeStartSmokeAsync(args[1], args[2], args[0] == "--native-offline-start-smoke"
+                ? StartupProfile.OfflineInvestigation : StartupProfile.LiveCapture).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--desktop-smoke" &&
             Path.IsPathFullyQualified(args[1]))
         {
@@ -59,13 +60,13 @@ internal static class Program
     }
 
 #if DESKTOP_SMOKE
-    private static async Task<int> NativeStartSmokeAsync(string root, string marker)
+    private static async Task<int> NativeStartSmokeAsync(string root, string marker, StartupProfile profile)
     {
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
             await using var lifecycle = new Lifecycle();
-            await lifecycle.StartAsync(root, timeout.Token);
+            await lifecycle.StartAsync(root, timeout.Token, profile);
             if (!lifecycle.IsRunning || !lifecycle.OwnsProcess) return 1;
             File.WriteAllText(marker, "ready");
             while (!File.Exists(marker + ".stop"))

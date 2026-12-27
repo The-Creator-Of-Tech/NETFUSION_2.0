@@ -17,7 +17,7 @@ import subprocess
 import time
 import threading
 import uuid
-from core.access import capture_dir, capture_usage, MAX_STORAGE
+from core.access import capture_dir, capture_usage, MAX_STORAGE, require_live_profile
 from fastapi import HTTPException
 
 from core.config import TSHARK_PATH
@@ -107,6 +107,7 @@ def clear_capture_state() -> None:
 
 def start_capture(interface_id: str) -> dict:
     global _capture_process, _capture_file
+    require_live_profile()
     with _capture_lock:
         if os.getenv("NETFUSION_ENABLE_LIVE_CAPTURE") != "1":
             raise HTTPException(403, "Live capture disabled; enable explicitly on the authorized collector")

@@ -6,6 +6,7 @@ namespace NetFusion.Desktop;
 internal sealed class PrerequisitesForm : Form
 {
     private readonly string? workspace;
+    private readonly bool live;
     private IReadOnlyList<PrerequisiteResult> results = [];
     private readonly ListView inventory = new() {
         Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
@@ -21,9 +22,10 @@ internal sealed class PrerequisitesForm : Form
     private bool busy, filling;
     private string? downloadDirectory;
 
-    internal PrerequisitesForm(string? workspace)
+    internal PrerequisitesForm(string? workspace, StartupProfile profile = StartupProfile.LiveCapture)
     {
         this.workspace = workspace;
+        live = profile == StartupProfile.LiveCapture;
         Text = "NetFusion 2.0 — Prerequisite checklist";
         ClientSize = new Size(1120, 690);
         MinimumSize = new Size(820, 540);
@@ -37,7 +39,8 @@ internal sealed class PrerequisitesForm : Form
         var title = new Label { Dock = DockStyle.Fill, Font = new Font("Segoe UI",18F,FontStyle.Bold),
             Text = "Check this Windows workstation" };
         var intro = new Label { Dock = DockStyle.Fill, Text =
-            "Read-only version inventory. TShark and Npcap are required; Nmap is optional. Select TShark in the Wireshark installer and obtain Npcap separately from its official vendor page (Free/OEM license terms apply). Required downloadable missing packages are preselected. " +
+            (live ? "Read-only version inventory. TShark and Npcap are required; Nmap is optional. Select TShark in the Wireshark installer and obtain Npcap separately from its official vendor page (Free/OEM license terms apply). Required downloadable missing packages are preselected. "
+                 : "Offline investigation inventory. TShark is required. Npcap is not inspected or required in this profile. No capture or active scans. Select TShark and skip the optional driver if offered by the vendor installer. ") +
             "Downloads use Microsoft WinGet or a fixed checksum-verified Wireshark installer, not installation. Installers are not executed and license prompts are yours. " +
             "Verified catalog pins can lag current vendor security patches; use official vendor pages for newer releases." };
         inventory.Columns.Add("Component",280);
@@ -102,7 +105,7 @@ internal sealed class PrerequisitesForm : Form
         status.Text = "Reading installed program metadata; no software is executed by the inventory.";
         try
         {
-            results = await Task.Run(() => PrerequisiteInventory.Check(workspace));
+            results = await Task.Run(() => PrerequisiteInventory.Check(workspace, inspectNpcap: live));
             filling = true;
             inventory.BeginUpdate();
             try
@@ -169,7 +172,7 @@ internal sealed class PrerequisitesForm : Form
         {
             // Recheck before side effects; never download an installed,
             // incompatible or ambiguous item from stale checklist results.
-            var latest = await Task.Run(() => PrerequisiteInventory.Check(workspace));
+            var latest = await Task.Run(() => PrerequisiteInventory.Check(workspace, inspectNpcap: live));
             var plan = PrerequisiteCatalog.PlanDownloads(latest, selected);
             if (plan.Count == 0) { status.Text = "No selected item remains eligible. Recheck the inventory."; return; }
             string? winget = null;

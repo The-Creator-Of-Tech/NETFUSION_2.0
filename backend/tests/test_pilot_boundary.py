@@ -100,3 +100,30 @@ def test_threat_reasoning_abstains_without_verified_provenance():
     assert result.attack_chain.stages==[]
     assert service.memory.get_memory("empty-test") is None
     assert RiskEngine().calculate_risk([]).weighted_total_score is None
+
+
+def test_offline_profile_allowlist_matches_real_registered_routes(client, headers, monkeypatch):
+    import main
+    from core import access
+    registered = {(method, route.path) for route in main.app.routes
+                  for method in (getattr(route, "methods", None) or ())}
+    assert access.OFFLINE_ROUTES <= registered
+    monkeypatch.setattr(access, "LAUNCH_PROFILE", "offline")
+    monkeypatch.setattr(main, "LAUNCH_PROFILE", "offline")
+    monkeypatch.setenv("NETFUSION_ENABLE_BOUNDED_CAPTURE", "1")
+    monkeypatch.setenv("NETFUSION_ENABLE_LIVE_CAPTURE", "1")
+    monkeypatch.setenv("NETFUSION_ALLOW_EXTERNAL_LOOKUPS", "1")
+    monkeypatch.setenv("NETFUSION_ALLOW_EXTERNAL_AI", "1")
+    def forbidden(*args, **kwargs):
+        raise AssertionError("active action must not be dispatched")
+    monkeypatch.setattr(main.packet_service, "list_interfaces", forbidden)
+    assert client.get("/capture/interfaces", headers=headers).status_code == 403
+    assert client.get("/capture-workbench/interfaces", headers=headers).status_code == 403
+    assert client.post("/capture-workbench/live/start", headers=headers, json={}).status_code == 403
+    assert client.post("/scan", headers=headers, json={}).status_code == 403
+    assert client.post("/ai/detective", headers=headers, json={}).status_code == 403
+    assert client.get("/ip/info", headers=headers).status_code == 403
+    # Previously retained/imported source access remains usable.
+    assert client.get("/telemetry/imports", headers=headers).status_code == 200
+    assert client.get("/endpoint/imports", headers=headers).status_code == 200
+    assert client.get("/telemetry/imports").status_code == 401

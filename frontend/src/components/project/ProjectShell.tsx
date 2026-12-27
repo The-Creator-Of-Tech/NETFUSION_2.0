@@ -10,6 +10,7 @@ interface Props {
   children:React.ReactNode;
 }
 export default function ProjectShell({project,currentUser,children}:Props) {
+  const offline=process.env.NETFUSION_LAUNCH_PROFILE==="offline";
   return <div className="flex flex-col h-[100dvh] bg-background text-foreground overflow-hidden">
     <header className="nf-header px-3 sm:px-6 flex items-center justify-between shrink-0 gap-3 z-20">
       <div className="flex items-center gap-3 min-w-0"><Link href="/dashboard" aria-label="NetFusion investigations"><Brand/></Link>
@@ -22,8 +23,9 @@ export default function ProjectShell({project,currentUser,children}:Props) {
         <form action={async()=>{"use server";await signOut({redirectTo:"/login"});}}><button type="submit" className="nf-button text-xs">Sign out</button></form>
       </div>
     </header>
+    {offline&&<aside aria-label="Offline investigation profile" className="px-4 py-2 shrink-0 text-xs bg-surface border-b border-border"><strong>Offline investigation profile.</strong> Authorized imported evidence only; live capture, active scans and external lookup disabled. Coverage and source authenticity are not established.</aside>}
     <div className="flex flex-1 overflow-hidden flex-col lg:flex-row min-h-0">
-      <ProjectSidebar projectId={project.id}/>
+      <ProjectSidebar projectId={project.id} offline={offline}/>
       <main id="project-content" className="flex-1 min-w-0 overflow-y-auto bg-background">{children}</main>
     </div>
   </div>;

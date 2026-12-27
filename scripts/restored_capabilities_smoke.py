@@ -27,7 +27,8 @@ def require(value, message):
 
 
 class Pilot:
-    def __init__(self):
+    def __init__(self, offline=False):
+        self.offline=offline
         cfg = env_config()
         self.base = "http://localhost:" + str(int(cfg.get("NETFUSION_PORT", "3000")))
         self.project = str(uuid.UUID(cfg["NETFUSION_PROJECT_ID"]))
@@ -111,9 +112,12 @@ def verify_capture(pilot,sha,expected_bytes=None):
     code,data=pilot.call(f"/captures/captures/{sha}/download")
     require(code==200 and hashlib.sha256(data).hexdigest()==sha,"Downloaded original bytes changed")
     if expected_bytes is not None:require(data==expected_bytes,"Downloaded bytes differ from fixture")
-    interfaces=pilot.json("/captures/interfaces")
-    require(isinstance(interfaces["enabled"],bool),"Real live capture availability missing")
-    require(isinstance(interfaces["interfaces"],list),"Live interface inventory malformed")
+    if pilot.offline:
+        require(pilot.call("/captures/interfaces")[0]==403,"Offline profile admitted interface discovery")
+    else:
+        interfaces=pilot.json("/captures/interfaces")
+        require(isinstance(interfaces["enabled"],bool),"Real live capture availability missing")
+        require(isinstance(interfaces["interfaces"],list),"Live interface inventory malformed")
     code,_=pilot.call("/captures/live/start","POST",json.dumps({"interface_id":"unverified-fixture-interface","duration_seconds":5,"port":12345,"authorization_confirmed":False}).encode(),"application/json")
     require(400<=code<500,"Unapproved live capture start accepted")
 
@@ -296,7 +300,10 @@ def run():
     parser.add_argument("--verify-persisted",action="store_true")
     parser.add_argument("--actual-bounded-loopback",action="store_true",help="Requires licensed authorized host, only synthetic localhost ephemeral port")
     parser.add_argument("--pdf-only",action="store_true",help="Independent actual authenticated production PDF renderer gate")
-    args=parser.parse_args();pilot=Pilot()
+    parser.add_argument("--offline-profile",action="store_true",help="Expect the explicit server-side offline profile on a disposable host")
+    args=parser.parse_args()
+    require(not(args.offline_profile and args.actual_bounded_loopback),"Offline profile never tests active capture")
+    pilot=Pilot(offline=args.offline_profile)
     if args.pdf_only:
         require(not args.verify_persisted and not args.actual_bounded_loopback,"Separate PDF regression mode")
         verify_real_pdf(pilot)

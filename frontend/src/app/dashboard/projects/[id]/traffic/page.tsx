@@ -6,5 +6,5 @@ export default async function Page({params, searchParams}:{params:Promise<{id:st
  const {id}=await params;
  const {role}=await requireProjectPage(id);
  const requested=(await searchParams).capture;
- return <CaptureWorkbenchClient projectId={id} role={role} configured={process.env.NETFUSION_PROJECT_ID===id} mode="traffic" initialCapture={typeof requested==="string"&&/^[a-f0-9]{64}$/.test(requested)?requested:undefined}/>;
+ return <CaptureWorkbenchClient projectId={id} role={role} configured={process.env.NETFUSION_PROJECT_ID===id} offline={process.env.NETFUSION_LAUNCH_PROFILE==="offline"} mode="traffic" initialCapture={typeof requested==="string"&&/^[a-f0-9]{64}$/.test(requested)?requested:undefined}/>;
 }

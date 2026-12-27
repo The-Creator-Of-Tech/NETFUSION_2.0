@@ -20,6 +20,37 @@ wrapper = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(wrapper)
 
 class PrerequisitePolicyTests(unittest.TestCase):
+    def test_private_offline_profile_is_distinct_complete_and_fail_closed(self):
+        self.assertEqual(wrapper.desktop_profile(b"START",terminated=True),"live")
+        self.assertEqual(wrapper.desktop_profile(b"START_OFFLINE",terminated=True),"offline")
+        self.assertEqual(wrapper.desktop_profile(b"START_OFFLINE\r",terminated=True),"offline")
+        for value, terminated in ((b"START_OFFLINE",False),(b"START_OFFLINE ",True),(b"UNKNOWN",True),(b"",False)):
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                wrapper.desktop_profile(value,terminated=terminated)
+
+    def test_offline_keeps_decoder_check_and_never_runs_npcap_probe(self):
+        from types import SimpleNamespace
+        fake_os=SimpleNamespace(name="nt",environ=os.environ)
+        candidate=Path("fictional-tshark")
+        with patch.object(wrapper,"os",fake_os),patch.object(wrapper,"native_tshark_path",return_value=candidate),patch.object(wrapper,"bounded_tool",return_value=b"TShark (Wireshark) 4.6.11\n") as decoder,patch.object(wrapper,"validate_windows_npcap",side_effect=AssertionError("driver probe not allowed in offline profile")),contextlib.redirect_stdout(io.StringIO()) as stdout:
+            wrapper.validate_tshark(Path("fictional-native"),profile="offline")
+            decoder.assert_called_once()
+            self.assertIn("NF_DESKTOP:TSHARK_OK",stdout.getvalue())
+        with patch.object(wrapper,"os",fake_os),patch.object(wrapper,"native_tshark_path",return_value=candidate),patch.object(wrapper,"bounded_tool",return_value=b"TShark (Wireshark) 0.1\n"),patch.object(wrapper,"validate_windows_npcap",side_effect=AssertionError("driver probe not allowed in offline profile")),contextlib.redirect_stdout(io.StringIO()),self.assertRaises(SystemExit):
+            wrapper.validate_tshark(Path("fictional-native"),profile="offline")
+
+    def test_offline_runtime_policy_overrides_stale_inherited_flags(self):
+        policy=runpy.run_path(str(SOURCE.with_name("launch_profile.py")))
+        stale={key:"1" for key in policy["OFFLINE_OVERRIDES"]}
+        stale["NETFUSION_LAUNCH_PROFILE"]="live"
+        result=policy["apply_launch_profile"](stale,"offline")
+        self.assertEqual(result["NETFUSION_LAUNCH_PROFILE"],"offline")
+        self.assertTrue(all(result[key]==value for key,value in policy["OFFLINE_OVERRIDES"].items()))
+        self.assertEqual(stale["NETFUSION_ENABLE_BOUNDED_CAPTURE"],"1")
+        self.assertEqual(policy["apply_launch_profile"](stale,"live"),stale)
+        with self.assertRaises(SystemExit):
+            policy["apply_launch_profile"](stale,"unknown")
+
     def test_npcap_reviewed_stable_branch(self):
         for token, expected in (
             ("1.89", False), ("1.90", True), ("1.91", True), ("1.90.1", True),

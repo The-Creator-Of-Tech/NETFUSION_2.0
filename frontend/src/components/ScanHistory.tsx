@@ -27,6 +27,7 @@ export interface ScanRow {
 interface Props {
   projectId: string;
   initialScans: ScanRow[];
+  offline?: boolean;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -149,7 +150,7 @@ function ScanDetailModal({ scan, onClose }: { scan: ScanRow; onClose: () => void
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
-export default function ScanHistory({ projectId, initialScans }: Props) {
+export default function ScanHistory({ projectId, initialScans, offline = false }: Props) {
   const [scans,  setScans]  = useState<ScanRow[]>(initialScans);
   const [detail, setDetail] = useState<ScanRow | null>(null);
   const router = useRouter();
@@ -160,6 +161,7 @@ export default function ScanHistory({ projectId, initialScans }: Props) {
   }
 
   function reopenScan(scan: ScanRow) {
+    if (offline) return;
     const profile = scan.results?.profile ?? "quick";
     router.push(`?target=${encodeURIComponent(scan.target)}&profile=${encodeURIComponent(profile)}`);
   }
@@ -190,7 +192,7 @@ export default function ScanHistory({ projectId, initialScans }: Props) {
               </svg>
             </div>
             <p className="text-foreground text-sm font-medium mb-1">No scans yet</p>
-            <p className="text-muted text-xs">Run your first scan above to see results here.</p>
+            <p className="text-muted text-xs">{offline ? "No historical scan records are available to review." : "Run your first scan above to see results here."}</p>
           </div>
         ) : (
           <table className="w-full text-sm">
@@ -242,7 +244,7 @@ export default function ScanHistory({ projectId, initialScans }: Props) {
                     </td>
                     <td className="px-5 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <button
+                        {!offline && <button
                           onClick={() => reopenScan(scan)}
                           className="text-xs text-muted hover:text-foreground font-medium transition-colors flex items-center gap-1"
                           title="Reopen in scan panel"
@@ -251,7 +253,7 @@ export default function ScanHistory({ projectId, initialScans }: Props) {
                             <path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z" />
                           </svg>
                           Reopen
-                        </button>
+                        </button>}
                         <button
                           onClick={() => setDetail(scan)}
                           className="text-xs text-accent hover:text-accent-hover font-medium transition-colors flex items-center gap-1"

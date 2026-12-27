@@ -11,7 +11,7 @@ from datetime import datetime
 import ipaddress
 import requests
 from fastapi import Body, FastAPI, File, Form, UploadFile, HTTPException
-from core.access import install_boundary, authorize_target, current_scope
+from core.access import install_boundary, authorize_target, current_scope, LAUNCH_PROFILE
 from fastapi.responses import FileResponse
 from groq import Groq
 from pydantic import BaseModel
@@ -75,7 +75,7 @@ from utils.network import (
 )
 from utils.time_utils import local_iso_timestamp, report_display_timestamp, utc_iso_timestamp
 
-client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY and os.getenv('NETFUSION_ALLOW_EXTERNAL_AI') == '1' else None
+client = Groq(api_key=GROQ_API_KEY) if LAUNCH_PROFILE == "live" and GROQ_API_KEY and os.getenv('NETFUSION_ALLOW_EXTERNAL_AI') == '1' else None
 
 app = FastAPI(title='NetFusion local investigation agent', docs_url=None, redoc_url=None, openapi_url=None)
 install_boundary(app)
@@ -106,7 +106,10 @@ def readiness():
         scan_scope_configured=bool([ipaddress.ip_network(part.strip(),strict=True) for part in os.getenv("NETFUSION_ALLOWED_CIDRS","").split(",") if part.strip()])
     except ValueError:
         scan_scope_configured=False
-    return JSONResponse({"status": "ready" if all(checks.values()) else "degraded", "checks": checks, "scan_scope_configured":scan_scope_configured}, status_code=200 if all(checks.values()) else 503)
+    ready = all(value for key, value in checks.items() if LAUNCH_PROFILE != "offline" or key != "nmap")
+    if LAUNCH_PROFILE == "offline":
+        scan_scope_configured = False
+    return JSONResponse({"status": "ready" if ready else "degraded", "checks": checks, "scan_scope_configured":scan_scope_configured, "launch_profile":LAUNCH_PROFILE}, status_code=200 if ready else 503)
 
 from api.router import root_router
 app.include_router(root_router)
