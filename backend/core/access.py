@@ -16,8 +16,9 @@ import threading
 import tempfile
 import uuid
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse
+from starlette.routing import compile_path
 
 # Set by trusted private launcher before any dotenv configuration is read.
 # Never derive this from an HTTP request or browser state.
@@ -76,6 +77,39 @@ OFFLINE_ROUTES = frozenset(
         "/review-workflow/playbooks/{ident}",
     )]
 )
+
+# Newer FastAPI versions represent included routers as nested dispatchers,
+# rather than exposing every leaf in app.routes. The early middleware gate
+# matches only explicitly approved full templates; a global API dependency
+# independently verifies the concrete route selected by FastAPI.
+_OFFLINE_PATHS = tuple(
+    (method, template, compile_path(template)[0])
+    for method, template in OFFLINE_ROUTES
+)
+# The one nested router prefix in the reviewed list is explicit. No generic
+# suffix matching or wildcard expansion is permitted.
+_OFFLINE_LEAF_ALIASES = {
+    "/api/v2/workflow/case-flow/": "/case-flow/",
+}
+
+
+def offline_path_admitted(method: str, path: str) -> bool:
+    return any(method == allowed and pattern.fullmatch(path)
+               for allowed, _, pattern in _OFFLINE_PATHS)
+
+
+async def enforce_offline_leaf(request: Request):
+    """Fail closed if the selected API leaf is not an explicitly reviewed route."""
+    if LAUNCH_PROFILE != "offline" or request.url.path == "/health/liveness":
+        return
+    leaf = getattr(request.scope.get("route"), "path", None)
+    if not any(request.method == method and pattern.fullmatch(request.url.path)
+               and leaf in (template, _OFFLINE_LEAF_ALIASES.get(template, template))
+               for method, template, pattern in _OFFLINE_PATHS):
+        raise HTTPException(403, "Unavailable in offline investigation profile")
+    for key in ("projectId", "project_id"):
+        if key in request.path_params:
+            validate_project(request.path_params[key])
 
 
 def require_live_profile():
@@ -179,17 +213,25 @@ def install_boundary(app):
                 if key in {"userId","user_id","ownerId","createdBy","updatedBy"} and value.lower() != user:
                     raise HTTPException(403, "Actor not in authorized scope")
             matched_path = None
+            matched_route = False
             for route in app.routes:
                 match, child = route.matches(request.scope)
                 if match == Match.FULL:
+                    matched_route = True
                     matched_path = getattr(route, "path", None)
                     params = child.get("path_params", {})
                     for key in ("projectId","project_id"):
                         if key in params:
                             validate_project(params[key])
                     break
-            if LAUNCH_PROFILE == "offline" and (request.method, matched_path) not in OFFLINE_ROUTES:
-                raise HTTPException(403, "Unavailable in offline investigation profile")
+            if LAUNCH_PROFILE == "offline":
+                admitted = matched_route and (
+                    (request.method, matched_path) in OFFLINE_ROUTES
+                    if matched_path is not None else
+                    offline_path_admitted(request.method, request.url.path)
+                )
+                if not admitted:
+                    raise HTTPException(403, "Unavailable in offline investigation profile")
             path = request.url.path
             if path.startswith("/debug/"):
                 raise HTTPException(404, "Endpoint not available")

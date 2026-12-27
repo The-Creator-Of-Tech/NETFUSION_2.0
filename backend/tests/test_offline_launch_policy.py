@@ -2,7 +2,7 @@
 import os
 import unittest
 from unittest.mock import patch
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from core import access
 
@@ -15,7 +15,7 @@ HEADERS={"Authorization":"Bearer "+TOKEN,"X-NetFusion-User":OWNER,
 
 class OfflinePolicyTests(unittest.TestCase):
     def test_private_scope_and_closed_dispatch(self):
-        app=FastAPI(docs_url=None,openapi_url=None)
+        app=FastAPI(docs_url=None,openapi_url=None,dependencies=[Depends(access.enforce_offline_leaf)])
         access.install_boundary(app)
         called=[]
 
@@ -65,6 +65,48 @@ class OfflinePolicyTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as raised:
                 access.require_live_profile()
             self.assertEqual(raised.exception.status_code,403)
+
+    def test_nested_router_dispatch_checks_the_actual_leaf(self):
+        app=FastAPI(docs_url=None,openapi_url=None,dependencies=[Depends(access.enforce_offline_leaf)])
+        access.install_boundary(app)
+        called=[]
+        routes=APIRouter(prefix="/telemetry")
+
+        @routes.get("/imports/unreviewed")
+        async def unreviewed():
+            called.append("unreviewed")
+            return {"fixture":False}
+
+        @routes.get("/imports/{archive_id}")
+        async def retained(archive_id:str):
+            called.append("retained")
+            return {"fixture":True}
+
+        app.include_router(routes)
+        nested=APIRouter(prefix="/api/v2/workflow")
+        flow=APIRouter(prefix="/case-flow")
+
+        @flow.get("/")
+        async def reviewed_flow():
+            called.append("reviewed_flow")
+            return {"fixture":True}
+
+        @flow.post("/")
+        async def unknown_method():
+            called.append("unexpected")
+            return {"fixture":False}
+
+        nested.include_router(flow)
+        app.include_router(nested)
+        with patch.object(access,"LAUNCH_PROFILE","offline"), patch.dict(os.environ,{
+            "NETFUSION_OWNER_ID":OWNER,"NETFUSION_PROJECT_ID":PROJECT,"NETFUSION_SERVICE_TOKEN":TOKEN,
+        }):
+            client=TestClient(app)
+            self.assertEqual(client.get("/telemetry/imports/fixture",headers=HEADERS).status_code,200)
+            self.assertEqual(client.get("/telemetry/imports/unreviewed",headers=HEADERS).status_code,403)
+            self.assertEqual(client.get("/api/v2/workflow/case-flow/",headers=HEADERS).status_code,200)
+            self.assertEqual(client.post("/api/v2/workflow/case-flow/",headers=HEADERS,json={}).status_code,403)
+            self.assertEqual(called,["retained","reviewed_flow"])
 
     def test_unknown_and_wrong_methods_are_not_admitted(self):
         self.assertNotIn(("POST","/capture-workbench/live/start"),access.OFFLINE_ROUTES)

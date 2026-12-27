@@ -105,8 +105,10 @@ def test_threat_reasoning_abstains_without_verified_provenance():
 def test_offline_profile_allowlist_matches_real_registered_routes(client, headers, monkeypatch):
     import main
     from core import access
-    registered = {(method, route.path) for route in main.app.routes
-                  for method in (getattr(route, "methods", None) or ())}
+    # OpenAPI is generated in process; its HTTP endpoint remains disabled.
+    # Included-router leaves are not necessarily exposed in app.routes.
+    registered = {(method.upper(), path) for path, item in main.app.openapi()["paths"].items()
+                  for method in item if method.upper() in {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}}
     assert access.OFFLINE_ROUTES <= registered
     monkeypatch.setattr(access, "LAUNCH_PROFILE", "offline")
     monkeypatch.setattr(main, "LAUNCH_PROFILE", "offline")

@@ -10,8 +10,8 @@ from datetime import datetime
 
 import ipaddress
 import requests
-from fastapi import Body, FastAPI, File, Form, UploadFile, HTTPException
-from core.access import install_boundary, authorize_target, current_scope, LAUNCH_PROFILE
+from fastapi import Body, Depends, FastAPI, File, Form, UploadFile, HTTPException
+from core.access import install_boundary, authorize_target, current_scope, LAUNCH_PROFILE, enforce_offline_leaf
 from fastapi.responses import FileResponse
 from groq import Groq
 from pydantic import BaseModel
@@ -77,7 +77,8 @@ from utils.time_utils import local_iso_timestamp, report_display_timestamp, utc_
 
 client = Groq(api_key=GROQ_API_KEY) if LAUNCH_PROFILE == "live" and GROQ_API_KEY and os.getenv('NETFUSION_ALLOW_EXTERNAL_AI') == '1' else None
 
-app = FastAPI(title='NetFusion local investigation agent', docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title='NetFusion local investigation agent', docs_url=None, redoc_url=None, openapi_url=None,
+              dependencies=[Depends(enforce_offline_leaf)])
 install_boundary(app)
 
 @app.get("/health/liveness")
